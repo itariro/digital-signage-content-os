@@ -1,0 +1,52 @@
+CREATE TABLE "instance_telemetry" (
+	"instance_id" text PRIMARY KEY NOT NULL,
+	"reported_at" timestamp with time zone NOT NULL,
+	"uptime_seconds" integer DEFAULT 0 NOT NULL,
+	"app_uptime_seconds" integer DEFAULT 0 NOT NULL,
+	"app_status" text DEFAULT 'unknown' NOT NULL,
+	"system_status" text DEFAULT 'unknown' NOT NULL,
+	"cpu_usage_pct" double precision,
+	"load_avg_1m" double precision,
+	"load_avg_5m" double precision,
+	"load_avg_15m" double precision,
+	"cpu_cores" integer,
+	"memory_total_bytes" double precision,
+	"memory_used_bytes" double precision,
+	"memory_rss_bytes" double precision,
+	"storage_total_bytes" double precision,
+	"storage_used_bytes" double precision,
+	"storage_free_bytes" double precision,
+	"app_version" text,
+	"installer_version" text,
+	"node_version" text,
+	"next_version" text,
+	"os_name" text,
+	"os_arch" text,
+	"hostname" text,
+	"sync_status" text,
+	"last_sync_at" timestamp with time zone,
+	"sync_error" text,
+	"sync_queue_depth" integer,
+	"sync_conflict_count" integer,
+	"update_available" boolean DEFAULT false,
+	"latest_version" text,
+	"update_channel" text,
+	"details" jsonb,
+	"updated_at" timestamp with time zone NOT NULL
+);
+--> statement-breakpoint
+CREATE TABLE "instance_commands" (
+	"id" text PRIMARY KEY NOT NULL,
+	"instance_id" text NOT NULL,
+	"action" text NOT NULL,
+	"payload" jsonb,
+	"status" text DEFAULT 'pending' NOT NULL,
+	"created_by" text NOT NULL,
+	"created_at" timestamp with time zone NOT NULL,
+	"dispatched_at" timestamp with time zone,
+	"completed_at" timestamp with time zone,
+	"result" jsonb,
+	"error" text
+);
+--> statement-breakpoint
+CREATE INDEX "instance_commands_instance_created_idx" ON "instance_commands" USING btree ("instance_id","created_at");
