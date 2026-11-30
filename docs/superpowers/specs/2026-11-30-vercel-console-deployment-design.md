@@ -87,7 +87,7 @@ Do not use `--force` on `vercel env add`. If either variable already exists, sto
 2. Run `clerk doctor --json`. Stop unless auth is valid and the mural app has a production instance.
 3. Add the two Production env vars using the stdin flow described above.
 4. Verify with a redacted `vercel env ls --project lockscreen-editor-design --format json` summary that both vars exist in Production and no existing var changed target.
-5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a `pg_dump` snapshot, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file.
+5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a snapshot with a PostgreSQL 18-compatible `pg_dump`, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file.
 6. After the runbook PR merges, create a fresh worktree from the updated `origin/main` and install dependencies there.
 7. Run `vercel deploy --project lockscreen-editor-design --prod --yes --logs` from that worktree, record the deployment URL and build result.
 8. Run the smoke gate and save redacted output.

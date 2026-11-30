@@ -125,7 +125,9 @@ set -a
 . "$TMP_ENV"
 set +a
 
-pg_dump --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
+PG_DUMP=/opt/homebrew/opt/postgresql@18/bin/pg_dump
+"$PG_DUMP" --version
+"$PG_DUMP" --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
 pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"
 
 node - <<'NODE' > "$EVIDENCE_DIR/migration-state.json"
@@ -405,7 +407,9 @@ set -a
 . "$TMP_ENV"
 set +a
 
-pg_dump --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
+PG_DUMP=/opt/homebrew/opt/postgresql@18/bin/pg_dump
+"$PG_DUMP" --version
+"$PG_DUMP" --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
 pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"
 
 node - <<'NODE' > "$EVIDENCE_DIR/migration-state.json"
