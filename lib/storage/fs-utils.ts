@@ -78,7 +78,7 @@ export function listDirs(target: string): string[] {
   if (!fs.existsSync(target)) return []
   return fs
     .readdirSync(target, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
     .map((entry) => path.join(target, entry.name))
     .sort((a, b) => a.localeCompare(b))
 }

@@ -148,13 +148,14 @@ export async function pullRemote(config: SyncConfig, since?: string, retried = f
 }
 
 export async function canvasPullOptions(instanceId: string): Promise<SyncPullOptions> {
-  const { listCanvasAssets, getCanvasAsset, collectCanvasAssetRefs } = await import('@/lib/canvas/assets')
+  const { listCanvasAssets, canvasAssetHashesPresent, collectCanvasAssetRefs } = await import('@/lib/canvas/assets')
   const { getCanvasState } = await import('@/lib/canvas/state-store')
   // The registry can outlive a GC-deleted file. A stale row must not tell the
   // server that the frame already has the asset.
+  const present = canvasAssetHashesPresent()
   const caHave = (await listCanvasAssets())
     .map((record) => record.hash)
-    .filter((hash) => getCanvasAsset(hash) !== null)
+    .filter((hash) => present.has(hash))
   const state = await getCanvasState(instanceId)
   const refs = new Set<string>()
   collectCanvasAssetRefs(state?.data.active, refs)

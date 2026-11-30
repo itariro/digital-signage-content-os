@@ -43,10 +43,56 @@ export function trashRoot(): string {
   return path.join(storageRoot(), 'trash')
 }
 
+function isSafeTrashRoot(candidate: string): boolean {
+  const resolved = path.resolve(candidate)
+  if (!fs.existsSync(resolved)) return true
+  let st
+  try {
+    st = fs.lstatSync(resolved)
+  } catch {
+    return false
+  }
+  if (!st.isDirectory() || st.isSymbolicLink()) return false
+  let real
+  try {
+    real = fs.realpathSync(resolved)
+  } catch {
+    return false
+  }
+  const parent = path.dirname(resolved)
+  // Reject the entry itself when it is a symlink, even if an ancestor path is
+  // symlinked (as /var is on macOS). Compare against the real parent location.
+  let parentReal = parent
+  if (fs.existsSync(parent)) {
+    try {
+      parentReal = fs.realpathSync(parent)
+    } catch {
+      return false
+    }
+  }
+  if (real !== path.join(parentReal, path.basename(resolved))) return false
+  if (fs.existsSync(parent)) {
+    try {
+      const pst = fs.lstatSync(parent)
+      if (pst.isSymbolicLink()) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
 export function trashRoots(): string[] {
-  const roots = [trashRoot()]
-  const dataTrash = path.join(dataDir(), '.mural-trash')
-  if (!roots.some((root) => path.resolve(root) === path.resolve(dataTrash))) roots.push(dataTrash)
+  const candidates = [trashRoot(), path.join(dataDir(), '.mural-trash')]
+  const roots: string[] = []
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    const resolved = path.resolve(candidate)
+    if (seen.has(resolved)) continue
+    if (!isSafeTrashRoot(resolved)) continue
+    seen.add(resolved)
+    roots.push(candidate)
+  }
   return roots
 }
 
