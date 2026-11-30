@@ -4,6 +4,7 @@ import {
   BLEACHBIT_ALLOWLIST,
   appDir,
   dataDir,
+  stagingRoot,
   storageRoot,
   targetFreeBytes,
   trashRoot,
@@ -25,8 +26,12 @@ function runtimeUsage(root: string) {
         result.excludedBytes += entry.isDirectory() ? dirStats(full).bytes : pathStats(full).bytes
         continue
       }
-      if (entry.isDirectory()) walk(full)
-      else if (entry.isFile()) {
+      if (entry.isDirectory()) {
+        try {
+          const st = fs.lstatSync(full)
+          if (st.isDirectory() && !st.isSymbolicLink()) walk(full)
+        } catch {}
+      } else if (entry.isFile()) {
         result.bytes += pathStats(full).bytes
         result.files += 1
       }
@@ -50,7 +55,7 @@ export async function buildStorageReport(opts: { exec?: ExecFileFn } = {}): Prom
   const discovered = await discoverCleaners(opts.exec)
   const cleaners = resolveAllowlist(discovered.cleaners)
   const missingCleaners = BLEACHBIT_ALLOWLIST.filter((id) => !cleaners.includes(id))
-  const fsStats = filesystemStats(storageRoot())
+  const fsStats = filesystemStats(stagingRoot())
   return {
     generatedAt: new Date().toISOString(),
     freeBytes: fsStats.freeBytes,

@@ -765,18 +765,18 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
     return 1
   }
 
-  const space = filesystemStats(process.env.KIOSK_UPDATE_ROOT || '/var/lib/dscos-updates')
-  const requiredFree = targetFreeBytes(space.totalBytes)
-  if (space.freeBytes < requiredFree) {
-    err(ctx, `not enough free space: ${space.freeBytes} bytes available, ${requiredFree} required; run mural storage gc`)
-    return 1
-  }
-
   const appDir = process.env.DSCOS_APP_DIR || '/opt/dscos'
   const currentVersion = readAppVersion(appDir)
   if (currentVersion === version) {
     out(ctx, `already up to date (${version})`)
     return 0
+  }
+
+  const space = filesystemStats(process.env.KIOSK_UPDATE_ROOT || '/var/lib/dscos-updates')
+  const requiredFree = targetFreeBytes(space.totalBytes)
+  if (space.freeBytes < requiredFree) {
+    err(ctx, `not enough free space: ${space.freeBytes} bytes available, ${requiredFree} required; run mural storage gc`)
+    return 1
   }
 
   const fs = require('node:fs')
@@ -1317,6 +1317,7 @@ function formatGcPlan(plan: Awaited<ReturnType<typeof buildGcPlan>>): string {
   const lines = [
     `${plan.candidates.length} candidate(s), projected ${plan.projectedBytes} bytes${plan.projectedBytesAreEstimate ? ' (includes BleachBit estimates)' : ''}`,
     `bleachbit missingCleaners: ${plan.missingCleaners.join(', ') || 'none'}`,
+    ...plan.failures.map((failure) => `  preview failure ${failure.path}: ${failure.reason}`),
   ]
   if (!plan.candidates.length) lines.push('no cleanup candidates')
   lines.push(...plan.candidates.map((candidate) =>

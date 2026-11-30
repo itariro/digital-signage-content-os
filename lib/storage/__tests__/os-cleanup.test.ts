@@ -56,6 +56,10 @@ describe('os cleanup adapter', () => {
     expect(parsePreviewBytes('total 1.0GB\n')).toBe(1_073_741_824)
   })
 
+  it('uses the aggregate preview total instead of item sizes', () => {
+    expect(parsePreviewBytes(' 1.00 KiB  some item\n Total: 1.00 KiB\n')).toBe(1024)
+  })
+
   it('previews a single cleaner without writing', async () => {
     const exec: ExecFileFn = vi.fn(async (_file, args) => ({
       stdout: 'Preview: 2.0 MB\n',

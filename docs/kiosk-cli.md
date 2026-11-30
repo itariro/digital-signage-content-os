@@ -373,7 +373,7 @@ the Status tab in the console to see whether reports arrive within the expected
 
 - `mural storage report [--json]` shows free space, target space, bytes by root, installed runtime bytes, BleachBit availability, missing cleaner IDs (`missingCleaners`), and pending trash batches. It does not write.
 - `mural storage gc --dry-run [--json]` prints every candidate, its tier, provider, reason, and projected bytes. It does not write. The plan lists all candidates; apply stops once the free-space target is reached.
-- `mural storage gc --yes [--json]` acquires the update lock, rechecks candidates, moves native paths into same-filesystem trash, removes that trash, then runs allowlisted BleachBit cleanup if more space is needed.
+- `mural storage gc --yes [--json]` acquires the update lock, rechecks candidates, moves native paths into same-filesystem trash, removes that trash when the free-space target still needs it, then runs allowlisted BleachBit cleanup if more space is needed. Pending trash batches are also subject to the same stop condition and may remain when the target is already met.
 
 GC is manual. No timer or daemon runs it. The default target is 2 GiB free on filesystems of at least 7 GiB, which covers 8 GB devices, or 20 percent of total space capped at 2 GiB on smaller filesystems.
 

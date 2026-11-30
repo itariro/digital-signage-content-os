@@ -69,6 +69,12 @@ export function parsePreviewBytes(output: string): number {
     gib: 1024 ** 3,
   }
   const re = /([\d.]+)\s*(KiB|MiB|GiB|KB|MB|GB|B)\b/gi
+  const aggregate = output.match(/\b(?:total|disk space to be recovered|space to be recovered)\b[^0-9]*([\d.]+)\s*(KiB|MiB|GiB|KB|MB|GB|B)\b/i)
+  if (aggregate) {
+    const amount = Number(aggregate[1])
+    const multiplier = units[aggregate[2].toLowerCase()] ?? 1
+    if (Number.isFinite(amount)) return Math.round(amount * multiplier)
+  }
   let total = 0
   for (const match of output.matchAll(re)) {
     const amount = Number(match[1])

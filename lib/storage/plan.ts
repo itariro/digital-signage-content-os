@@ -20,7 +20,7 @@ import {
 import { ageDays, dirStats, filesystemStats, listDirs, listFiles, pathStats } from './fs-utils'
 import { countExpiredCanvasState, countOldHistory, readStorageDbRefs } from './db-refs'
 import { preview, resolveAllowlist, listCleaners, type ExecFileFn } from './os-cleanup'
-import type { GcCandidate, GcPlan, StorageRootName } from './types'
+import type { GcCandidate, GcFailure, GcPlan, StorageRootName } from './types'
 
 export interface PlanOptions {
   nowMs?: number
@@ -186,23 +186,31 @@ function trashCandidates(nowMs: number): GcCandidate[] {
   }))
 }
 
-async function bleachbitCandidates(ids: string[], exec?: ExecFileFn): Promise<GcCandidate[]> {
+async function bleachbitCandidates(ids: string[], exec?: ExecFileFn): Promise<{ candidates: GcCandidate[]; failures: GcFailure[] }> {
   const candidates: GcCandidate[] = []
+  const failures: GcFailure[] = []
   for (const id of ids) {
-    const result = await preview(id, exec)
-    if (result.bytes <= 0) continue
-    candidates.push({
-      path: id,
-      root: 'bleachbit',
-      bytes: result.bytes,
-      tier: 1,
-      reason: 'allowlisted OS cleanup',
-      ageDays: 0,
-      provider: 'bleachbit',
-      cleanerId: id,
-    })
+    try {
+      const result = await preview(id, exec)
+      if (result.bytes <= 0) continue
+      candidates.push({
+        path: id,
+        root: 'bleachbit',
+        bytes: result.bytes,
+        tier: 1,
+        reason: 'allowlisted OS cleanup',
+        ageDays: 0,
+        provider: 'bleachbit',
+        cleanerId: id,
+      })
+    } catch (error) {
+      failures.push({
+        path: id,
+        reason: error instanceof Error ? error.message : String(error),
+      })
+    }
   }
-  return candidates
+  return { candidates, failures }
 }
 
 function orphanFileCandidates(dir: string, root: StorageRootName, reason: string, isReferenced: (name: string) => boolean, nowMs: number): GcCandidate[] {
@@ -252,6 +260,7 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
   const nowMs = opts.nowMs ?? Date.now()
   const allowlist = resolveAllowlist(await listCleaners(opts.exec))
   const missingCleaners = (BLEACHBIT_ALLOWLIST as readonly string[]).filter((id) => !allowlist.includes(id))
+  const bleachbit = await bleachbitCandidates(allowlist, opts.exec)
   const candidates = [
     ...updateCandidates(nowMs),
     ...runtimeBackupCandidates(nowMs),
@@ -259,7 +268,7 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
     ...dbBackupCandidates(nowMs),
     ...dbRowCandidates(nowMs),
     ...trashCandidates(nowMs),
-    ...(await bleachbitCandidates(allowlist, opts.exec)),
+    ...bleachbit.candidates,
     ...tier2Candidates(nowMs),
   ].sort((a, b) => a.tier - b.tier || b.ageDays - a.ageDays || a.path.localeCompare(b.path))
 
@@ -272,6 +281,7 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
     projectedBytes: candidates.reduce((sum, candidate) => sum + candidate.bytes, 0),
     projectedBytesAreEstimate: candidates.some((candidate) => candidate.provider === 'bleachbit'),
     missingCleaners,
+    failures: bleachbit.failures,
     targetBytes: targetFreeBytes(fsStats.totalBytes),
     freeBytes: fsStats.freeBytes,
   }

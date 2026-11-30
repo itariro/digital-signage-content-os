@@ -182,7 +182,11 @@ export function isNeverDeletePath(target: string): boolean {
       } catch {}
     }
     return candidates.some((candidate) =>
-      roots.some((candidateRoot) => candidate === candidateRoot || candidate.startsWith(candidateRoot + path.sep)),
+      roots.some((candidateRoot) =>
+        candidate === candidateRoot ||
+        candidate.startsWith(candidateRoot + path.sep) ||
+        candidateRoot.startsWith(candidate + path.sep),
+      ),
     )
   })
 }

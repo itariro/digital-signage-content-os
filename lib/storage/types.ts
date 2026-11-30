@@ -51,6 +51,7 @@ export interface GcPlan {
   projectedBytes: number
   projectedBytesAreEstimate: boolean
   missingCleaners: string[]
+  failures: GcFailure[]
   targetBytes: number
   freeBytes: number
 }

@@ -13,7 +13,8 @@ const evidenceDir = 'docs/evidence/storage'
 const outDir = path.join(evidenceDir, 'release-before')
 fs.mkdirSync(evidenceDir, { recursive: true })
 execFileSync('pnpm', ['release:package', version, '--out', outDir], { stdio: 'inherit' })
-const archive = fs.readdirSync(outDir).find((name) => name.endsWith('.tar.gz'))
+const archive = `dscos-${version}.tar.gz`
+if (!fs.existsSync(path.join(outDir, archive))) throw new Error(`missing release archive for ${version}`)
 const archivePath = archive ? path.join(outDir, archive) : ''
 const entries = execFileSync('tar', ['-tzf', archivePath], { encoding: 'utf8' })
   .split('\n')

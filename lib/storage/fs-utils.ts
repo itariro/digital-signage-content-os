@@ -89,8 +89,14 @@ export function listFiles(target: string): string[] {
   const walk = (current: string) => {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name)
-      if (entry.isDirectory()) walk(full)
-      else if (entry.isFile()) found.push(full)
+      if (entry.isDirectory()) {
+        try {
+          const st = fs.lstatSync(full)
+          if (st.isDirectory() && !st.isSymbolicLink()) walk(full)
+        } catch {}
+      } else if (entry.isFile()) {
+        found.push(full)
+      }
     }
   }
   walk(target)

@@ -45,8 +45,20 @@ export function readStorageDbRefs(): StorageDbRefs | null {
     canvasHashes: new Set<string>(),
   }
 
+  let malformed = false
   for (const row of raw.prepare('SELECT data FROM frame_documents').all() as Array<{ data: unknown }>) {
-    walkStrings(parseJson(row.data), (text) => {
+    let parsed: unknown
+    if (typeof row.data === 'string') {
+      try {
+        parsed = JSON.parse(row.data)
+      } catch {
+        malformed = true
+        break
+      }
+    } else {
+      parsed = row.data
+    }
+    walkStrings(parsed, (text) => {
       const upload = text.match(/^\/api\/uploads\/([^/?#]+)$/)
       if (upload) refs.uploadNames.add(upload[1])
       const media = text.match(/^\/api\/media\/([^/?#]+)$/)
@@ -56,16 +68,33 @@ export function readStorageDbRefs(): StorageDbRefs | null {
     })
   }
 
-  for (const row of raw.prepare('SELECT data FROM canvas_state').all() as Array<{ data: unknown }>) {
-    walkStrings(parseJson(row.data), (text) => {
-      const upload = text.match(/^\/api\/uploads\/([^/?#]+)$/)
-      if (upload) refs.uploadNames.add(upload[1])
-      const media = text.match(/^\/api\/media\/([^/?#]+)$/)
-      if (media) refs.mediaNames.add(media[1])
-      const canvas = parseCanvasAssetRef(text)
-      if (canvas) refs.canvasHashes.add(canvas)
-    })
+  if (malformed) return null
+
+  if (!malformed) {
+    for (const row of raw.prepare('SELECT data FROM canvas_state').all() as Array<{ data: unknown }>) {
+      let parsed: unknown
+      if (typeof row.data === 'string') {
+        try {
+          parsed = JSON.parse(row.data)
+        } catch {
+          malformed = true
+          break
+        }
+      } else {
+        parsed = row.data
+      }
+      walkStrings(parsed, (text) => {
+        const upload = text.match(/^\/api\/uploads\/([^/?#]+)$/)
+        if (upload) refs.uploadNames.add(upload[1])
+        const media = text.match(/^\/api\/media\/([^/?#]+)$/)
+        if (media) refs.mediaNames.add(media[1])
+        const canvas = parseCanvasAssetRef(text)
+        if (canvas) refs.canvasHashes.add(canvas)
+      })
+    }
   }
+
+  if (malformed) return null
 
   for (const row of raw.prepare('SELECT id, name FROM assets').all() as Array<{ id: string; name: string }>) {
     refs.assetIds.add(row.id)
