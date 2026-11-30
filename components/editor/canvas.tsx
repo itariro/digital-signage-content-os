@@ -1,7 +1,7 @@
 'use client'
 
 import { useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
-import { Grid3x3, Lock, Scan } from 'lucide-react'
+import { Grid3x3, Lock, MoonStar, Scan } from 'lucide-react'
 import type { Album, NightMode, WeatherData, Widget } from '@/lib/types'
 import { FRAME_HEIGHT, FRAME_WIDTH } from '@/lib/types'
 import { getDefinition } from '@/lib/widgets'
@@ -9,7 +9,7 @@ import type { EditorApi } from '@/hooks/use-editor'
 import { FrameScene, surfaceStyle } from '@/components/frame/frame-scene'
 import { FrameNoticeLayer } from '@/components/notifications/frame-notice-layer'
 import { cn } from '@/lib/utils'
-import { Segmented } from './controls'
+import { EditorButton, Segmented } from './controls'
 
 export type DropPayload = { kind: 'widget'; type: Widget['type'] } | { kind: 'preset'; id: string } | { kind: 'combo'; id: string } | { kind: 'sticker'; id: string }
 
@@ -68,13 +68,14 @@ type CanvasProps = {
   nightPreview: boolean
   overlay: Overlay
   onOverlayChange: (value: Overlay) => void
+  onToggleNight: () => void
   onDrop: (payload: DropPayload, point: { x: number; y: number }) => void
 }
 
 export type Overlay = 'none' | 'thirds' | 'safe'
 const SAFE_MARGIN = 72
 
-export function Canvas({ editor, weather, now, album, night, nightPreview, overlay, onOverlayChange, onDrop }: CanvasProps) {
+export function Canvas({ editor, weather, now, album, night, nightPreview, overlay, onOverlayChange, onToggleNight, onDrop }: CanvasProps) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLDivElement>(null)
   const scale = useFitScale(wrapRef, 140)
@@ -380,17 +381,33 @@ export function Canvas({ editor, weather, now, album, night, nightPreview, overl
           </FrameScene>
         </div>
         <div className="mt-4 flex flex-col items-center gap-2" onPointerDown={(event) => event.stopPropagation()}>
-          <Segmented
-            label="Composition guides"
-            value={overlay}
-            onChange={onOverlayChange}
-            className="w-full max-w-sm"
-            options={[
-              { value: 'none', label: 'No guides' },
-              { value: 'thirds', label: <><Grid3x3 className="size-4" aria-hidden />Thirds</> },
-              { value: 'safe', label: <><Scan className="size-4" aria-hidden />Safe area</> },
-            ]}
-          />
+          <div className="flex w-full max-w-sm items-center gap-2">
+            <Segmented
+              label="Composition guides"
+              value={overlay}
+              onChange={onOverlayChange}
+              className="w-auto min-w-0 flex-1 basis-0"
+              options={[
+                { value: 'none', label: 'No guides' },
+                { value: 'thirds', label: <><Grid3x3 className="size-4" aria-hidden />Thirds</> },
+                { value: 'safe', label: <><Scan className="size-4" aria-hidden />Safe area</> },
+              ]}
+            />
+            <EditorButton
+              type="button"
+              aria-label="Night preview"
+              aria-pressed={nightPreview}
+              variant="quiet"
+              onClick={onToggleNight}
+              className={cn(
+                'h-7 shrink-0 rounded-lg px-2.5 text-xs transition-colors',
+                nightPreview ? 'bg-primary/10 text-primary' : 'bg-secondary text-foreground hover:bg-secondary/70',
+              )}
+            >
+              <MoonStar className="size-4" aria-hidden />
+              <span className="hidden sm:inline">Night</span>
+            </EditorButton>
+          </div>
           <p className="text-center font-mono text-xs text-muted-foreground">
             {resW} × {resH} portrait · {Math.round(scale * 100)}% · {widgets.length} widget{widgets.length === 1 ? '' : 's'}
           </p>

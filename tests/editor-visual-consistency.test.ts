@@ -84,14 +84,14 @@ describe('editor visual system', () => {
   })
 
   it('uses shared action components for shell text and icon actions', () => {
-    const { editor, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview } = shellSources
+    const { editor, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
 
     expect(editor).toContain('import { IconButton } from')
     expect(editor).toContain('<IconButton label={`Close ${drawerTitle} panel`} onClick={closeDrawer}>')
     expect(editor).toMatch(/<IconButton\s+label="Widgets"/)
 
     expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+onClick=\{onPreview\}\s+className=/)
-    expect(topBar).toMatch(/<EditorButton\s+type="button"\s+aria-label="Night preview"\s+aria-pressed=\{nightPreview\}\s+variant="quiet"\s+onClick=\{onToggleNight\}\s+className=/)
+    expect(canvas).toMatch(/<EditorButton\s+type="button"\s+aria-label="Night preview"\s+aria-pressed=\{nightPreview\}\s+variant="quiet"\s+onClick=\{onToggleNight\}\s+className=/)
     expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="primary"\s+onClick=\{onSave\}[\s\S]*?className=/)
     expect(topBar).toContain('<IconButton label="Export layout JSON" onClick={onExport}')
     expect(topBar).toContain('<IconButton label="Undo (⌘Z)"')
@@ -110,9 +110,10 @@ describe('editor visual system', () => {
   it('keeps shell action callbacks and canvas interactions wired', () => {
     const { editor, 'top-bar': topBar, canvas } = shellSources
 
-    for (const handler of ['onPreview', 'onSave', 'onExport', 'onToggleNight']) {
+    for (const handler of ['onPreview', 'onSave', 'onExport']) {
       expect(topBar).toContain(`onClick={${handler}}`)
     }
+    expect(canvas).toContain('onClick={onToggleNight}')
     expect(editor).toContain("toggleDrawer('widgets', event.currentTarget)")
     expect(editor).toContain("toggleDrawer('frames', event.currentTarget)")
     expect(editor).toContain("toggleDrawer(panel.id, event.currentTarget)")

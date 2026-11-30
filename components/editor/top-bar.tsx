@@ -1,6 +1,6 @@
 'use client'
 
-import { Download, Frame, Loader2, Moon, MoonStar, Play, Redo2, Sun, Undo2 } from 'lucide-react'
+import { Download, Frame, Loader2, Moon, Play, Redo2, Sun, Undo2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { EditorApi } from '@/hooks/use-editor'
 import { EditorButton, IconButton } from './controls'
@@ -19,10 +19,8 @@ type TopBarProps = {
   editor: EditorApi
   isActive: boolean
   saving: boolean
-  nightPreview: boolean
   onSave: () => void
   onPreview: () => void
-  onToggleNight: () => void
   onExport: () => void
 }
 
@@ -69,7 +67,7 @@ export function ThemeToggle() {
   )
 }
 
-export function TopBar({ editor, isActive, saving, nightPreview, onSave, onPreview, onToggleNight, onExport, singleFrame = false, clerkEnabled = false }: TopBarProps) {
+export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, singleFrame = false, clerkEnabled = false }: TopBarProps) {
   const { state, dirty } = editor
   return (
     <header className="editor-panel sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 lg:px-4">
@@ -122,20 +120,6 @@ export function TopBar({ editor, isActive, saving, nightPreview, onSave, onPrevi
       >
         <Play className="size-4" aria-hidden />
         <span className="hidden sm:inline">Preview</span>
-      </EditorButton>
-      <EditorButton
-        type="button"
-        aria-label="Night preview"
-        aria-pressed={nightPreview}
-        variant="quiet"
-        onClick={onToggleNight}
-        className={cn(
-          'h-9 rounded-lg px-2.5 text-sm transition-colors',
-          nightPreview ? 'bg-primary/10 text-primary' : 'bg-secondary text-foreground hover:bg-secondary/70',
-        )}
-      >
-        <MoonStar className="size-4" aria-hidden />
-        <span className="hidden sm:inline">Night</span>
       </EditorButton>
       <EditorButton
         type="button"

@@ -471,10 +471,8 @@ export function Editor({
           editor={editor}
           isActive={store.activeId === state.layoutId}
           saving={saving}
-          nightPreview={nightPreview}
           onSave={save}
           onPreview={() => setPreviewOpen(true)}
-          onToggleNight={() => setNightPreview((value) => !value)}
           onExport={exportLayout}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -550,6 +548,7 @@ export function Editor({
               nightPreview={nightPreview}
               overlay={overlay}
               onOverlayChange={setOverlay}
+              onToggleNight={() => setNightPreview((value) => !value)}
               onDrop={addItem}
             />
             <section
