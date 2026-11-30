@@ -44,7 +44,7 @@ Run:
 ```bash
 mkdir -p .artifacts/night-toggle
 npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --size 1440x900 -o .artifacts/night-toggle/before
-cp .artifacts/night-toggle/before/before.png .artifacts/night-toggle/night-before.png
+cp "$(ls -t .artifacts/night-toggle/before/localhost-before-*.png | head -n 1)" .artifacts/night-toggle/night-before.png
 ```
 
 Expected: `.artifacts/night-toggle/night-before.png` shows the editor header with the Night button and the canvas guide strip below the frame.
@@ -471,7 +471,7 @@ git commit -m "Docs: supersede top-bar Night placement"
 ### Task 4: Capture the after proof and finish verification
 
 **Files:**
-- Create (untracked evidence): `.artifacts/night-toggle/night-after.png`, `.artifacts/night-toggle/after-mobile/before.png`
+- Create (untracked evidence): `.artifacts/night-toggle/night-after.png`, `.artifacts/night-toggle/after-mobile/localhost-before-*.png`
 
 - [ ] **Step 1: Confirm the after editor is reachable**
 
@@ -489,7 +489,7 @@ Run:
 
 ```bash
 npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --size 1440x900 -o .artifacts/night-toggle/after
-cp .artifacts/night-toggle/after/before.png .artifacts/night-toggle/night-after.png
+cp "$(ls -t .artifacts/night-toggle/after/localhost-before-*.png | head -n 1)" .artifacts/night-toggle/night-after.png
 ```
 
 Expected: `.artifacts/night-toggle/night-after.png` shows Night beside Safe area and no Night button in the header.
@@ -502,7 +502,7 @@ Run:
 npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --mobile -o .artifacts/night-toggle/after-mobile
 ```
 
-Expected: `.artifacts/night-toggle/after-mobile/before.png` shows the Moon icon without the `Night` label and no broken wrapping of the guide strip.
+Expected: the newest `.artifacts/night-toggle/after-mobile/localhost-before-*.png` shows the Moon icon without the `Night` label and no broken wrapping of the guide strip.
 
 - [ ] **Step 4: Generate the PR-ready markdown**
 
