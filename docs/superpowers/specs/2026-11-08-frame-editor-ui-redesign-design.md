@@ -1,4 +1,5 @@
 # Frame Editor UI Redesign Design
+> **Superseded placement:** The Night preview control now sits beside Safe area in the canvas control strip under the [2026-11-30 canvas Night toggle placement spec](./2026-11-30-canvas-night-toggle-placement-design.md). Older references to the top-bar toggle are historical.
 
 ## Goal
 
