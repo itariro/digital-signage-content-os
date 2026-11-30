@@ -71,7 +71,11 @@ else
     echo "CLERK_SECRET_KEY missing from Clerk production keys"
     exit 1
   fi
-  printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes
+  if ! printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes; then
+    echo "Failed to add CLERK_SECRET_KEY; stopping."
+    unset CLERK_SECRET_KEY
+    exit 1
+  fi
   unset CLERK_SECRET_KEY
 fi
 
@@ -82,14 +86,22 @@ if has_env CONSOLE_ADMIN_TOKEN; then
     echo "Set CONSOLE_ADMIN_TOKEN_ROTATE=1 only with explicit user approval to remove and replace it."
     exit 1
   fi
-  vercel env rm CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --yes
+  if ! vercel env rm CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --yes; then
+    echo "Failed to remove CONSOLE_ADMIN_TOKEN; not replacing it."
+    exit 1
+  fi
 fi
 
 umask 077
 CONSOLE_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
 rm -f "$CONSOLE_TOKEN_FILE"
 printf %s "$CONSOLE_ADMIN_TOKEN" > "$CONSOLE_TOKEN_FILE"
-printf %s "$CONSOLE_ADMIN_TOKEN" | vercel env add CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --sensitive --yes
+if ! printf %s "$CONSOLE_ADMIN_TOKEN" | vercel env add CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --sensitive --yes; then
+  echo "Failed to add CONSOLE_ADMIN_TOKEN; removing the local token file and stopping."
+  rm -f "$CONSOLE_TOKEN_FILE"
+  unset CONSOLE_ADMIN_TOKEN
+  exit 1
+fi
 unset CONSOLE_ADMIN_TOKEN
 ```
 
@@ -112,6 +124,7 @@ Pull Production env into a temporary file, snapshot the database, apply migratio
 
 ```bash
 TMP_ENV="$EVIDENCE_DIR/production.env"
+umask 077
 vercel env pull "$TMP_ENV" --environment production --project lockscreen-editor-design --yes
 
 set -a
@@ -125,15 +138,19 @@ if [ -e "$SNAPSHOT" ]; then
   SNAPSHOT="$EVIDENCE_DIR/before-migration-$(date +%Y%m%dT%H%M%S).dump"
 fi
 SNAPSHOT_TMP="$SNAPSHOT.tmp"
+printf %s "$SNAPSHOT" > "$EVIDENCE_DIR/snapshot-path.txt"
 "$PG_DUMP" --version
 if ! "$PG_DUMP" --format=custom --file="$SNAPSHOT_TMP" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1; then
   echo "pg_dump failed; not migrating. See $EVIDENCE_DIR/pgdump.log"
-  rm -f "$SNAPSHOT_TMP"
+  rm -f "$SNAPSHOT_TMP" "$TMP_ENV"
+  unset DATABASE_URL
   exit 1
 fi
 mv "$SNAPSHOT_TMP" "$SNAPSHOT"
 if ! "$PG_RESTORE" --list "$SNAPSHOT" > "$EVIDENCE_DIR/snapshot-verify.log" 2>&1; then
   echo "Snapshot verification failed; not migrating. See $EVIDENCE_DIR/snapshot-verify.log"
+  rm -f "$TMP_ENV"
+  unset DATABASE_URL
   exit 1
 fi
 
@@ -162,15 +179,22 @@ main().catch((error) => {
 })
 NODE
 
+if ! node -e 'const fs=require("fs"); const rows=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(!Array.isArray(rows)||!rows[0]||rows[0].count<9) process.exit(1)' "$EVIDENCE_DIR/migration-state.json"; then
+  echo "Migration count is below 9; stopping before deploy."
+  rm -f "$TMP_ENV"
+  unset DATABASE_URL
+  exit 1
+fi
+
 rm -f "$TMP_ENV"
 unset DATABASE_URL
 ```
 
-Expected: `pgdump.log` is empty, `snapshot-verify.log` is a valid custom-format listing, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. There are nine migration files from `0000_pale_mercury` through `0008_command_delivery`.
+Expected: `pgdump.log` is empty, `snapshot-verify.log` is a valid custom-format listing, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. There are nine migration files from `0000_pale_mercury` through `0008_command_delivery`. A count below 9 stops the sequence before deploy.
 
-If `drizzle-kit migrate` fails with `relation "canvas_state" already exists`, stop before deploy. Compare the existing `canvas_state` and `canvas_assets` columns and primary-key constraints with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. Record a migration as applied only when both its columns and its constraints match; otherwise leave it unrecorded and stop. When both match, take the PG18 snapshot, record the two migrations in `drizzle.__drizzle_migrations` using the SHA-256 hashes of their SQL files and the timestamps from `drizzle/meta/_journal.json`, then rerun migrate. Do not drop or rename existing tables.
+If `drizzle-kit migrate` fails with `relation "canvas_state" already exists`, stop before deploy. Compare the existing `canvas_state` and `canvas_assets` columns and primary-key constraints with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. Record a migration as applied only when both its columns and its constraints match; otherwise leave it unrecorded and stop. Before inserting the two rows, confirm every journal entry earlier than `0006` is recorded in `drizzle.__drizzle_migrations` with a matching SHA-256 hash, and stop if any is missing. When all checks match, take the PG18 snapshot, record the two migrations using the SHA-256 hashes of their SQL files and the timestamps from `drizzle/meta/_journal.json`, then rerun migrate. Do not drop or rename existing tables.
 
-If migration still fails, stop before deploy. Restore from `before-migration.dump` only with explicit user approval.
+If migration still fails, stop before deploy. Restore from the path in `snapshot-path.txt` only with explicit user approval.
 
 ## 5. Deploy merged main
 
@@ -178,6 +202,7 @@ This step runs only after the runbook PR merges.
 
 ```bash
 set -euo pipefail
+umask 077
 git fetch origin
 vercel inspect mural.mudhumeni.africa --json > "$EVIDENCE_DIR/deploy-before.json" 2> "$EVIDENCE_DIR/deploy-before.err"
 
@@ -193,10 +218,52 @@ npx tsc --noEmit
 npm test
 npm run build
 
+TMP_ENV="$EVIDENCE_DIR/production.env"
+vercel env pull "$TMP_ENV" --environment production --project lockscreen-editor-design --yes
+set -a
+. "$TMP_ENV"
+set +a
+
+set +e
+node - <<'NODE' > "$EVIDENCE_DIR/migration-revision-check.json"
+const fs = require('fs')
+const crypto = require('node:crypto')
+const { Client } = require('pg')
+
+async function main() {
+  const journal = JSON.parse(fs.readFileSync('drizzle/meta/_journal.json', 'utf8'))
+  const expected = journal.entries.map((entry) => {
+    const sql = fs.readFileSync('drizzle/' + entry.tag + '.sql', 'utf8')
+    return { tag: entry.tag, hash: crypto.createHash('sha256').update(sql).digest('hex') }
+  })
+  const client = new Client({ connectionString: process.env.DATABASE_URL })
+  await client.connect()
+  const result = await client.query('select hash from drizzle.__drizzle_migrations')
+  const applied = new Set(result.rows.map((row) => row.hash))
+  const missing = expected.filter((entry) => !applied.has(entry.hash))
+  process.stdout.write(JSON.stringify({ expected: expected.length, applied: result.rows.length, missing }, null, 2) + '\n')
+  await client.end()
+  if (missing.length) process.exit(1)
+}
+
+main().catch((error) => {
+  console.error(error.message)
+  process.exit(1)
+})
+NODE
+REVISION_STATUS=$?
+set -e
+rm -f "$TMP_ENV"
+unset DATABASE_URL
+if [ "$REVISION_STATUS" -ne 0 ]; then
+  echo "Deploy worktree has migrations not recorded in the database; not deploying. Rerun Section 4 from this worktree, then repeat this check."
+  exit 1
+fi
+
 vercel deploy --project lockscreen-editor-design --prod --yes --logs --json > "$EVIDENCE_DIR/deploy.json" 2> "$EVIDENCE_DIR/deploy-stderr.log"
 ```
 
-Expected: `deploy-before.json` resolves the production alias to the deployment it currently serves, all checks pass, the deploy command exits 0, and `deploy.json` contains a `url` for the new production deployment. The block stops before `vercel deploy` if any earlier command fails.
+Expected: `deploy-before.json` resolves the production alias to the deployment it currently serves, all checks pass, every migration in the deploy worktree is recorded in the database, the deploy command exits 0, and `deploy.json` contains a `url` for the new production deployment. The block stops before `vercel deploy` if any earlier command or the migration revision check fails.
 
 If the deploy fails or the smoke gate fails, roll back with:
 
@@ -217,6 +284,7 @@ fi
 CONSOLE_ADMIN_TOKEN="$(cat "$CONSOLE_TOKEN_FILE")"
 export CONSOLE_ADMIN_TOKEN
 
+set +e
 node - <<'NODE' > "$EVIDENCE_DIR/smoke.json"
 const base = 'https://mural.mudhumeni.africa'
 const token = process.env.CONSOLE_ADMIN_TOKEN
@@ -281,8 +349,8 @@ Expected: `smoke.json` contains four entries and every `pass` value is `true`. T
 Keep these evidence files:
 
 - `env-before.txt`, `env-after.txt`
-- `pgdump.log`, `snapshot-verify.log`, `migrate.log`, `migration-state.json`
-- `deploy-before.json`, `deploy-before.err`, `deploy.json`, `deploy-stderr.log`, `previous-deployment-url.txt`
+- `pgdump.log`, `snapshot-verify.log`, `snapshot-path.txt`, `migrate.log`, `migration-state.json`
+- `deploy-before.json`, `deploy-before.err`, `deploy.json`, `deploy-stderr.log`, `previous-deployment-url.txt`, `migration-revision-check.json`
 - `smoke.json`
 
 Report the production alias, the new deployment URL, the PR URL, and the evidence directory. Do not report any secret value.

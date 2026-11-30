@@ -88,7 +88,7 @@ Do not use `--force` on `vercel env add`. Record whether each variable already e
 3. Add the two Production env vars using the stdin flow described above.
 4. Verify with a redacted `vercel env ls --project lockscreen-editor-design --format json` summary that both vars exist in Production and no existing var changed target.
 5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a snapshot with a PostgreSQL 18-compatible `pg_dump`, verify the snapshot, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file. A failed dump or migration stops the sequence before any later step.
-6. After the runbook PR merges, resolve the production alias to its current deployment for rollback, then create a fresh worktree from the updated `origin/main` and install dependencies there. Any failed check stops the sequence before deploy.
+6. After the runbook PR merges, resolve the production alias to its current deployment for rollback, then create a fresh worktree from the updated `origin/main` and install dependencies there. Because the step 5 migration can run before newer commits land, compare every migration in that worktree's journal with the database and stop before deploy if any is missing. Any failed check stops the sequence before deploy.
 7. Run `vercel deploy --project lockscreen-editor-design --prod --yes --logs` from that worktree, record the deployment URL and build result.
 8. Run the smoke gate with the retained token and save redacted output. The gate command preserves a failing exit status after cleanup.
 
