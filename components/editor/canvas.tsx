@@ -400,7 +400,7 @@ export function Canvas({ editor, weather, now, album, night, nightPreview, overl
               variant="quiet"
               onClick={onToggleNight}
               className={cn(
-                'h-7 shrink-0 rounded-lg px-2.5 text-xs transition-colors',
+                'h-8 shrink-0 rounded-lg px-2.5 text-xs transition-colors',
                 nightPreview ? 'bg-primary/10 text-primary' : 'bg-secondary text-foreground hover:bg-secondary/70',
               )}
             >
