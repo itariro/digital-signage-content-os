@@ -341,13 +341,11 @@ export function MapArtStudio({ frameId, onAddToAlbum, onSettingsChange, mapArt, 
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    let resolveMove: (() => void) | undefined
-    const move = new Promise<void>((resolve) => { resolveMove = resolve })
+    const { promise: move, resolve: resolveMove } = Promise.withResolvers<void>()
     let timeout = 0
     const finish = () => {
       window.clearTimeout(timeout)
-      resolveMove?.()
-      resolveMove = undefined
+      resolveMove()
       map.off('moveend', finish)
       if (pendingCityMove.current === move) pendingCityMove.current = null
     }

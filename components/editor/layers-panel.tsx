@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 
 export function LayersPanel({ editor }: { editor: EditorApi }) {
   const { widgets, selected } = editor.state
-  const ordered = [...widgets].reverse()
+  const ordered = widgets.toReversed()
 
   if (widgets.length === 0) {
     return (
