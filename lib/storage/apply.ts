@@ -22,6 +22,8 @@ import {
   trashRoots,
   uploadsDir,
 } from './policy'
+import { getDatabaseMode } from '../db/mode'
+import { getSqliteRaw } from '../db/sqlite'
 import { buildGcPlan } from './plan'
 import type { GcCandidate, GcResult } from './types'
 
@@ -175,19 +177,32 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
         continue
       }
 
-      if (candidate.tier === 2) {
-        const refs = readStorageDbRefs()
-        if (!refs) {
-          result.skipped.push({ path: candidate.path, reason: 'database refs unavailable' })
-          continue
-        }
-        if (isLiveReference(candidate, refs)) {
-          result.skipped.push({ path: candidate.path, reason: 'live database reference' })
-          continue
-        }
-      }
-
+      // Tier-2 file deletion is coordinated with database writers by holding the
+      // SQLite write lock across the reference check and the rename. This
+      // prevents a content save from committing a new reference in between.
+      let dbTransactionOpen = false
+      let dbHandle: ReturnType<typeof getSqliteRaw> | null = null
       try {
+        if (candidate.tier === 2 && getDatabaseMode() === 'sqlite') {
+          dbHandle = getSqliteRaw()
+          dbHandle.exec('BEGIN IMMEDIATE')
+          dbTransactionOpen = true
+        }
+        if (candidate.tier === 2) {
+          const refs = readStorageDbRefs()
+          if (!refs) {
+            if (dbTransactionOpen && dbHandle) dbHandle.exec('ROLLBACK')
+            dbTransactionOpen = false
+            result.skipped.push({ path: candidate.path, reason: 'database refs unavailable' })
+            continue
+          }
+          if (isLiveReference(candidate, refs)) {
+            if (dbTransactionOpen && dbHandle) dbHandle.exec('ROLLBACK')
+            dbTransactionOpen = false
+            result.skipped.push({ path: candidate.path, reason: 'live database reference' })
+            continue
+          }
+        }
         const isDir = fs.existsSync(candidate.path) && fs.lstatSync(candidate.path).isDirectory()
         const stats = isDir ? dirStats(candidate.path) : pathStats(candidate.path)
         if (!stats.files && !fs.existsSync(candidate.path)) throw new Error('candidate disappeared')
@@ -233,6 +248,10 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
         const target = path.join(batch, trashName(candidate, index))
         fs.mkdirSync(path.dirname(target), { recursive: true })
         fs.renameSync(candidate.path, target)
+        if (dbTransactionOpen && dbHandle) {
+          dbHandle.exec('COMMIT')
+          dbTransactionOpen = false
+        }
 
         // Recheck live references after the move as well as before it. A
         // reference can appear between planning and deletion, so restore the
@@ -273,6 +292,10 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
           path: candidate.path,
           reason: error instanceof Error ? error.message : String(error),
         })
+      } finally {
+        if (dbTransactionOpen && dbHandle) {
+          try { dbHandle.exec('ROLLBACK') } catch {}
+        }
       }
     }
 
