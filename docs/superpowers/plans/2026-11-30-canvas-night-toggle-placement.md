@@ -319,7 +319,7 @@ with:
               variant="quiet"
               onClick={onToggleNight}
               className={cn(
-                'h-7 shrink-0 rounded-lg px-2.5 text-xs transition-colors',
+                'h-8 shrink-0 rounded-lg px-2.5 text-xs transition-colors',
                 nightPreview ? 'bg-primary/10 text-primary' : 'bg-secondary text-foreground hover:bg-secondary/70',
               )}
             >
@@ -528,8 +528,9 @@ In the editor at `http://localhost:3100/`:
 1. Select Safe area, then click Night. Confirm both remain active and the canvas dims into night mode.
 2. Click Preview. Confirm the full-screen overlay uses the same night simulation.
 3. Narrow the viewport below the `sm` breakpoint. Confirm the Night button shows only the Moon icon and keeps `aria-label="Night preview"`.
+4. Compare the Night button with the guide strip at wide and narrow widths. Confirm both have the same 32px outer height.
 
-Expected: all three checks pass.
+Expected: all four checks pass.
 
 - [ ] **Step 6: Re-run the repo checks**
 
