@@ -59,6 +59,7 @@ readonly MIN_RAM_KB=1000000
 # t_ensure_surf.
 RUNTIME_FILES=(
     /usr/local/bin/kiosk
+    /usr/local/bin/mural
     "${LIB_DIR}/session.sh"
     /usr/local/bin/kiosk-ctl
     /usr/local/bin/kiosk-xinit
@@ -1075,10 +1076,16 @@ build_kiosk_cli() {
 
 t_install_cli() {
     install -d -m 0755 /usr/local/bin
-    cat > /usr/local/bin/kiosk <<'KIOSK_EOF'
+    for name in kiosk mural; do
+        cat > "/usr/local/bin/${name}" <<'CLI_EOF'
 #!/bin/sh
 export KIOSK_CONFIG_PATH=/etc/kiosk/kiosk.conf
 export KIOSK_CLI_ENTRY=1
+if [ "$(basename "$0")" = mural ]; then
+    export MURAL_CLI_ENTRY=1
+else
+    unset MURAL_CLI_ENTRY
+fi
 APP_DIR="${DSCOS_APP_DIR:-/opt/dscos}"
 if [ -f /usr/local/lib/kiosk/build/kiosk/cli.js ]; then
     NODE_PATH="${APP_DIR}/node_modules" exec /usr/bin/node /usr/local/lib/kiosk/build/kiosk/cli.js "$@"
@@ -1087,13 +1094,13 @@ elif command -v tsx >/dev/null 2>&1; then
 elif command -v npx >/dev/null 2>&1; then
     exec npx --yes tsx "${APP_DIR}/lib/kiosk/cli.ts" "$@"
 else
-    echo "tsx is required to run kiosk CLI" >&2
+    echo "tsx is required to run the CLI" >&2
     exit 1
 fi
-KIOSK_EOF
-    chmod 0755 /usr/local/bin/kiosk
+CLI_EOF
+        chmod 0755 "/usr/local/bin/${name}"
+    done
     build_kiosk_cli
-    # convenience alias used by docs
 }
 
 t_deploy_app() {

@@ -29,6 +29,9 @@ import {
 } from './updater'
 import { parseOsRelease, isSupportedDebian, checkPrerequisites, formatBytes } from './device'
 import { normalizeBuildSymlinks } from '../release/archive'
+import { buildStorageReport } from '../storage/report'
+import { buildGcPlan } from '../storage/plan'
+import { applyGc } from '../storage/apply'
 
 export function configPath(): string { return process.env.KIOSK_CONFIG_PATH || '/etc/kiosk/kiosk.conf' }
 export const APP_SERVICE = 'dscos'
@@ -208,17 +211,20 @@ function execCmdLong(cmd: string, args: string[], opts: ExecOpts = {}): { status
   return execCmd(cmd, args, { ...opts, timeoutMs: opts.timeoutMs ?? 600000 })
 }
 
-function helpText(): string {
-  return `kiosk - Digital frame management CLI
+function helpText(muralMode = false): string {
+  return `${muralMode ? 'mural' : 'kiosk'} - Digital frame management CLI
 
-Usage: kiosk <command> [subcommand] [options]
+Usage: ${muralMode ? 'mural' : 'kiosk'} <command> [subcommand] [options]
 
 Top-level:
   install [--url URL] [--rotate DIR] [--yes]   Install/configure the frame
   setup                                       Alias for install
   status                                      Overall device + app status
   doctor                                      Diagnostics and remediation
-  version                                     Show app/installer/os versions
+${muralMode ? `  storage report [--json]             Report disk use and cleanup candidates
+  storage gc --dry-run [--json]       Plan cleanup without deleting
+  storage gc --yes [--json]           Apply cleanup after confirmation
+` : ''}  version                                     Show app/installer/os versions
   logs [--lines N] [--unit U]                 Show journal logs
   reset --yes                                 Reset config to defaults
   uninstall --yes                             Remove kiosk services
@@ -268,11 +274,11 @@ Global options:
   --help                                      Show help
 
 Examples:
-  kiosk install
-  kiosk config set standby.start 22:00
-  kiosk standby schedule set 22:00 06:00
-  kiosk app health
-  kiosk sync now
+  ${muralMode ? 'mural' : 'kiosk'} install
+  ${muralMode ? 'mural' : 'kiosk'} config set standby.start 22:00
+  ${muralMode ? 'mural' : 'kiosk'} standby schedule set 22:00 06:00
+  ${muralMode ? 'mural' : 'kiosk'} app health
+  ${muralMode ? 'mural' : 'kiosk'} sync now
 `
 }
 
@@ -1283,7 +1289,73 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
   return 0
 }
 
+function formatStorageReport(report: Awaited<ReturnType<typeof buildStorageReport>>): string {
+  const lines = [
+    `free: ${report.freeBytes} bytes`,
+    `target: ${report.targetBytes} bytes`,
+    `bleachbit: ${report.bleachbit.available ? report.bleachbit.cleaners.join(', ') : 'unavailable'}`,
+    `bleachbit missingCleaners: ${report.bleachbit.missingCleaners.join(', ') || 'none'}`,
+    'roots:',
+    ...report.roots.map((root) => `  ${root.root}: ${root.bytes} bytes in ${root.files} files (${root.path})`),
+    `runtime: ${report.runtime.bytes} bytes in ${report.runtime.files} files (${report.runtime.path})`,
+    `trash: ${report.trash.length} pending batch(es)`,
+  ]
+  return lines.join('\n')
+}
+
+function formatGcPlan(plan: Awaited<ReturnType<typeof buildGcPlan>>): string {
+  if (!plan.candidates.length) return 'no cleanup candidates'
+  return [
+    `${plan.candidates.length} candidate(s), projected ${plan.projectedBytes} bytes`,
+    ...plan.candidates.map((candidate) =>
+      `  tier ${candidate.tier} ${candidate.provider} ${candidate.path}: ${candidate.bytes} bytes (${candidate.reason})`,
+    ),
+  ].join('\n')
+}
+
+function formatGcResult(result: Awaited<ReturnType<typeof applyGc>>): string {
+  const lines = [
+    `removed: ${result.removedBytes} bytes`,
+    `free: ${result.freeBytesBefore} -> ${result.freeBytesAfter} bytes`,
+    `bleachbit: ${result.bleachbitCleaners.join(', ') || 'none'}`,
+    `skipped: ${result.skipped.length}`,
+    `failures: ${result.failures.length}`,
+  ]
+  for (const failure of result.failures) lines.push(`  failure ${failure.path}: ${failure.reason}`)
+  return lines.join('\n')
+}
+
+async function cmdStorage(ctx: Ctx, subcommand: string, args: string[]): Promise<number> {
+  if (subcommand === 'report') {
+    const report = await buildStorageReport()
+    out(ctx, ctx.json ? JSON.stringify(report, null, 2) : formatStorageReport(report))
+    return 0
+  }
+  if (subcommand === 'gc') {
+    const dryRun = args.includes('--dry-run')
+    if (dryRun && ctx.yes) {
+      err(ctx, 'use --dry-run or --yes, not both')
+      return 2
+    }
+    const plan = await buildGcPlan()
+    if (dryRun) {
+      out(ctx, ctx.json ? JSON.stringify(plan, null, 2) : formatGcPlan(plan))
+      return 0
+    }
+    if (!ctx.yes) {
+      err(ctx, 'storage gc requires --dry-run or --yes')
+      return 2
+    }
+    const result = await applyGc({ plan })
+    out(ctx, ctx.json ? JSON.stringify(result, null, 2) : formatGcResult(result))
+    return result.exitCode
+  }
+  err(ctx, `unknown storage subcommand: ${subcommand}`)
+  return 2
+}
+
 export async function runCli(argv: string[]): Promise<RunResult> {
+  const muralMode = process.env.MURAL_CLI_ENTRY === '1'
   const ctx: Ctx = { argv: [...argv], stdout: [], stderr: [], json: false, yes: false }
   // global flags
   const filtered: string[] = []
@@ -1298,7 +1370,7 @@ export async function runCli(argv: string[]): Promise<RunResult> {
   try {
     const cmd = args[0]
     if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
-      out(ctx, helpText())
+      out(ctx, helpText(muralMode))
       code = 0
     } else if (cmd === 'install' || cmd === 'setup') {
       out(ctx, 'Run install-kiosk.sh to install; use `kiosk setup` on device after install.')
@@ -1328,6 +1400,13 @@ export async function runCli(argv: string[]): Promise<RunResult> {
         return errors.length || report.state !== 'healthy' ? 1 : 0
       })
       code = typeof r === 'number' ? r : 0
+    } else if (cmd === 'storage') {
+      if (!muralMode) {
+        err(ctx, 'unknown command: storage (use mural storage)')
+        code = 2
+      } else {
+        code = await cmdStorage(ctx, args[1] || 'report', args.slice(2))
+      }
     } else if (cmd === 'uninstall') {
       if (!ctx.yes) { err(ctx, 'uninstall requires --yes'); code = 2 }
       else { code = await cmdUninstall(ctx) }
@@ -1355,7 +1434,7 @@ export async function runCli(argv: string[]): Promise<RunResult> {
       code = await cmdPassword(ctx, args[1])
     } else {
       err(ctx, `unknown command: ${cmd}`)
-      out(ctx, helpText())
+      out(ctx, helpText(muralMode))
       code = 2
     }
   } catch (e: any) {
