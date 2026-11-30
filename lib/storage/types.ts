@@ -12,6 +12,7 @@ export interface RootUsage {
 export interface BleachBitStatus {
   available: boolean
   cleaners: string[]
+  missingCleaners: string[]
 }
 
 export interface RuntimeUsage {

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  BLEACHBIT_ALLOWLIST,
   appDir,
   dataDir,
   storageRoot,
@@ -9,7 +10,7 @@ import {
   updateRoot,
 } from './policy'
 import { dirStats, filesystemStats, listDirs, pathStats } from './fs-utils'
-import { listCleaners, type ExecFileFn } from './os-cleanup'
+import { discoverCleaners, resolveAllowlist, type ExecFileFn } from './os-cleanup'
 import { isDevelopmentOnly } from './runtime-manifest'
 import type { RootUsage, StorageReport } from './types'
 
@@ -45,7 +46,9 @@ export async function buildStorageReport(opts: { exec?: ExecFileFn } = {}): Prom
     const stats = dirStats(rootPath)
     return { root, path: rootPath, bytes: stats.bytes, files: stats.files }
   })
-  const cleaners = await listCleaners(opts.exec)
+  const discovered = await discoverCleaners(opts.exec)
+  const cleaners = resolveAllowlist(discovered.cleaners)
+  const missingCleaners = BLEACHBIT_ALLOWLIST.filter((id) => !cleaners.includes(id))
   const fsStats = filesystemStats(storageRoot())
   return {
     generatedAt: new Date().toISOString(),
@@ -54,7 +57,7 @@ export async function buildStorageReport(opts: { exec?: ExecFileFn } = {}): Prom
     targetBytes: targetFreeBytes(fsStats.totalBytes),
     roots: usage,
     runtime: runtimeUsage(appDir()),
-    bleachbit: { available: cleaners.length > 0, cleaners },
+    bleachbit: { available: discovered.available, cleaners, missingCleaners },
     trash: listDirs(trashRoot()),
   }
 }

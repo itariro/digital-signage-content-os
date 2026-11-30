@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import {
   assertAllowedIds,
   clean,
+  discoverCleaners,
   listCleaners,
   parsePreviewBytes,
   preview,
@@ -33,6 +34,21 @@ describe('os cleanup adapter', () => {
       'system.tmp',
       'thumbnails.cache',
     ].filter((id) => available.includes(id)))
+  })
+
+  it('distinguishes successful discovery from a failed discovery', async () => {
+    const ok: ExecFileFn = vi.fn(async () => ({
+      stdout: 'apt.clean\nunknown.id\n',
+      stderr: '',
+    }))
+    expect(await discoverCleaners(ok)).toEqual({ available: true, cleaners: ['apt.clean', 'unknown.id'] })
+    expect(ok).toHaveBeenCalledWith('/test/bleachbit', ['--list-cleaners'])
+
+    const fail: ExecFileFn = vi.fn(async () => {
+      throw new Error('not installed')
+    })
+    expect(await discoverCleaners(fail)).toEqual({ available: false, cleaners: [] })
+    expect(fail).toHaveBeenCalledWith('/test/bleachbit', ['--list-cleaners'])
   })
 
   it('parses human-sized preview output', () => {

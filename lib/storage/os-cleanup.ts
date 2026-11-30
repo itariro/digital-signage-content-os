@@ -31,16 +31,26 @@ export function assertAllowedIds(ids: string[]): void {
   if (rejected.length) throw new Error(`BleachBit cleaner not allowlisted: ${rejected.join(', ')}`)
 }
 
-export async function listCleaners(exec: ExecFileFn = runExecFile): Promise<string[]> {
+export async function discoverCleaners(
+  exec: ExecFileFn = runExecFile,
+): Promise<{ available: boolean; cleaners: string[] }> {
   try {
     const { stdout } = await exec(bleachbitBin(), ['--list-cleaners'])
-    return stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => /^[a-z0-9_-]+\.[a-z0-9_-]+$/i.test(line))
+    return {
+      available: true,
+      cleaners: stdout
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => /^[a-z0-9_-]+\.[a-z0-9_-]+$/i.test(line)),
+    }
   } catch {
-    return []
+    return { available: false, cleaners: [] }
   }
+}
+
+export async function listCleaners(exec: ExecFileFn = runExecFile): Promise<string[]> {
+  const discovered = await discoverCleaners(exec)
+  return discovered.cleaners
 }
 
 export function resolveAllowlist(available: string[]): string[] {
