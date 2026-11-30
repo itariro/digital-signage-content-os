@@ -77,6 +77,42 @@ describe('mural storage CLI', () => {
     expect(result.stderr).toContain('--yes')
   })
 
+  it('dry run human output reports missing cleaners and no estimates when BleachBit is absent', async () => {
+    const result = await runCli(['storage', 'gc', '--dry-run'])
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain('bleachbit missingCleaners:')
+    expect(result.stdout).toContain('apt.clean')
+    expect(result.stdout).not.toContain('BleachBit estimates')
+  })
+
+  it('dry run human output marks projected bytes as estimates when BleachBit is available', async () => {
+    const bin = process.env.MURAL_BLEACHBIT_BIN!
+    fs.mkdirSync(path.dirname(bin), { recursive: true })
+    fs.writeFileSync(bin, '#!/bin/sh\ncase "$1" in\n  --list-cleaners) printf "apt.clean\\n" ;;\n  --preview) printf "Preview: 1MB\\n" ;;\nesac\n')
+    fs.chmodSync(bin, 0o755)
+
+    const result = await runCli(['storage', 'gc', '--dry-run'])
+
+    expect(result.exitCode).toBe(0)
+    expect(result.stdout).toContain('includes BleachBit estimates')
+    expect(result.stdout).toContain('bleachbit missingCleaners:')
+    expect(result.stdout).toContain('apt.clean')
+  })
+
+  it('bare gc exits 2 without building a plan', async () => {
+    const bin = process.env.MURAL_BLEACHBIT_BIN!
+    const marker = path.join(root, 'bleachbit-invoked')
+    fs.mkdirSync(path.dirname(bin), { recursive: true })
+    fs.writeFileSync(bin, `#!/bin/sh\nprintf invoked > '${marker}'\n`)
+    fs.chmodSync(bin, 0o755)
+
+    const result = await runCli(['storage', 'gc'])
+
+    expect(result.exitCode).toBe(2)
+    expect(result.stderr).toContain('--dry-run or --yes')
+    expect(fs.existsSync(marker)).toBe(false)
+  })
+
   it('apply removes candidates with --yes', async () => {
     const orphan = path.join(process.env.FRAME_DATA_DIR!, 'uploads', 'orphan.png')
     const result = await runCli(['storage', 'gc', '--yes', '--json'])

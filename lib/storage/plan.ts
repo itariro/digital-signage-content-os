@@ -186,9 +186,7 @@ function trashCandidates(nowMs: number): GcCandidate[] {
   })
 }
 
-async function bleachbitCandidates(exec?: ExecFileFn): Promise<GcCandidate[]> {
-  const available = await listCleaners(exec)
-  const ids = resolveAllowlist(available).filter((id) => (BLEACHBIT_ALLOWLIST as readonly string[]).includes(id))
+async function bleachbitCandidates(ids: string[], exec?: ExecFileFn): Promise<GcCandidate[]> {
   const candidates: GcCandidate[] = []
   for (const id of ids) {
     const result = await preview(id, exec)
@@ -252,6 +250,8 @@ function tier2Candidates(nowMs: number): GcCandidate[] {
 // The planner itself does not stop early and does not apply anything.
 export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
   const nowMs = opts.nowMs ?? Date.now()
+  const allowlist = resolveAllowlist(await listCleaners(opts.exec))
+  const missingCleaners = (BLEACHBIT_ALLOWLIST as readonly string[]).filter((id) => !allowlist.includes(id))
   const candidates = [
     ...updateCandidates(nowMs),
     ...runtimeBackupCandidates(nowMs),
@@ -259,7 +259,7 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
     ...dbBackupCandidates(nowMs),
     ...dbRowCandidates(nowMs),
     ...trashCandidates(nowMs),
-    ...(await bleachbitCandidates(opts.exec)),
+    ...(await bleachbitCandidates(allowlist, opts.exec)),
     ...tier2Candidates(nowMs),
   ].sort((a, b) => a.tier - b.tier || b.ageDays - a.ageDays || a.path.localeCompare(b.path))
 
@@ -270,6 +270,8 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
     // BleachBit preview bytes are estimates, so this total is an estimate too.
     // Apply and report must not present it as exact reclaimed space.
     projectedBytes: candidates.reduce((sum, candidate) => sum + candidate.bytes, 0),
+    projectedBytesAreEstimate: candidates.some((candidate) => candidate.provider === 'bleachbit'),
+    missingCleaners,
     targetBytes: targetFreeBytes(fsStats.totalBytes),
     freeBytes: fsStats.freeBytes,
   }

@@ -6,19 +6,26 @@ import { seedStorageFixture } from '../tests/fixtures/storage'
 import { buildStorageReport } from '../lib/storage/report'
 import { buildGcPlan } from '../lib/storage/plan'
 import { applyGc } from '../lib/storage/apply'
+import { targetFreeBytes } from '../lib/storage/policy'
 
 async function main() {
   const mode = process.argv[2] || 'after'
   const root = process.env.MURAL_EVIDENCE_ROOT || path.join(os.tmpdir(), `mural-storage-evidence-${mode}-${process.pid}`)
   await seedStorageFixture(root)
 
-  process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
-  process.env.MURAL_TEST_FREE_BYTES = '0'
+  const totalBytes = 8 * 1024 ** 3
+  const startingFree = targetFreeBytes(totalBytes) - 1
+  process.env.MURAL_TEST_TOTAL_BYTES = String(totalBytes)
+  process.env.MURAL_TEST_FREE_BYTES = String(startingFree)
 
   const before = await buildStorageReport()
   const plan = await buildGcPlan({ nowMs: Date.now() })
   const result = await applyGc({ plan, nowMs: Date.now() })
+  if (result.failures.length) throw new Error(`apply gc failed: ${result.failures.map((failure) => failure.reason).join(', ')}`)
+  if (result.removedBytes === 0) throw new Error('apply gc removed no bytes')
+  process.env.MURAL_TEST_FREE_BYTES = String(startingFree + result.removedBytes)
   const after = await buildStorageReport()
+  if (after.freeBytes < after.targetBytes) throw new Error(`after free bytes ${after.freeBytes} below target ${after.targetBytes}`)
 
   const evidenceDir = 'docs/evidence/storage'
   const version = JSON.parse(fs.readFileSync('package.json', 'utf8')).version
@@ -39,6 +46,8 @@ async function main() {
     plan,
     result,
     after,
+    simulatedFreeBytesBefore: startingFree,
+    simulatedFreeBytesAfter: startingFree + result.removedBytes,
     releaseArchiveBytes: archivePath ? fs.statSync(archivePath).size : 0,
     releaseArchiveEntries: entries.length,
     releaseArchivePath: archivePath,

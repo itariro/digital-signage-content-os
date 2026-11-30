@@ -1313,13 +1313,15 @@ function formatStorageReport(report: Awaited<ReturnType<typeof buildStorageRepor
 }
 
 function formatGcPlan(plan: Awaited<ReturnType<typeof buildGcPlan>>): string {
-  if (!plan.candidates.length) return 'no cleanup candidates'
-  return [
-    `${plan.candidates.length} candidate(s), projected ${plan.projectedBytes} bytes`,
-    ...plan.candidates.map((candidate) =>
-      `  tier ${candidate.tier} ${candidate.provider} ${candidate.path}: ${candidate.bytes} bytes (${candidate.reason})`,
-    ),
-  ].join('\n')
+  const lines = [
+    `${plan.candidates.length} candidate(s), projected ${plan.projectedBytes} bytes${plan.projectedBytesAreEstimate ? ' (includes BleachBit estimates)' : ''}`,
+    `bleachbit missingCleaners: ${plan.missingCleaners.join(', ') || 'none'}`,
+  ]
+  if (!plan.candidates.length) lines.push('no cleanup candidates')
+  lines.push(...plan.candidates.map((candidate) =>
+    `  tier ${candidate.tier} ${candidate.provider} ${candidate.path}: ${candidate.bytes} bytes (${candidate.reason})`,
+  ))
+  return lines.join('\n')
 }
 
 function formatGcResult(result: Awaited<ReturnType<typeof applyGc>>): string {
@@ -1346,14 +1348,14 @@ async function cmdStorage(ctx: Ctx, subcommand: string, args: string[]): Promise
       err(ctx, 'use --dry-run or --yes, not both')
       return 2
     }
+    if (!dryRun && !ctx.yes) {
+      err(ctx, 'storage gc requires --dry-run or --yes')
+      return 2
+    }
     const plan = await buildGcPlan()
     if (dryRun) {
       out(ctx, ctx.json ? JSON.stringify(plan, null, 2) : formatGcPlan(plan))
       return 0
-    }
-    if (!ctx.yes) {
-      err(ctx, 'storage gc requires --dry-run or --yes')
-      return 2
     }
     const result = await applyGc({ plan })
     out(ctx, ctx.json ? JSON.stringify(result, null, 2) : formatGcResult(result))

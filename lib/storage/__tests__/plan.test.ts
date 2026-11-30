@@ -66,6 +66,35 @@ describe('storage planner', () => {
     expect(plan.projectedBytes).toBe(plan.candidates.reduce((sum, candidate) => sum + candidate.bytes, 0))
   })
 
+  it('does not change frame database bytes or mtimes while planning', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-plan-readonly-')))
+    const dbFiles = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name)
+        if (entry.isDirectory()) found.push(...dbFiles(full))
+        else if (entry.name.startsWith('frame.db')) found.push(full)
+      }
+      return found
+    }
+    const snapshot = () => Object.fromEntries(dbFiles(fixture.dataDir).map((file) => [file, {
+      bytes: fs.readFileSync(file),
+      mtimeMs: fs.statSync(file).mtimeMs,
+    }]))
+    const before = snapshot()
+    expect(Object.keys(before).length).toBeGreaterThan(0)
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+
+    await buildGcPlan({ nowMs: fixture.nowMs, exec })
+
+    const after = snapshot()
+    expect(Object.keys(after).sort()).toEqual(Object.keys(before).sort())
+    for (const [file, initial] of Object.entries(before)) {
+      expect(after[file].bytes.equals(initial.bytes)).toBe(true)
+      expect(after[file].mtimeMs).toBe(initial.mtimeMs)
+    }
+  })
+
   it('uses the injected clock for app backup, database backup, and trash ages', async () => {
     const nowMs = Date.now() + 100 * DAY_MS
     const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-plan-clock-')), nowMs)

@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { acquireUpdateLock, lockFile } from '../kiosk/updater'
 import { deleteExpiredCanvasState, deleteOldHistory } from './db-refs'
-import { dirStats, filesystemStats, listDirs, pathStats } from './fs-utils'
+import { dirStats, filesystemStats, pathStats } from './fs-utils'
 import { clean, type ExecFileFn } from './os-cleanup'
 import {
   RETENTION,
@@ -22,14 +22,6 @@ export interface ApplyOptions {
 
 function trashName(candidate: GcCandidate, index: number): string {
   return `${String(index).padStart(4, '0')}-${candidate.path.replace(/^[/\\]+/, '').replace(/[:/\\]+/g, '_')}`
-}
-
-function clearCompletedTrash(): void {
-  const root = trashRoot()
-  for (const dir of listDirs(root)) {
-    const manifest = path.join(dir, 'plan.json')
-    if (fs.existsSync(manifest)) fs.rmSync(dir, { recursive: true, force: true })
-  }
 }
 
 export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
@@ -138,7 +130,6 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
       }
     }
 
-    clearCompletedTrash()
     result.freeBytesAfter = filesystemStats(stagingRoot()).freeBytes
     result.exitCode = result.failures.length ? 3 : 0
     return result

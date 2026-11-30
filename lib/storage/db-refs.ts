@@ -1,5 +1,5 @@
 import { getDatabaseMode } from '../db/mode'
-import { getSqliteRaw } from '../db/sqlite'
+import { getSqliteRaw, getSqliteReadOnly } from '../db/sqlite'
 import { parseCanvasAssetRef } from '../canvas/asset-refs'
 
 export interface StorageDbRefs {
@@ -34,7 +34,7 @@ function parseJson(text: unknown): unknown {
 
 export function readStorageDbRefs(): StorageDbRefs | null {
   if (getDatabaseMode() !== 'sqlite') return null
-  const raw = getSqliteRaw() as any
+  const raw = getSqliteReadOnly() as any
   const refs: StorageDbRefs = {
     uploadNames: new Set<string>(),
     mediaNames: new Set<string>(),
@@ -42,6 +42,7 @@ export function readStorageDbRefs(): StorageDbRefs | null {
     assetIds: new Set<string>(),
     canvasHashes: new Set<string>(),
   }
+  if (!raw) return refs
 
   for (const row of raw.prepare('SELECT data FROM frame_documents').all() as Array<{ data: unknown }>) {
     walkStrings(parseJson(row.data), (text) => {
@@ -77,7 +78,8 @@ export function readStorageDbRefs(): StorageDbRefs | null {
 
 export function countOldHistory(cutoffMs: number): number {
   if (getDatabaseMode() !== 'sqlite') return 0
-  const raw = getSqliteRaw() as any
+  const raw = getSqliteReadOnly() as any
+  if (!raw) return 0
   const row = raw.prepare('SELECT count(*) AS n FROM display_history WHERE shown_at < ?').get(cutoffMs)
   return Number(row?.n ?? 0)
 }
@@ -100,7 +102,8 @@ function isExpiredCanvasState(data: unknown, nowMs: number): boolean {
 
 export function countExpiredCanvasState(nowMs: number): number {
   if (getDatabaseMode() !== 'sqlite') return 0
-  const raw = getSqliteRaw() as any
+  const raw = getSqliteReadOnly() as any
+  if (!raw) return 0
   const rows = raw.prepare('SELECT data FROM canvas_state').all() as Array<{ data: unknown }>
   return rows.filter((row) => isExpiredCanvasState(row.data, nowMs)).length
 }

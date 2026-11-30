@@ -49,6 +49,8 @@ export interface GcPlan {
   generatedAt: string
   candidates: GcCandidate[]
   projectedBytes: number
+  projectedBytesAreEstimate: boolean
+  missingCleaners: string[]
   targetBytes: number
   freeBytes: number
 }
