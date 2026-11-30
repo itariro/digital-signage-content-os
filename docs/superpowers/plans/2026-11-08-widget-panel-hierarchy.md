@@ -1,4 +1,5 @@
 # Widget Panel Hierarchy Refinement Implementation Plan
+> **Superseded placement:** The Night preview control now sits beside Safe area in the canvas control strip under the [2026-11-30 canvas Night toggle placement spec](../specs/2026-11-30-canvas-night-toggle-placement-design.md). Older instructions to put Night in the top bar are historical.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 

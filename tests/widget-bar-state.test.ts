@@ -26,15 +26,18 @@ describe('widget bar state lift', () => {
     expect(editorSrc).toMatch(/<Canvas[\s\S]*?onOverlayChange=\{setOverlay\}/)
   })
 
-  it('Editor gives TopBar control of the existing Night preview state', () => {
+  it('Editor owns Night preview state and passes it to Canvas', () => {
     expect(editorSrc).toMatch(/const \[nightPreview,\s*setNightPreview\]\s*=\s*useState\(false\)/)
-    expect(editorSrc).toMatch(/<TopBar[\s\S]*?nightPreview=\{nightPreview\}/)
-    expect(editorSrc).toMatch(/<TopBar[\s\S]*?onToggleNight=/)
+    expect(editorSrc).toMatch(/<Canvas[\s\S]*?nightPreview=\{nightPreview\}/)
+    expect(editorSrc).toMatch(/<Canvas[\s\S]*?onToggleNight=/)
   })
 
-  it('TopBar Night preview button reflects and toggles its controlled state', () => {
-    expect(topBarSrc).toContain('aria-pressed={nightPreview}')
-    expect(topBarSrc).toContain('onClick={onToggleNight}')
+  it('Canvas Night preview button reflects and toggles its controlled state', () => {
+    expect(canvasSrc).toContain('aria-label="Night preview"')
+    expect(canvasSrc).toContain('aria-pressed={nightPreview}')
+    expect(canvasSrc).toContain('onClick={onToggleNight}')
+    expect(topBarSrc).not.toContain('aria-label="Night preview"')
+    expect(topBarSrc).not.toContain('onClick={onToggleNight}')
   })
 
   it('Editor has no dead Menu / PanelLeftClose buttons', () => {
