@@ -1603,6 +1603,7 @@ PACKAGES=(
     openbox
     surf
     cron
+    bleachbit
     dbus-x11 dbus-user-session
     curl ca-certificates
     fonts-dejavu-core fonts-noto-color-emoji

@@ -32,6 +32,8 @@ import { normalizeBuildSymlinks } from '../release/archive'
 import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
+import { filesystemStats } from '../storage/fs-utils'
+import { targetFreeBytes } from '../storage/policy'
 
 export function configPath(): string { return process.env.KIOSK_CONFIG_PATH || '/etc/kiosk/kiosk.conf' }
 export const APP_SERVICE = 'dscos'
@@ -759,6 +761,13 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   const version = targetVersion || info.version
   if (!version || version === 'unknown') {
     err(ctx, 'could not resolve release version')
+    return 1
+  }
+
+  const space = filesystemStats(process.env.KIOSK_UPDATE_ROOT || '/var/lib/dscos-updates')
+  const requiredFree = targetFreeBytes(space.totalBytes)
+  if (space.freeBytes < requiredFree) {
+    err(ctx, `not enough free space: ${space.freeBytes} bytes available, ${requiredFree} required; run mural storage gc`)
     return 1
   }
 
