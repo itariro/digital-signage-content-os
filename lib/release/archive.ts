@@ -102,7 +102,15 @@ function copyBuildOutput(root: string, destination: string): void {
     verbatimSymlinks: true,
     filter: (entry) => {
       const relative = path.relative(source, entry)
-      return relative !== 'cache' && !relative.startsWith(`cache${path.sep}`)
+      // Turbopack copies tests, docs and source maps into .next/standalone.
+      // Verification rejects them as development-only. Root node_modules here
+      // holds the alias shims normalized below, so keep those.
+      const shim = relative === 'node_modules' || relative.startsWith(`node_modules${path.sep}`)
+      return (
+        relative !== 'cache' &&
+        !relative.startsWith(`cache${path.sep}`) &&
+        (!isDevelopmentOnly(relative) || shim)
+      )
     },
   })
 }

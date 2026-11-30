@@ -367,6 +367,22 @@ regular sync interval from `SYNC_INTERVAL_MINUTES` (default `15` minutes). Check
 the Status tab in the console to see whether reports arrive within the expected
 5 seconds.
 
+## Storage management
+
+`mural` is the new CLI entry point. The legacy `kiosk` binary remains available, but storage commands live only on `mural`.
+
+- `mural storage report [--json]` shows free space, target space, bytes by root, installed runtime bytes, BleachBit availability, missing cleaner IDs (`missingCleaners`), and pending trash batches. It does not write.
+- `mural storage gc --dry-run [--json]` prints every candidate, its tier, provider, reason, and projected bytes. It does not write. The plan lists all candidates; apply stops once the free-space target is reached.
+- `mural storage gc --yes [--json]` acquires the update lock, rechecks candidates, moves native paths into same-filesystem trash, removes that trash, then runs allowlisted BleachBit cleanup if more space is needed.
+
+GC is manual. No timer or daemon runs it. The default target is 2 GiB free on filesystems of at least 7 GiB, which covers 8 GB devices, or 20 percent of total space capped at 2 GiB on smaller filesystems.
+
+Tier 1 reclaims stale update staging, completed runtime snapshots older than 7 days except the newest, app backups beyond the last-known-good copy, database backups beyond the 3 newest, display history older than 7 days, expired canvas state, previous trash batches, and allowlisted OS caches. Tier 2 adds uploads, media, canvas assets, and asset files older than 30 days with no database reference.
+
+The live database, current `/opt/dscos`, `state.json`, `lock.db`, incomplete runtime snapshots, `/etc/kiosk/kiosk.conf`, `/etc/dscos/frame.env`, the minimum backup set, and referenced content are never deleted.
+
+Exit codes: 0 success, 1 runtime error or lock contention, 2 usage or missing `--yes`, 3 apply finished with candidate failures. If power is lost after rename, the next `report` lists pending trash and the next successful `gc --yes` removes it.
+
 ### Updates
 
 ```text
