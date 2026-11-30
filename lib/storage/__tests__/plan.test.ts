@@ -1,0 +1,67 @@
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { seedStorageFixture } from '../../../tests/fixtures/storage'
+import { buildGcPlan } from '../plan'
+import type { ExecFileFn } from '../os-cleanup'
+
+const fixtureEnvKeys = [
+  'FRAME_MODE',
+  'DATABASE_URL',
+  'FRAME_DATA_DIR',
+  'FRAME_DB_PATH',
+  'KIOSK_UPDATE_ROOT',
+  'KIOSK_UPDATE_STATE',
+  'DSCOS_APP_DIR',
+  'MURAL_STORAGE_ROOT',
+  'MURAL_BLEACHBIT_BIN',
+  'MURAL_TEST_TOTAL_BYTES',
+  'MURAL_TEST_FREE_BYTES',
+] as const
+
+describe('storage planner', () => {
+  let savedEnv: Record<string, string | undefined> = {}
+
+  beforeEach(() => {
+    savedEnv = {}
+    for (const key of fixtureEnvKeys) savedEnv[key] = process.env[key]
+  })
+
+  afterEach(() => {
+    for (const key of fixtureEnvKeys) {
+      const value = savedEnv[key]
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+
+  it('classifies tier 1, tier 2, never-delete, and BleachBit candidates', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-plan-')))
+    const exec: ExecFileFn = vi.fn(async (_file, args) => {
+      if (args[0] === '--list-cleaners') return { stdout: 'apt.clean\napt.autoremove\nsystem.tmp\n', stderr: '' }
+      if (args[0] === '--preview') return { stdout: 'Preview: 1MB\n', stderr: '' }
+      return { stdout: '', stderr: '' }
+    })
+    const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
+    const paths = plan.candidates.map((candidate) => candidate.path)
+
+    expect(paths).toContain(path.join(fixture.updateRoot, 'staging', '0.9.0'))
+    expect(paths).toContain(path.join(fixture.updateRoot, 'backup', '0.9.0'))
+    expect(paths).toContain(path.join(fixture.dataDir, 'backups', 'frame-a.db'))
+    expect(paths).toContain('sqlite://display_history/expired')
+    expect(paths).toContain(path.join(fixture.uploadsDir, 'orphan.png'))
+    expect(paths).toContain(path.join(fixture.canvasAssetsDir, `${'d'.repeat(64)}.png`))
+    expect(paths).toContain('apt.clean')
+
+    expect(paths).not.toContain(fixture.appDir)
+    expect(paths).not.toContain(path.join(fixture.updateRoot, 'backup', '1.0.0'))
+    expect(paths).not.toContain(path.join(fixture.updateRoot, 'runtime-backup', 'broken'))
+    expect(paths).not.toContain(path.join(fixture.dataDir, 'backups', 'frame-c.db'))
+    expect(paths).not.toContain(path.join(fixture.uploadsDir, 'referenced.png'))
+
+    expect(plan.candidates.every((candidate) => candidate.tier === 1 || candidate.tier === 2)).toBe(true)
+    expect(plan.candidates.find((candidate) => candidate.path === 'apt.clean')!.provider).toBe('bleachbit')
+    expect(plan.projectedBytes).toBe(plan.candidates.reduce((sum, candidate) => sum + candidate.bytes, 0))
+  })
+})
