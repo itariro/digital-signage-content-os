@@ -17,7 +17,7 @@ export function dbFilePath() {
 }
 
 function siblingsOf(p: string): string[] {
-  return [p + '-wal', p + '-shm'].filter((s) => fs.existsSync(s))
+  return [p + '-wal', p + '-shm'].filter((s) => fs.existsSync(/* turbopackIgnore: true */ s))
 }
 
 /**
@@ -27,7 +27,7 @@ function siblingsOf(p: string): string[] {
  */
 export function snapshotIfPopulated(dataDir?: string, dbPath = dbFilePath()): string | null {
   const dd = dataDir || process.env.FRAME_DATA_DIR || `${process.cwd()}/.data`
-  if (!fs.existsSync(dbPath) || fs.statSync(dbPath).size === 0) return null
+  if (!fs.existsSync(/* turbopackIgnore: true */ dbPath) || fs.statSync(/* turbopackIgnore: true */ dbPath).size === 0) return null
   let populated = false
   try {
     const Database = require('better-sqlite3')
@@ -45,8 +45,8 @@ export function snapshotIfPopulated(dataDir?: string, dbPath = dbFilePath()): st
 }
 
 export function pruneBackups(dir = backupDir(), maxN = Number(process.env.BACKUP_MAX ?? 10)) {
-  if (!fs.existsSync(dir)) return
-  const dbs = fs.readdirSync(dir)
+  if (!fs.existsSync(/* turbopackIgnore: true */ dir)) return
+  const dbs = fs.readdirSync(/* turbopackIgnore: true */ dir)
     .filter((f) => /^frame-.*\.db$/.test(f))
     .map((f) => ({ name: f, mtime: fs.statSync(path.join(dir, f)).mtimeMs, path: path.join(dir, f) }))
   const keep = new Set(rotateBackups(dbs, maxN).map((f) => f.path))
@@ -64,8 +64,8 @@ export function pruneBackups(dir = backupDir(), maxN = Number(process.env.BACKUP
  * drops stale -wal/-shm of the broken file.
  */
 export function restoreLatestBackup(dir = backupDir(), dst = dbFilePath()): boolean {
-  if (!fs.existsSync(dir)) return false
-  const dbs = fs.readdirSync(dir)
+  if (!fs.existsSync(/* turbopackIgnore: true */ dir)) return false
+  const dbs = fs.readdirSync(/* turbopackIgnore: true */ dir)
     .filter((f) => /^frame-.*\.db$/.test(f) && !/-wal$|-shm$/.test(f))
     .map((f) => ({ name: f, mtime: fs.statSync(path.join(dir, f)).mtimeMs, path: path.join(dir, f) }))
   const newest = dbs.sort((a, b) => b.mtime - a.mtime)[0]

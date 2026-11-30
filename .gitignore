@@ -24,3 +24,6 @@ yarn.lock
 
 # Local release output
 dist/
+
+# Local test evidence
+.artifacts/
