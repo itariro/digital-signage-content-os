@@ -27,27 +27,34 @@ which before-and-after || npm install -g @vercel/before-and-after
 
 Expected: `before-and-after` resolves.
 
-- [ ] **Step 2: Confirm the old editor is reachable**
+- [ ] **Step 2: Start an auth-free editor on port 3100**
+
+The shared port 3000 is Clerk-gated and the capture browser has no signed-in session. Use this worktree's own dev server with Clerk keys unset so `app/page.tsx` renders `Editor` directly.
 
 Run:
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/
+mkdir -p .artifacts/night-toggle
+pnpm install --frozen-lockfile
+CLERK_SECRET_KEY= NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY= pnpm dev -p 3100 > .artifacts/night-toggle/dev-3100.log 2>&1 &
+echo $! > .artifacts/night-toggle/dev-3100.pid
+for i in $(seq 1 90); do curl -fsS -o /dev/null http://localhost:3100/ && break; sleep 1; done
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3100/
+lsof -nP -iTCP:3100 -sTCP:LISTEN
 ```
 
-Expected: `200`. If the port is closed or the page is protected, ask the user for a signed-in editor URL that still has the Night button in the top bar. Do not start a new dev server or switch branches.
+Expected: HTTP `200`, and `lsof` lists the process recorded in `.artifacts/night-toggle/dev-3100.pid`. If another process owns port 3100, stop and ask instead of capturing from it. Do not switch branches.
 
 - [ ] **Step 3: Capture the viewport**
 
 Run:
 
 ```bash
-mkdir -p .artifacts/night-toggle
-npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --size 1440x900 -o .artifacts/night-toggle/before
+npx @vercel/before-and-after http://localhost:3100/ http://localhost:3100/ --size 1440x900 -o .artifacts/night-toggle/before
 cp "$(ls -t .artifacts/night-toggle/before/localhost-before-*.png | head -n 1)" .artifacts/night-toggle/night-before.png
 ```
 
-Expected: `.artifacts/night-toggle/night-before.png` shows the editor header with the Night button and the canvas guide strip below the frame.
+Expected: `.artifacts/night-toggle/night-before.png` shows the editor header with the Night button and the canvas guide strip below the frame. Verify the image content with OCR or direct inspection before reporting success.
 
 ### Task 2: Move the Night control with failing tests first
 
@@ -478,17 +485,17 @@ git commit -m "Docs: supersede top-bar Night placement"
 Run:
 
 ```bash
-curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3000/
+curl -s -o /dev/null -w "%{http_code}\n" http://localhost:3100/
 ```
 
-Expected: `200`. Use the same signed-in URL supplied in Task 1 if the default port was not available.
+Expected: `200`. Use the auth-free dev server started in Task 1; if it stopped, restart it with the Task 1 command and confirm process ownership before capturing.
 
 - [ ] **Step 2: Capture the desktop after state**
 
 Run:
 
 ```bash
-npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --size 1440x900 -o .artifacts/night-toggle/after
+npx @vercel/before-and-after http://localhost:3100/ http://localhost:3100/ --size 1440x900 -o .artifacts/night-toggle/after
 cp "$(ls -t .artifacts/night-toggle/after/localhost-before-*.png | head -n 1)" .artifacts/night-toggle/night-after.png
 ```
 
@@ -499,7 +506,7 @@ Expected: `.artifacts/night-toggle/night-after.png` shows Night beside Safe area
 Run:
 
 ```bash
-npx @vercel/before-and-after http://localhost:3000/ http://localhost:3000/ --mobile -o .artifacts/night-toggle/after-mobile
+npx @vercel/before-and-after http://localhost:3100/ http://localhost:3100/ --mobile -o .artifacts/night-toggle/after-mobile
 ```
 
 Expected: the newest `.artifacts/night-toggle/after-mobile/localhost-before-*.png` shows the Moon icon without the `Night` label and no broken wrapping of the guide strip.
@@ -516,7 +523,7 @@ Expected: a markdown table with uploaded before/after images. Save this output f
 
 - [ ] **Step 5: Confirm interactive behavior in the browser**
 
-In the editor at `http://localhost:3000/`:
+In the editor at `http://localhost:3100/`:
 
 1. Select Safe area, then click Night. Confirm both remain active and the canvas dims into night mode.
 2. Click Preview. Confirm the full-screen overlay uses the same night simulation.
