@@ -54,14 +54,16 @@ readonly MIN_FREE_KB=1500000
 readonly MIN_RAM_KB=1000000
 
 # Files replaced by --update-runtime. Keep in sync with t_install_cli,
-# t_write_session, t_write_ctl, t_xinit, t_getty, t_write_app_service,
-# t_write_update_timer, t_write_standby_scripts, t_write_standby_timers and
-# t_ensure_surf.
+# t_write_session, t_write_ctl, t_write_remote_action, t_xinit, t_getty,
+# t_write_app_service, t_write_update_timer, t_write_standby_scripts,
+# t_write_standby_timers and t_ensure_surf.
 RUNTIME_FILES=(
     /usr/local/bin/kiosk
     /usr/local/bin/mural
     "${LIB_DIR}/session.sh"
     /usr/local/bin/kiosk-ctl
+    /usr/local/bin/dscos-remote-action
+    /etc/sudoers.d/dscos-remote
     /usr/local/bin/kiosk-xinit
     /etc/systemd/system/getty@tty1.service.d/override.conf
     /etc/systemd/system/dscos.service
@@ -972,6 +974,82 @@ esac
 CTL_EOF
 }
 
+t_write_remote_action() {
+    # The frame service runs as kiosk. Console-issued updates and service
+    # restarts need root, so expose one root-owned helper with a fixed action
+    # vocabulary and grant sudo access to that binary alone.
+    write_file /usr/local/bin/dscos-remote-action 0755 <<'ACTION_EOF'
+#!/bin/sh
+# Narrow privileged entry point for console-issued frame actions.
+set -eu
+
+action=${1:-}
+version=${2:-}
+
+case "$action" in
+    update-apply)
+        if [ "$#" -gt 2 ]; then
+            echo "usage: dscos-remote-action update-apply [version]" >&2
+            exit 2
+        fi
+        if [ -n "$version" ] && ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+][A-Za-z0-9.-]+)?$'; then
+            echo "invalid release version: $version" >&2
+            exit 2
+        fi
+        if [ -n "$version" ]; then
+            set -- /usr/local/bin/kiosk update apply --yes --json "$version"
+        else
+            set -- /usr/local/bin/kiosk update apply --yes --json
+        fi
+        ;;
+    update-rollback)
+        if [ "$#" -ne 1 ]; then
+            echo "usage: dscos-remote-action update-rollback" >&2
+            exit 2
+        fi
+        set -- /usr/local/bin/kiosk update rollback --yes --json
+        ;;
+    app-restart)
+        if [ "$#" -ne 1 ]; then
+            echo "usage: dscos-remote-action app-restart" >&2
+            exit 2
+        fi
+        set -- /bin/systemctl restart dscos.service
+        ;;
+    device-reboot)
+        if [ "$#" -ne 1 ]; then
+            echo "usage: dscos-remote-action device-reboot" >&2
+            exit 2
+        fi
+        set -- /bin/systemctl reboot
+        ;;
+    *)
+        echo "usage: dscos-remote-action {update-apply|update-rollback|app-restart|device-reboot}" >&2
+        exit 2
+        ;;
+esac
+
+if ! command -v systemd-run >/dev/null 2>&1; then
+    echo "systemd-run is required to schedule privileged frame actions" >&2
+    exit 1
+fi
+
+unit="dscos-remote-${action}-$(date +%s)-$$"
+systemd-run --on-active=1 --unit="$unit" --collect "$@"
+echo "scheduled $action as $unit"
+ACTION_EOF
+
+    write_file /etc/sudoers.d/dscos-remote 0440 <<'SUDOERS_EOF'
+# The kiosk service may invoke only this root-owned helper. The helper validates
+# the action and its optional version before running any privileged command.
+kiosk ALL=(root) NOPASSWD: /usr/local/bin/dscos-remote-action
+SUDOERS_EOF
+
+    if command -v visudo >/dev/null 2>&1; then
+        visudo -cf /etc/sudoers.d/dscos-remote >/dev/null
+    fi
+}
+
 t_install_tsx() {
     if ! command -v tsx >/dev/null 2>&1; then
         npm install -g tsx || true
@@ -1464,7 +1542,7 @@ show_plan() {
     kv "Display" "${rot_txt} ${G_SEP} output: ${OUTPUT:-auto-detect} ${G_SEP} mode: ${MODE:-monitor preferred}"
     kv "Browser" "restart every $( ((RESTART_HOURS > 0)) && echo "${RESTART_HOURS} h" || echo "never" ) ${G_SEP} scale: ${SCALE:-1.0} ${G_SEP} touch rotation: $( ((TOUCH)) && echo on || echo off )"
     kv "System" "timezone: ${TZ_NAME:-unchanged} ${G_SEP} zram swap: $( ((ZRAM)) && echo on || echo off )"
-    kv "Account" "${KIOSK_USER} (no password, no sudo)"
+    kv "Account" "${KIOSK_USER} (no password, one narrow sudo helper)"
     kv "Log" "$LOG"
     printf '\n  %sThis installer will run %d steps:%s\n' "$MUTED" "$STEP_TOTAL" "$RST"
     local i
@@ -1551,6 +1629,7 @@ if (( UPDATE_RUNTIME )); then
     t_ensure_surf
     t_write_session
     t_write_ctl
+    t_write_remote_action
     t_getty
     t_xinit
     t_write_app_service
@@ -1633,7 +1712,7 @@ step_end
 
 # ---- 4/9 --------------------------------------------------------------------
 step 2 \
-    "The browser runs as a dedicated 'kiosk' user with no password and no sudo rights, which limits what a misbehaving web page could reach on this machine."
+    "The browser runs as a dedicated 'kiosk' user with no password and no general sudo rights. Only one root-owned helper is callable through sudo so console-issued updates and restarts can work without widening that account."
 task "Creating the 'kiosk' user and groups" t_create_user
 task "Preparing home and settings directories" t_prep_dirs
 step_end
@@ -1644,6 +1723,7 @@ step 3 \
 task "Writing kiosk settings" t_write_conf
 task "Installing the kiosk session script" t_write_session
 task "Installing the kiosk-ctl helper" t_write_ctl
+task "Installing the privileged remote-action helper" t_write_remote_action
 step_end
 
 # ---- 6/9 --------------------------------------------------------------------

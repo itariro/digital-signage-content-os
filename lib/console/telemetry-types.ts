@@ -93,6 +93,13 @@ export const commandResultSchema = z.object({
   error: z.string().max(2000).optional(),
 })
 
+export const commandDeliverySchema = z.object({
+  commands: z.array(z.object({
+    id: z.string().min(1),
+    dispatchedAt: z.string().datetime(),
+  })).min(1).max(10),
+})
+
 export interface InstanceCommandRecord {
   id: string
   instanceId: string
@@ -102,6 +109,7 @@ export interface InstanceCommandRecord {
   createdBy: string
   createdAt: string
   dispatchedAt: string | null
+  deliveredAt: string | null
   completedAt: string | null
   result: {
     ok: boolean
@@ -163,13 +171,26 @@ export interface InstanceDashboardData {
   recentCommands: InstanceCommandRecord[]
 }
 
-export function classifyConnectionState(lastSeenAt: Date | string | null | undefined, nowMs = Date.now()): InstanceConnectionState {
+/** Telemetry rides the frame's sync cycle, so the report interval is its heartbeat. */
+export function reportIntervalMinutes(details?: { syncIntervalMinutes?: number } | null): number {
+  const value = details?.syncIntervalMinutes
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) return 15
+  return Math.min(60, value)
+}
+
+export function classifyConnectionState(
+  lastSeenAt: Date | string | null | undefined,
+  nowMs = Date.now(),
+  intervalMinutes = 15,
+): InstanceConnectionState {
   if (!lastSeenAt) return 'never_seen'
   const ts = typeof lastSeenAt === 'string' ? Date.parse(lastSeenAt) : lastSeenAt.getTime()
   if (!Number.isFinite(ts)) return 'never_seen'
+  const intervalMs = Math.max(1, intervalMinutes) * 60 * 1000
   const ageMs = Math.max(0, nowMs - ts)
-  if (ageMs <= 2 * 60 * 1000) return 'online'
-  if (ageMs <= 10 * 60 * 1000) return 'stale'
+  // A report can arrive just after a full interval plus scheduling jitter.
+  if (ageMs <= intervalMs + 2 * 60 * 1000) return 'online'
+  if (ageMs <= 2 * intervalMs + 2 * 60 * 1000) return 'stale'
   return 'offline'
 }
 

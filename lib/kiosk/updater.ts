@@ -34,6 +34,8 @@ export const RUNTIME_FILES = [
   '/usr/local/bin/kiosk',
   '/usr/local/lib/kiosk/session.sh',
   '/usr/local/bin/kiosk-ctl',
+  '/usr/local/bin/dscos-remote-action',
+  '/etc/sudoers.d/dscos-remote',
   '/usr/share/xsessions/kiosk.desktop',
   '/etc/systemd/system/dscos.service',
   '/etc/systemd/system/kiosk-update.service',
@@ -254,7 +256,16 @@ export function restoreRuntimeFiles(dest: string): RuntimeFileResult {
   return errors.length ? { ok: false, error: errors.join('; ') } : { ok: true }
 }
 
+const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/
+
+export function isValidReleaseVersion(version: string): boolean {
+  return RELEASE_VERSION_RE.test(version)
+}
+
 export async function fetchLatestRelease(fetchFn: typeof fetch, version?: string): Promise<ReleaseInfo> {
+  if (version !== undefined && !isValidReleaseVersion(version)) {
+    throw new Error(`invalid release version: ${version}`)
+  }
   const url = version
     ? `https://api.github.com/repos/itariro/digital-signage-content-os/releases/tags/v${version}`
     : 'https://api.github.com/repos/itariro/digital-signage-content-os/releases/latest'

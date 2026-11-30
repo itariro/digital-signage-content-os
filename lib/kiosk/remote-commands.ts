@@ -1,9 +1,9 @@
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import type { InstanceAction } from '@/lib/console/telemetry-types'
 import { APP_VERSION } from '@/lib/version'
 import { collectFrameTelemetry } from './telemetry'
-import { fetchLatestRelease, readInstallerVersion } from './updater'
+import { fetchLatestRelease, isValidReleaseVersion, readInstallerVersion } from './updater'
 import { isUpdateAvailableFor } from './updates'
 
 export interface RemoteCommandInput {
@@ -20,13 +20,19 @@ export interface RemoteCommandOutcome {
   data?: Record<string, unknown>
 }
 
+type SyncRunResult = string | null | undefined | {
+  status?: 'completed' | 'skipped'
+  cursor?: string | null
+}
+
 export interface RemoteCommandDeps {
   platform?: NodeJS.Platform
   execFile?: (cmd: string, args: string[], timeoutMs?: number) => { status: number; stdout: string; stderr: string }
-  scheduleDetached?: (cmd: string, args: string[], delayMs?: number) => void
-  runSync?: () => Promise<string | undefined>
+  runSync?: () => Promise<SyncRunResult>
   fetchRelease?: typeof fetchLatestRelease
 }
+
+export const REMOTE_ACTION_HELPER = process.env.DSCOS_REMOTE_ACTION_BIN || '/usr/local/bin/dscos-remote-action'
 
 function defaultExecFile(cmd: string, args: string[], timeoutMs = 15_000): { status: number; stdout: string; stderr: string } {
   try {
@@ -40,18 +46,6 @@ function defaultExecFile(cmd: string, args: string[], timeoutMs = 15_000): { sta
       stderr: e.stderr ? String(e.stderr) : (e.message ?? 'command failed'),
     }
   }
-}
-
-function defaultScheduleDetached(cmd: string, args: string[], delayMs = 1500): void {
-  const t = setTimeout(() => {
-    try {
-      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' })
-      child.unref()
-    } catch (e: unknown) {
-      console.error(`failed to spawn detached ${cmd}:`, e)
-    }
-  }, delayMs)
-  if (typeof t.unref === 'function') t.unref()
 }
 
 async function runDatabaseMaintenance(fix: boolean): Promise<{ integrityOk: boolean; detail: string; checkpointed: boolean }> {
@@ -79,18 +73,75 @@ async function runDatabaseMaintenance(fix: boolean): Promise<{ integrityOk: bool
   }
 }
 
-async function clearFailedSyncItems(): Promise<number> {
+interface QueueResetResult {
+  status: 'reset' | 'none' | 'skipped' | 'error'
+  resetCount: number
+  detail: string
+}
+
+async function clearFailedSyncItems(): Promise<QueueResetResult> {
   try {
     const { getDatabaseMode } = await import('@/lib/db/mode')
-    if (getDatabaseMode() !== 'sqlite') return 0
+    if (getDatabaseMode() !== 'sqlite') {
+      return { status: 'skipped', resetCount: 0, detail: 'sync_queue lives in the console database; frame mode is postgres' }
+    }
     const { getSqliteRaw } = await import('@/lib/db/sqlite')
     const db = getSqliteRaw()
     const info = db
       .prepare("UPDATE sync_queue SET status = 'pending', attempts = 0, next_attempt_at = ? WHERE status = 'failed'")
       .run(Date.now())
-    return info.changes ?? 0
-  } catch {
-    return 0
+    const resetCount = info.changes ?? 0
+    return {
+      status: resetCount > 0 ? 'reset' : 'none',
+      resetCount,
+      detail: resetCount > 0 ? `Reset ${resetCount} failed sync item(s)` : 'No failed sync items to reset',
+    }
+  } catch (e: unknown) {
+    return { status: 'error', resetCount: 0, detail: e instanceof Error ? e.message : String(e) }
+  }
+}
+
+function syncRunOutcome(result: SyncRunResult): RemoteCommandOutcome {
+  if (result && typeof result === 'object' && result.status === 'skipped') {
+    return { ok: false, summary: 'Sync cycle already in progress', data: { skipped: true } }
+  }
+  const cursor = typeof result === 'string' ? result : (result && typeof result === 'object' ? result.cursor ?? null : null)
+  return { ok: true, summary: 'Sync cycle completed', data: { cursor } }
+}
+
+function privilegedAction(
+  exec: NonNullable<RemoteCommandDeps['execFile']>,
+  label: string,
+  args: string[],
+): RemoteCommandOutcome {
+  const argv = ['-n', REMOTE_ACTION_HELPER, ...args]
+  const r = exec('sudo', argv, 20_000)
+  if (r.status !== 0) {
+    return {
+      ok: false,
+      summary: `${label} was rejected by the privileged helper`,
+      stdout: r.stdout.slice(-16_000),
+      stderr: r.stderr.slice(-2_000),
+      data: { command: `sudo ${argv.join(' ')}`, status: r.status },
+    }
+  }
+  return {
+    ok: true,
+    summary: `${label} accepted by the privileged helper`,
+    stdout: r.stdout.slice(-16_000),
+    stderr: r.stderr.slice(-2_000),
+    data: { command: `sudo ${argv.join(' ')}` },
+  }
+}
+
+function isProcessAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (e: unknown) {
+    // EPERM means the process exists but belongs to another user. Only ESRCH
+    // proves it is gone; anything else must not remove a live update lock.
+    return (e as NodeJS.ErrnoException).code !== 'ESRCH'
   }
 }
 
@@ -100,15 +151,11 @@ export async function executeRemoteCommand(
 ): Promise<RemoteCommandOutcome> {
   const platform = deps.platform ?? process.platform
   const exec = deps.execFile ?? defaultExecFile
-  const schedule = deps.scheduleDetached ?? defaultScheduleDetached
   const payload = cmd.payload ?? {}
 
   switch (cmd.action) {
     case 'sync_now': {
-      if (deps.runSync) {
-        const cursor = await deps.runSync()
-        return { ok: true, summary: 'Sync cycle completed', data: { cursor: cursor ?? null } }
-      }
+      if (deps.runSync) return syncRunOutcome(await deps.runSync())
       const endpoint = process.env.SYNC_ENDPOINT
       const token = process.env.SYNC_TOKEN
       const instanceId = process.env.INSTANCE_ID
@@ -116,8 +163,7 @@ export async function executeRemoteCommand(
         return { ok: false, summary: 'Sync environment variables are not configured on this frame' }
       }
       const { runSyncCycle } = await import('@/lib/sync/client')
-      const cursor = await runSyncCycle({ endpoint, token, instanceId }, undefined, { skipTelemetry: true })
-      return { ok: true, summary: 'Sync cycle completed', data: { cursor: cursor ?? null } }
+      return syncRunOutcome(await runSyncCycle({ endpoint, token, instanceId }, undefined, { skipTelemetry: true }))
     }
 
     case 'db_checkpoint': {
@@ -130,11 +176,11 @@ export async function executeRemoteCommand(
     }
 
     case 'clear_sync_errors': {
-      const resetCount = await clearFailedSyncItems()
+      const res = await clearFailedSyncItems()
       return {
-        ok: true,
-        summary: resetCount > 0 ? `Reset ${resetCount} failed sync item(s) to pending` : 'No failed sync items to reset',
-        data: { resetCount },
+        ok: res.status === 'reset' || res.status === 'none',
+        summary: res.detail,
+        data: { status: res.status, resetCount: res.resetCount },
       }
     }
 
@@ -146,23 +192,20 @@ export async function executeRemoteCommand(
 
       if (fix) {
         if (dbMaint.checkpointed) fixesApplied.push('SQLite WAL checkpoint truncated')
-        const resetCount = await clearFailedSyncItems()
-        if (resetCount > 0) fixesApplied.push(`Re-queued ${resetCount} failed sync item(s)`)
+        const reset = await clearFailedSyncItems()
+        if (reset.status === 'reset') fixesApplied.push(`Re-queued ${reset.resetCount} failed sync item(s)`)
+        if (reset.status === 'error') fixesApplied.push(`Sync queue reset failed: ${reset.detail}`)
         const lockPath = '/var/lib/dscos-updates/update.lock'
         if (platform === 'linux' && fs.existsSync(lockPath)) {
           try {
             const rawPid = fs.readFileSync(lockPath, 'utf8').trim()
             const pid = Number(rawPid)
-            let alive = false
-            if (Number.isInteger(pid) && pid > 0) {
-              try { process.kill(pid, 0); alive = true } catch { alive = false }
-            }
-            if (!alive) {
+            if (Number.isInteger(pid) && pid > 0 && !isProcessAlive(pid)) {
               fs.rmSync(lockPath, { force: true })
               fixesApplied.push('Removed stale update lock')
             }
           } catch {
-            // ignore
+            // ignore lock-file access errors
           }
         }
       }
@@ -210,48 +253,53 @@ export async function executeRemoteCommand(
       if (platform !== 'linux') {
         return { ok: false, summary: 'Remote app updates are only supported on Linux kiosk frames' }
       }
-      const args = ['update', 'apply', '--yes', '--json']
-      if (typeof payload.version === 'string' && payload.version.trim()) {
-        args.push('--version', payload.version.trim())
+      const rawVersion = typeof payload.version === 'string' ? payload.version.trim() : ''
+      if (rawVersion && !isValidReleaseVersion(rawVersion)) {
+        return { ok: false, summary: `Invalid release version: ${rawVersion}` }
       }
-      schedule('kiosk', args, 1000)
-      return {
-        ok: true,
-        summary: 'Update scheduled on frame; service will restart after applying release',
-        data: { scheduledCommand: `kiosk ${args.join(' ')}` },
-      }
+      return privilegedAction(
+        exec,
+        'Update',
+        rawVersion ? ['update-apply', rawVersion] : ['update-apply'],
+      )
     }
 
     case 'app_update_rollback': {
       if (platform !== 'linux') {
         return { ok: false, summary: 'Remote update rollback is only supported on Linux kiosk frames' }
       }
-      schedule('kiosk', ['update', 'rollback', '--yes', '--json'], 1000)
-      return {
-        ok: true,
-        summary: 'Rollback scheduled on frame; service will restart on previous release',
-      }
+      return privilegedAction(exec, 'Rollback', ['update-rollback'])
     }
 
     case 'app_restart': {
       if (platform !== 'linux') {
         return { ok: false, summary: 'Service restart is only supported on Linux systemd frames' }
       }
-      schedule('systemctl', ['restart', 'dscos'], 1000)
-      return { ok: true, summary: 'App service restart scheduled (dscos.service)' }
+      return privilegedAction(exec, 'App restart', ['app-restart'])
     }
 
     case 'device_reboot': {
       if (platform !== 'linux') {
-        return { ok: false, summary: 'Device reboot is only supported on Linux kiosk frames' }
+        return { ok: false, summary: 'Device reboot is only supported on Linux systemd frames' }
       }
-      schedule('systemctl', ['reboot'], 1500)
-      return { ok: true, summary: 'Device reboot scheduled; frame will reconnect after boot' }
+      return privilegedAction(exec, 'Device reboot', ['device-reboot'])
     }
 
     case 'display_reload': {
       if (platform !== 'linux') {
-        return { ok: false, summary: 'Display browser reload is only supported on Linux kiosk frames' }
+        const telemetry = await collectFrameTelemetry()
+        return {
+          ok: true,
+          summary: `Collected runtime status snapshot (journalctl unavailable on ${platform})`,
+          stdout: JSON.stringify({
+            hostname: telemetry.hostname,
+            appVersion: telemetry.appVersion,
+            uptimeSeconds: telemetry.uptimeSeconds,
+            appStatus: telemetry.appStatus,
+            syncStatus: telemetry.syncStatus,
+            syncError: telemetry.syncError,
+          }, null, 2),
+        }
       }
       const r = exec('pkill', ['-HUP', 'surf'])
       return {
@@ -287,6 +335,11 @@ export async function executeRemoteCommand(
         stdout: r.stdout.slice(-16_000),
         stderr: r.stderr.slice(-2_000),
       }
+    }
+
+    default: {
+      const action = String((cmd as { action?: unknown }).action ?? 'unknown')
+      return { ok: false, summary: `Unsupported remote command: ${action}` }
     }
   }
 }

@@ -192,6 +192,7 @@ export const instanceCommands = sqliteTable('instance_commands', {
   createdBy: text('created_by').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
   dispatchedAt: integer('dispatched_at', { mode: 'timestamp_ms' }),
+  deliveredAt: integer('delivered_at', { mode: 'timestamp_ms' }),
   completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
   result: text('result', { mode: 'json' }),
   error: text('error'),

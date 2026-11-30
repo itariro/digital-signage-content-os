@@ -19,13 +19,14 @@ export async function POST(
     return NextResponse.json({ error: parsed.error.issues[0]?.message ?? 'invalid result' }, { status: 400 })
   }
 
-  const updated = await recordCommandResult(
+  const outcome = await recordCommandResult(
     instanceId,
     commandId,
     parsed.data.status,
     parsed.data.result,
     parsed.data.error,
   )
-  if (!updated) return NextResponse.json({ error: 'command not found' }, { status: 404 })
+  if (outcome === 'not_found') return NextResponse.json({ error: 'command not found' }, { status: 404 })
+  if (outcome === 'conflict') return NextResponse.json({ error: 'command already recorded or not running' }, { status: 409 })
   return NextResponse.json({ ok: true })
 }

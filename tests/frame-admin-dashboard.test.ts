@@ -1,257 +1,217 @@
-import { readFileSync } from 'node:fs'
-import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { eq } from 'drizzle-orm'
 
-const root = path.resolve(__dirname, '..')
+const env = process.env as Record<string, string | undefined>
 
-const panelSource = readFileSync(path.join(root, 'components/editor/frame-admin-panel.tsx'), 'utf8')
-const fleetSource = readFileSync(path.join(root, 'components/editor/frame-admin/fleet-tab.tsx'), 'utf8')
-const dashSource = readFileSync(path.join(root, 'components/editor/frame-admin/dashboard-tab.tsx'), 'utf8')
-const telTypesSource = readFileSync(path.join(root, 'lib/console/telemetry-types.ts'), 'utf8')
-const fleetApiSource = readFileSync(path.join(root, 'app/api/instances/fleet/route.ts'), 'utf8')
-const actionsApiSource = readFileSync(path.join(root, 'app/api/instances/[id]/actions/route.ts'), 'utf8')
-const statusApiSource = readFileSync(path.join(root, 'app/api/instances/[id]/status/route.ts'), 'utf8')
+beforeAll(() => {
+  env.FRAME_MODE = 'instance'
+  delete env.DATABASE_URL
+  env.FRAME_DB_PATH = ':memory:'
+  env.FRAME_DATA_DIR = '/tmp/scratchpad/frame-dashboard-review'
+})
 
-describe('frame fleet dashboard — panel', () => {
-  it('adds a Fleet tab as the 4th tab entry', () => {
-    expect(panelSource).toContain("export type AdminTab = 'frames' | 'conflicts' | 'audit' | 'fleet'")
-    expect(panelSource).toMatch(/id: 'frames'[\s\S]*id: 'conflicts'[\s\S]*id: 'audit'[\s\S]*id: 'fleet'/)
+const ORIGINAL_FETCH = globalThis.fetch
+afterEach(() => { globalThis.fetch = ORIGINAL_FETCH })
+
+async function freshDb() {
+  const { resetSqliteDb } = await import('@/lib/db/sqlite')
+  resetSqliteDb()
+  const { resetStoreCache } = await import('@/lib/store')
+  resetStoreCache()
+  const { runMigrations } = await import('@/lib/db/migrate')
+  await runMigrations()
+}
+
+function minimalTelemetry(overrides: Record<string, unknown> = {}) {
+  return {
+    reportedAt: new Date().toISOString(),
+    uptimeSeconds: 100,
+    appUptimeSeconds: 50,
+    appStatus: 'healthy' as const,
+    systemStatus: 'healthy' as const,
+    appVersion: '0.10.0',
+    ...overrides,
+  }
+}
+
+describe('frame command delivery', () => {
+  it('returns only commands this call actually claimed and acknowledges delivery before execution', async () => {
+    await freshDb()
+    const {
+      acknowledgeCommandDelivery,
+      claimPendingCommands,
+      createInstanceCommand,
+      recordCommandResult,
+    } = await import('@/lib/console/commands-service')
+    const first = await createInstanceCommand({ instanceId: 'frame-a', action: 'sync_now', createdBy: 'test' })
+    await createInstanceCommand({ instanceId: 'frame-a', action: 'app_diagnostics', createdBy: 'test' })
+
+    const now = new Date()
+    const claimed = await claimPendingCommands('frame-a', now)
+    expect(claimed).toHaveLength(2)
+    expect(claimed.every((c) => c.status === 'running' && c.deliveredAt === null)).toBe(true)
+    expect(await claimPendingCommands('frame-a', now)).toHaveLength(0)
+
+    const accepted = await acknowledgeCommandDelivery(
+      'frame-a',
+      claimed.map((c) => ({ id: c.id, dispatchedAt: c.dispatchedAt as string })),
+    )
+    expect(accepted.sort()).toEqual(claimed.map((c) => c.id).sort())
+    expect(await acknowledgeCommandDelivery(
+      'frame-a',
+      claimed.map((c) => ({ id: c.id, dispatchedAt: new Date(now.getTime() - 1).toISOString() })),
+    )).toHaveLength(0)
+
+    expect(await recordCommandResult('frame-a', first.id, 'completed', { ok: true, summary: 'done' })).toBe('updated')
+    expect(await recordCommandResult('frame-a', first.id, 'completed', { ok: true, summary: 'again' })).toBe('conflict')
+    expect(await recordCommandResult('other-frame', first.id, 'completed')).toBe('not_found')
   })
 
-  it('renders the FleetTab inside TabsContent', () => {
-    expect(panelSource).toContain('<FleetTab')
-    expect(panelSource).toContain('<TabsContent value="fleet">')
-  })
+  it('cancels only unacknowledged commands and recovers stale claims without re-running delivered work', async () => {
+    await freshDb()
+    const {
+      acknowledgeCommandDelivery,
+      cancelInstanceCommand,
+      claimPendingCommands,
+      createInstanceCommand,
+      recoverStaleCommands,
+      COMMAND_CLAIM_LEASE_MS,
+      COMMAND_RESULT_TIMEOUT_MS,
+    } = await import('@/lib/console/commands-service')
 
-  it('manages selectedFrameId state and routes to DashboardTab when set', () => {
-    expect(panelSource).toContain('selectedFrameId')
-    expect(panelSource).toContain('<DashboardTab')
-    expect(panelSource).toContain('onBack={() => setSelectedFrameId(null)}')
-  })
+    const cancellable = await createInstanceCommand({ instanceId: 'frame-b', action: 'sync_now', createdBy: 'test' })
+    const staleClaim = await createInstanceCommand({ instanceId: 'frame-b', action: 'sync_now', createdBy: 'test' })
+    const staleAck = await createInstanceCommand({ instanceId: 'frame-b', action: 'sync_now', createdBy: 'test' })
 
-  it('passes onSelectFrame callback to FleetTab', () => {
-    expect(panelSource).toContain('onSelectFrame')
-    expect(panelSource).toContain('setSelectedFrameId')
+    const now = new Date('2026-11-30T10:00:00.000Z')
+    const claimed = await claimPendingCommands('frame-b', now)
+    expect(claimed.map((c) => c.id)).toEqual([cancellable.id, staleClaim.id, staleAck.id])
+    expect(await cancelInstanceCommand('frame-b', cancellable.id)).toBe('cancelled')
+    expect(await acknowledgeCommandDelivery('frame-b', [{ id: staleAck.id, dispatchedAt: now.toISOString() }], now)).toEqual([staleAck.id])
+
+    const later = new Date(now.getTime() + COMMAND_CLAIM_LEASE_MS + 1)
+    expect((await claimPendingCommands('frame-b', later)).map((c) => c.id)).toEqual([staleClaim.id])
+
+    const muchLater = new Date(now.getTime() + COMMAND_RESULT_TIMEOUT_MS + 1)
+    expect(await recoverStaleCommands('frame-b', muchLater)).toBe(1)
+    expect(await recoverStaleCommands('frame-b', muchLater)).toBe(0)
+
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const rows = await getDb().select().from(getTables().instanceCommands)
+    const recovered = rows.find((r) => r.id === staleAck.id)
+    expect(recovered?.status).toBe('failed')
+    expect(recovered?.error).toContain('may have executed')
   })
 })
 
-describe('frame fleet dashboard — FleetTab', () => {
-  it('fetches from /api/instances/fleet', () => {
-    expect(fleetSource).toContain('/api/instances/fleet')
-  })
-
-  it('polls every 30 seconds for live data', () => {
-    expect(fleetSource).toContain('30_000')
-  })
-
-  it('renders connection state pills for all four states', () => {
-    expect(fleetSource).toContain("'online'")
-    expect(fleetSource).toContain("'stale'")
-    expect(fleetSource).toContain("'offline'")
-    expect(fleetSource).toContain("'never_seen'")
-  })
-
-  it('shows CPU, memory and storage mini Progress gauges per frame', () => {
-    expect(fleetSource).toContain('cpuUsagePct')
-    expect(fleetSource).toContain('memoryUsagePct')
-    expect(fleetSource).toContain('storageUsagePct')
-    expect(fleetSource).toContain('<Progress')
-  })
-
-  it('shows an Open Dashboard button that calls onSelectFrame', () => {
-    expect(fleetSource).toContain('Open Dashboard')
-    expect(fleetSource).toContain('onSelectFrame(frame.id)')
-  })
-
-  it('handles loading state with Skeletons', () => {
-    expect(fleetSource).toContain('<Skeleton')
-  })
-
-  it('handles unauthorized with destructive Alert', () => {
-    expect(fleetSource).toContain("'unauthorized'")
-    expect(fleetSource).toContain('variant="destructive"')
-  })
-
-  it('handles error state with destructive Alert', () => {
-    expect(fleetSource).toContain("'error'")
-    expect(fleetSource).toContain('state.message')
-  })
-
-  it('handles empty enrolled frames', () => {
-    expect(fleetSource).toContain('<Empty')
-  })
-
-  it('shows updateAvailable badge with latestVersion', () => {
-    expect(fleetSource).toContain('updateAvailable')
-    expect(fleetSource).toContain('latestVersion')
+describe('connection state', () => {
+  it('uses the frame report interval instead of a fixed ten-minute cutoff', async () => {
+    const { classifyConnectionState, reportIntervalMinutes } = await import('@/lib/console/telemetry-types')
+    const now = Date.parse('2026-11-30T12:00:00.000Z')
+    expect(reportIntervalMinutes({ syncIntervalMinutes: 15 })).toBe(15)
+    expect(classifyConnectionState(new Date(now - 12 * 60_000), now, 15)).toBe('online')
+    expect(classifyConnectionState(new Date(now - 20 * 60_000), now, 15)).toBe('stale')
+    expect(classifyConnectionState(new Date(now - 40 * 60_000), now, 15)).toBe('offline')
+    expect(classifyConnectionState(new Date(now - 12 * 60_000), now, 1)).toBe('offline')
   })
 })
 
-describe('frame fleet dashboard — DashboardTab', () => {
-  it('fetches from /api/instances/${instanceId}/status', () => {
-    expect(dashSource).toContain('/api/instances/${instanceId}/status')
-  })
+describe('telemetry persistence', () => {
+  it('preserves a checked release until a new report or a version change', async () => {
+    await freshDb()
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const db = getDb()
+    const tables = getTables()
+    await db.insert(tables.instances).values({ id: 'frame-c', createdAt: new Date() })
+    const { upsertInstanceTelemetry } = await import('@/lib/console/telemetry-service')
 
-  it('polls every 15 seconds normally, 5 seconds while commands are active', () => {
-    expect(dashSource).toContain('15_000')
-    expect(dashSource).toContain('5_000')
-  })
+    await upsertInstanceTelemetry('frame-c', minimalTelemetry({
+      latestVersion: '0.11.0',
+      updateAvailable: true,
+    }) as never)
+    await upsertInstanceTelemetry('frame-c', minimalTelemetry({
+      latestVersion: null,
+      updateAvailable: false,
+    }) as never)
 
-  it('renders uptime, app health and system health cards', () => {
-    expect(dashSource).toContain('uptimeSeconds')
-    expect(dashSource).toContain('appUptimeSeconds')
-    expect(dashSource).toContain('appStatus')
-    expect(dashSource).toContain('systemStatus')
-  })
+    let [row] = await db.select().from(tables.instanceTelemetry).where(eq(tables.instanceTelemetry.instanceId, 'frame-c'))
+    expect(row.updateAvailable).toBe(true)
+    expect(row.latestVersion).toBe('0.11.0')
 
-  it('renders CPU, memory and storage Progress gauges', () => {
-    expect(dashSource).toContain('cpuUsagePct')
-    expect(dashSource).toContain('memPct')
-    expect(dashSource).toContain('diskPct')
-    expect(dashSource).toContain('<Gauge')
-    expect(dashSource).toContain('<Progress')
-  })
-
-  it('shows version fields for app, installer, Node and OS', () => {
-    expect(dashSource).toContain('appVersion')
-    expect(dashSource).toContain('installerVersion')
-    expect(dashSource).toContain('nodeVersion')
-    expect(dashSource).toContain('osName')
-  })
-
-  it('renders all 12 action buttons', () => {
-    expect(dashSource).toContain("action=\"sync_now\"")
-    expect(dashSource).toContain("action=\"app_diagnostics\"")
-    expect(dashSource).toContain("action=\"app_restart\"")
-    expect(dashSource).toContain("action=\"display_reload\"")
-    expect(dashSource).toContain("action=\"app_update_check\"")
-    expect(dashSource).toContain("action=\"app_update_apply\"")
-    expect(dashSource).toContain("action=\"app_update_rollback\"")
-    expect(dashSource).toContain("action=\"device_reboot\"")
-    expect(dashSource).toContain("action=\"fetch_logs\"")
-    expect(dashSource).toContain("action=\"db_checkpoint\"")
-    expect(dashSource).toContain("action=\"clear_sync_errors\"")
-  })
-
-  it('POSTs to /api/instances/${instanceId}/actions to dispatch commands', () => {
-    expect(dashSource).toContain('POST')
-    expect(dashSource).toContain('/api/instances/${instanceId}/actions')
-  })
-
-  it('uses AlertDialog confirm for destructive actions (reboot, restart)', () => {
-    expect(dashSource).toContain('<AlertDialog')
-    expect(dashSource).toContain('confirmTitle')
-    expect(dashSource).toContain('Reboot Device')
-    expect(dashSource).toContain('Restart App')
-  })
-
-  it('renders command history with status badges', () => {
-    expect(dashSource).toContain('recentCommands')
-    expect(dashSource).toContain('commandStatusBadge')
-    expect(dashSource).toContain('CommandRow')
-  })
-
-  it('expands fetch_logs stdout in a <pre> block', () => {
-    expect(dashSource).toContain('fetch_logs')
-    expect(dashSource).toContain('result?.stdout')
-    expect(dashSource).toContain('<pre')
-  })
-
-  it('shows back button to return to fleet list', () => {
-    expect(dashSource).toContain('onBack')
-    expect(dashSource).toContain('← Back')
-  })
-
-  it('handles loading, unauthorized and error states', () => {
-    expect(dashSource).toContain("'loading'")
-    expect(dashSource).toContain("'unauthorized'")
-    expect(dashSource).toContain("'error'")
-    expect(dashSource).toContain('<Skeleton')
-  })
-
-  it('shows updateAvailable alert with Apply Update button disabled check', () => {
-    expect(dashSource).toContain('updateAvailable')
-    expect(dashSource).toContain('!t?.updateAvailable')
+    await upsertInstanceTelemetry('frame-c', minimalTelemetry({
+      appVersion: '0.11.0',
+      latestVersion: null,
+      updateAvailable: false,
+    }) as never)
+    ;[row] = await db.select().from(tables.instanceTelemetry).where(eq(tables.instanceTelemetry.instanceId, 'frame-c'))
+    expect(row.updateAvailable).toBe(false)
+    expect(row.latestVersion).toBeNull()
   })
 })
 
-describe('frame fleet dashboard — telemetry types', () => {
-  it('exports classifyConnectionState with correct thresholds', () => {
-    expect(telTypesSource).toContain('export function classifyConnectionState')
-    expect(telTypesSource).toContain('2 * 60 * 1000')   // online ≤ 2 min
-    expect(telTypesSource).toContain('10 * 60 * 1000')  // stale ≤ 10 min
-    expect(telTypesSource).toContain("return 'online'")
-    expect(telTypesSource).toContain("return 'stale'")
-    expect(telTypesSource).toContain("return 'offline'")
-    expect(telTypesSource).toContain("return 'never_seen'")
+describe('remote command guards', () => {
+  it('reports privileged helper failures instead of assuming success', async () => {
+    const { executeRemoteCommand, REMOTE_ACTION_HELPER } = await import('@/lib/kiosk/remote-commands')
+    const calls: Array<{ cmd: string; args: string[] }> = []
+    const deny = {
+      platform: 'linux' as const,
+      execFile: (cmd: string, args: string[]) => {
+        calls.push({ cmd, args })
+        return { status: 1, stdout: '', stderr: 'permission denied' }
+      },
+    }
+
+    const denied = await executeRemoteCommand({ id: '1', action: 'app_update_apply' }, deny)
+    expect(denied.ok).toBe(false)
+    expect(calls[0]).toEqual({ cmd: 'sudo', args: ['-n', REMOTE_ACTION_HELPER, 'update-apply'] })
+
+    const accepted = await executeRemoteCommand(
+      { id: '2', action: 'app_restart' },
+      {
+        platform: 'linux',
+        execFile: () => ({ status: 0, stdout: 'scheduled', stderr: '' }),
+      },
+    )
+    expect(accepted.ok).toBe(true)
+    expect(accepted.summary).toContain('privileged helper')
   })
 
-  it('exports computeUsagePct', () => {
-    expect(telTypesSource).toContain('export function computeUsagePct')
+  it('reports an in-progress sync as a failure and rejects unknown actions', async () => {
+    const { executeRemoteCommand } = await import('@/lib/kiosk/remote-commands')
+    const skipped = await executeRemoteCommand(
+      { id: '1', action: 'sync_now' },
+      { runSync: async () => ({ status: 'skipped' }) },
+    )
+    expect(skipped.ok).toBe(false)
+    expect(skipped.data?.skipped).toBe(true)
+
+    const unknown = await executeRemoteCommand(
+      { id: '2', action: 'not_an_action' as never },
+      { platform: 'linux' },
+    )
+    expect(unknown.ok).toBe(false)
+    expect(unknown.summary).toContain('Unsupported remote command')
   })
 
-  it('exports FleetFrameSummary with connection state and resource pcts', () => {
-    expect(telTypesSource).toContain('FleetFrameSummary')
-    expect(telTypesSource).toContain('connectionState')
-    expect(telTypesSource).toContain('cpuUsagePct')
-    expect(telTypesSource).toContain('memoryUsagePct')
-    expect(telTypesSource).toContain('storageUsagePct')
+  it('treats postgres mode as skipped for frame queue resets', async () => {
+    const originalMode = env.FRAME_MODE
+    env.FRAME_MODE = 'console'
+    try {
+      const { executeRemoteCommand } = await import('@/lib/kiosk/remote-commands')
+      const result = await executeRemoteCommand({ id: '1', action: 'clear_sync_errors' })
+      expect(result.ok).toBe(false)
+      expect(result.data?.status).toBe('skipped')
+      expect(result.summary).toContain('postgres')
+    } finally {
+      env.FRAME_MODE = originalMode
+    }
   })
 
-  it('exports InstanceDashboardData with telemetry and recentCommands', () => {
-    expect(telTypesSource).toContain('InstanceDashboardData')
-    expect(telTypesSource).toContain('recentCommands')
-    expect(telTypesSource).toContain('telemetry')
-    expect(telTypesSource).toContain('canvas')
-  })
-
-  it('defines all 11 INSTANCE_ACTIONS', () => {
-    expect(telTypesSource).toContain("'sync_now'")
-    expect(telTypesSource).toContain("'app_diagnostics'")
-    expect(telTypesSource).toContain("'device_reboot'")
-    expect(telTypesSource).toContain("'fetch_logs'")
-    expect(telTypesSource).toContain("'clear_sync_errors'")
-  })
-})
-
-describe('frame fleet dashboard — fleet API', () => {
-  it('uses resolveActor for auth', () => {
-    expect(fleetApiSource).toContain('resolveActor')
-  })
-
-  it('calls listEnrolledFrameSummaries service', () => {
-    expect(fleetApiSource).toContain('listEnrolledFrameSummaries')
-  })
-
-  it('returns frames in the response body', () => {
-    expect(fleetApiSource).toContain('frames')
-  })
-})
-
-describe('frame fleet dashboard — actions API', () => {
-  it('uses resolveActor for auth', () => {
-    expect(actionsApiSource).toContain('resolveActor')
-  })
-
-  it('validates against commandActionSchema', () => {
-    expect(actionsApiSource).toContain('commandActionSchema')
-  })
-
-  it('calls queueInstanceCommand service', () => {
-    expect(actionsApiSource).toContain('queueInstanceCommand')
-  })
-
-  it('audits the dispatched action', () => {
-    expect(actionsApiSource).toContain('audit')
-  })
-})
-
-describe('frame fleet dashboard — status API', () => {
-  it('uses resolveActor for auth', () => {
-    expect(statusApiSource).toContain('resolveActor')
-  })
-
-  it('calls getInstanceDashboard service', () => {
-    expect(statusApiSource).toContain('getInstanceDashboard')
+  it('rejects non-semver release versions before any network request', async () => {
+    const { fetchLatestRelease } = await import('@/lib/kiosk/updater')
+    const noFetch = (async () => { throw new Error('fetch should not be called') }) as typeof fetch
+    await expect(fetchLatestRelease(noFetch, '../tags/evil')).rejects.toThrow('invalid release version')
   })
 })

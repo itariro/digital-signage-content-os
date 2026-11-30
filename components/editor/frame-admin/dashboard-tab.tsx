@@ -70,6 +70,10 @@ function connectionPill(state: InstanceConnectionState) {
   return <Badge className={cls}>{label}</Badge>
 }
 
+export function dashboardPollDelayMs(hasActiveCommands: boolean): number {
+  return hasActiveCommands ? 5_000 : 15_000
+}
+
 function commandStatusBadge(status: InstanceCommandStatus) {
   switch (status) {
     case 'pending':
@@ -176,6 +180,7 @@ function ActionBtn({
   onDispatch,
 }: ActionBtnProps) {
   const sending = dispatchState[action] === 'sending'
+  const [confirmOpen, setConfirmOpen] = useState(false)
   const displayLabel = label ?? ACTION_LABELS[action]
 
   const btn = (
@@ -194,7 +199,7 @@ function ActionBtn({
   if (!confirmTitle) return btn
 
   return (
-    <AlertDialog>
+    <AlertDialog open={confirmOpen} onOpenChange={setConfirmOpen}>
       <AlertDialogTrigger
         render={
           <Button
@@ -219,7 +224,11 @@ function ActionBtn({
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <AlertDialogAction
             variant={variant === 'destructive' ? 'destructive' : 'default'}
-            onClick={() => onDispatch(action, payload)}
+            disabled={sending}
+            onClick={() => {
+              setConfirmOpen(false)
+              onDispatch(action, payload)
+            }}
           >
             Confirm
           </AlertDialogAction>
@@ -276,7 +285,8 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
   const [state, setState] = useState<DashboardState>({ status: 'loading' })
   const [dispatch, setDispatch] = useState<DispatchState>({})
   const [cmdError, setCmdError] = useState<string | null>(null)
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pollNowRef = useRef<() => void>(() => {})
 
   const hasActiveCmds = useCallback((data: InstanceDashboardData) =>
     data.recentCommands.some((c) => c.status === 'pending' || c.status === 'running'),
@@ -308,19 +318,37 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
 
   useEffect(() => {
     const controller = new AbortController()
+    let cancelled = false
 
-    async function tick() {
-      const data = await load(controller.signal)
-      if (intervalRef.current) clearInterval(intervalRef.current)
-      const delay = data && hasActiveCmds(data) ? 5_000 : 15_000
-      intervalRef.current = setInterval(() => load(controller.signal), delay)
+    const clearTimer = () => {
+      if (timerRef.current) clearTimeout(timerRef.current)
+      timerRef.current = null
     }
 
-    tick()
+    const schedule = (delayMs: number) => {
+      if (cancelled || controller.signal.aborted) return
+      clearTimer()
+      timerRef.current = setTimeout(() => void tick(), delayMs)
+    }
+
+    async function tick() {
+      if (cancelled) return
+      const data = await load(controller.signal)
+      if (cancelled || controller.signal.aborted) return
+      schedule(dashboardPollDelayMs(Boolean(data && hasActiveCmds(data))))
+    }
+
+    pollNowRef.current = () => {
+      clearTimer()
+      void tick()
+    }
+    void tick()
 
     return () => {
+      cancelled = true
       controller.abort()
-      if (intervalRef.current) clearInterval(intervalRef.current)
+      clearTimer()
+      pollNowRef.current = () => {}
     }
   }, [load, hasActiveCmds])
 
@@ -341,19 +369,25 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
         return
       }
       setDispatch((d) => ({ ...d, [action]: 'done' }))
-      // Reload immediately to show the queued command
-      const controller = new AbortController()
-      await load(controller.signal)
+      // Reload immediately and recompute the poll delay from the new data.
+      pollNowRef.current()
     } catch (err) {
       setCmdError((err as Error).message ?? 'Network error')
       setDispatch((d) => ({ ...d, [action]: 'error' }))
     }
-  }, [instanceId, load])
+  }, [instanceId])
+
+  const backControl = (
+    <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onBack}>
+      ← Back
+    </Button>
+  )
 
   // ── Loading ──
   if (state.status === 'loading') {
     return (
       <div className="flex flex-col gap-3">
+        <div>{backControl}</div>
         <Skeleton className="h-10 w-full" />
         <Skeleton className="h-24 w-full" />
         <Skeleton className="h-24 w-full" />
@@ -364,17 +398,23 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
 
   if (state.status === 'unauthorized') {
     return (
-      <Alert variant="destructive">
-        <AlertDescription>You do not have permission to view this frame.</AlertDescription>
-      </Alert>
+      <div className="flex flex-col gap-3">
+        <div>{backControl}</div>
+        <Alert variant="destructive">
+          <AlertDescription>You do not have permission to view this frame.</AlertDescription>
+        </Alert>
+      </div>
     )
   }
 
   if (state.status === 'error') {
     return (
-      <Alert variant="destructive">
-        <AlertDescription>{state.message}</AlertDescription>
-      </Alert>
+      <div className="flex flex-col gap-3">
+        <div>{backControl}</div>
+        <Alert variant="destructive">
+          <AlertDescription>{state.message}</AlertDescription>
+        </Alert>
+      </div>
     )
   }
 
@@ -396,9 +436,7 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
     <div className="flex flex-col gap-4">
       {/* ── Header ── */}
       <div className="flex items-start gap-2">
-        <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onBack}>
-          ← Back
-        </Button>
+        {backControl}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <p className="truncate font-semibold text-foreground">

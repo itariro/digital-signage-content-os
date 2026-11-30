@@ -61,8 +61,12 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const cursor = await runSyncCycle({ endpoint, token, instanceId }, parsed.data.checkpoint)
-    return NextResponse.json({ ok: true, cursor: cursor ?? null })
+    const outcome = await runSyncCycle({ endpoint, token, instanceId }, parsed.data.checkpoint)
+    return NextResponse.json({
+      ok: outcome.status === 'completed',
+      cursor: outcome.status === 'completed' ? outcome.cursor : null,
+      skipped: outcome.status === 'skipped',
+    })
   } catch (e: unknown) {
     return NextResponse.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 502 })
   }

@@ -182,9 +182,14 @@ CREATE TABLE IF NOT EXISTS instance_commands (
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   dispatched_at INTEGER,
+  delivered_at INTEGER,
   completed_at INTEGER,
   result TEXT,
   error TEXT
 );
+
+-- Existing frame databases predate delivery acknowledgements. The migration
+-- runner tolerates the duplicate-column error on fresh installs.
+ALTER TABLE instance_commands ADD COLUMN delivered_at INTEGER;
 
 CREATE INDEX IF NOT EXISTS instance_commands_instance_created_idx ON instance_commands (instance_id, created_at);

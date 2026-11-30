@@ -16,7 +16,7 @@ export async function POST(
   const { id, commandId } = await params
   const status = await cancelInstanceCommand(id, commandId)
   if (status === 'not_found') return NextResponse.json({ error: 'command not found' }, { status: 404 })
-  if (status === 'not_pending') return NextResponse.json({ error: 'command is no longer pending' }, { status: 409 })
+  if (status === 'not_pending') return NextResponse.json({ error: 'command is no longer cancellable' }, { status: 409 })
 
   await audit(outcome.actor, 'cancel_instance_action', 'instance', id, { commandId })
   return NextResponse.json({ ok: true })

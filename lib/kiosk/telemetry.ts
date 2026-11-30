@@ -4,7 +4,6 @@ import path from 'node:path'
 import { APP_VERSION } from '@/lib/version'
 import { evaluateHealth } from './health'
 import { readInstallerVersion, readUpdateState } from './updater'
-import { isUpdateAvailableFor } from './updates'
 import type { InstanceTelemetryPayload, SystemHealthStatus } from '@/lib/console/telemetry-types'
 
 let prevCpuTotals: { idle: number; total: number } | null = null
@@ -111,9 +110,10 @@ export async function collectFrameTelemetry(): Promise<InstanceTelemetryPayload>
   const { nextVersion, dependencies } = readPackageDependencies()
   const installerVersion = readInstallerVersion()
   const updateState = readUpdateState()
-  const latestVersion = updateState?.installedVersion && updateState.installedVersion !== APP_VERSION
-    ? updateState.installedVersion
-    : null
+  // The remote release is owned by app_update_check. Routine telemetry only
+  // reports the installed installer version, so it cannot overwrite the
+  // console's checked latestVersion/updateAvailable result.
+  const latestVersion = null
 
   let databaseOk = false
   try {
@@ -155,9 +155,7 @@ export async function collectFrameTelemetry(): Promise<InstanceTelemetryPayload>
   const syncIntervalMinutes = Number(process.env.SYNC_INTERVAL_MINUTES) || 15
   const syncEnabled = process.env.SYNC_ENABLED !== 'false'
 
-  const updateAvailable = latestVersion
-    ? isUpdateAvailableFor(APP_VERSION, installerVersion, latestVersion)
-    : false
+  const updateAvailable = false
 
   return {
     reportedAt: new Date().toISOString(),

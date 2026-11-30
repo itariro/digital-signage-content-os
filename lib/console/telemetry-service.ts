@@ -1,9 +1,10 @@
-import { and, desc, eq } from 'drizzle-orm'
+import { and, count, desc, eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import {
   classifyConnectionState,
   computeUsagePct,
+  reportIntervalMinutes,
   type AppHealthStatus,
   type FleetFrameSummary,
   type InstanceDashboardData,
@@ -26,6 +27,33 @@ export async function upsertInstanceTelemetry(instanceId: string, payload: Insta
   const safeReportedAt = Number.isNaN(reportedAt.getTime()) ? now : reportedAt
   const lastSyncAt = payload.lastSyncAt ? new Date(payload.lastSyncAt) : null
   const safeLastSyncAt = lastSyncAt && !Number.isNaN(lastSyncAt.getTime()) ? lastSyncAt : null
+
+  const [existing] = await db.select({
+    appVersion: tables.instanceTelemetry.appVersion,
+    installerVersion: tables.instanceTelemetry.installerVersion,
+    updateAvailable: tables.instanceTelemetry.updateAvailable,
+    latestVersion: tables.instanceTelemetry.latestVersion,
+  })
+    .from(tables.instanceTelemetry)
+    .where(eq(tables.instanceTelemetry.instanceId, instanceId))
+    .limit(1)
+
+  // A frame's routine telemetry does not know the remote release found by
+  // app_update_check. Never let its null/false defaults erase that result;
+  // only a fresh check or a version change owns these two fields.
+  const hasRemoteCheck = typeof payload.latestVersion === 'string' && payload.latestVersion.length > 0
+  const versionChanged = Boolean(
+    existing && (
+      (existing.appVersion && payload.appVersion && existing.appVersion !== payload.appVersion)
+      || (existing.installerVersion && payload.installerVersion && existing.installerVersion !== payload.installerVersion)
+    ),
+  )
+  const updateAvailable = hasRemoteCheck
+    ? Boolean(payload.updateAvailable)
+    : versionChanged ? false : Boolean(existing?.updateAvailable)
+  const latestVersion = hasRemoteCheck
+    ? payload.latestVersion
+    : versionChanged ? null : existing?.latestVersion ?? null
 
   await db.update(tables.instances)
     .set({ lastSeenAt: now })
@@ -62,8 +90,8 @@ export async function upsertInstanceTelemetry(instanceId: string, payload: Insta
       syncError: payload.syncError ?? null,
       syncQueueDepth: payload.syncQueueDepth ?? null,
       syncConflictCount: payload.syncConflictCount ?? null,
-      updateAvailable: payload.updateAvailable ?? false,
-      latestVersion: payload.latestVersion ?? null,
+      updateAvailable,
+      latestVersion,
       updateChannel: payload.updateChannel ?? null,
       details: payload.details ?? null,
       updatedAt: now,
@@ -99,8 +127,8 @@ export async function upsertInstanceTelemetry(instanceId: string, payload: Insta
         syncError: payload.syncError ?? null,
         syncQueueDepth: payload.syncQueueDepth ?? null,
         syncConflictCount: payload.syncConflictCount ?? null,
-        updateAvailable: payload.updateAvailable ?? false,
-        latestVersion: payload.latestVersion ?? null,
+        updateAvailable,
+        latestVersion,
         updateChannel: payload.updateChannel ?? null,
         details: payload.details ?? null,
         updatedAt: now,
@@ -112,9 +140,33 @@ export async function listEnrolledFrameSummaries(): Promise<FleetFrameSummary[]>
   const db = getDb()
   const tables = getTables()
   const [instances, frames, telemetries] = await Promise.all([
-    db.select().from(tables.instances).orderBy(desc(tables.instances.createdAt)),
-    db.select().from(tables.frameDocuments),
-    db.select().from(tables.instanceTelemetry),
+    db.select({
+      id: tables.instances.id,
+      lastSeenAt: tables.instances.lastSeenAt,
+      createdAt: tables.instances.createdAt,
+    }).from(tables.instances).orderBy(desc(tables.instances.createdAt)),
+    db.select({
+      identifier: tables.frameDocuments.identifier,
+      name: tables.frameDocuments.name,
+      revision: tables.frameDocuments.revision,
+      resolutionWidth: tables.frameDocuments.resolutionWidth,
+      resolutionHeight: tables.frameDocuments.resolutionHeight,
+    }).from(tables.frameDocuments),
+    db.select({
+      instanceId: tables.instanceTelemetry.instanceId,
+      appStatus: tables.instanceTelemetry.appStatus,
+      systemStatus: tables.instanceTelemetry.systemStatus,
+      appVersion: tables.instanceTelemetry.appVersion,
+      updateAvailable: tables.instanceTelemetry.updateAvailable,
+      latestVersion: tables.instanceTelemetry.latestVersion,
+      uptimeSeconds: tables.instanceTelemetry.uptimeSeconds,
+      cpuUsagePct: tables.instanceTelemetry.cpuUsagePct,
+      memoryUsedBytes: tables.instanceTelemetry.memoryUsedBytes,
+      memoryTotalBytes: tables.instanceTelemetry.memoryTotalBytes,
+      storageUsedBytes: tables.instanceTelemetry.storageUsedBytes,
+      storageTotalBytes: tables.instanceTelemetry.storageTotalBytes,
+      details: tables.instanceTelemetry.details,
+    }).from(tables.instanceTelemetry),
   ])
 
   const frameMap = new Map(frames.map((f) => [f.identifier, f]))
@@ -127,7 +179,11 @@ export async function listEnrolledFrameSummaries(): Promise<FleetFrameSummary[]>
     return {
       id: inst.id,
       name: f?.name || inst.id,
-      connectionState: classifyConnectionState(inst.lastSeenAt),
+      connectionState: classifyConnectionState(
+        inst.lastSeenAt,
+        Date.now(),
+        reportIntervalMinutes((t?.details ?? null) as { syncIntervalMinutes?: number } | null),
+      ),
       lastSeenAt,
       createdAt: toIso(inst.createdAt),
       revision: f?.revision ?? null,
@@ -153,11 +209,11 @@ export async function getInstanceDashboard(instanceId: string): Promise<Instance
   const [inst] = await db.select().from(tables.instances).where(eq(tables.instances.id, instanceId)).limit(1)
   if (!inst) return null
 
-  const [[frame], [tel], [canvas], conflicts, recentCommands] = await Promise.all([
+  const [[frame], [tel], [canvas], [conflictCount], recentCommands] = await Promise.all([
     db.select().from(tables.frameDocuments).where(eq(tables.frameDocuments.identifier, instanceId)).limit(1),
     db.select().from(tables.instanceTelemetry).where(eq(tables.instanceTelemetry.instanceId, instanceId)).limit(1),
     db.select().from(tables.canvasState).where(eq(tables.canvasState.instanceId, instanceId)).limit(1),
-    db.select({ id: tables.syncConflicts.id })
+    db.select({ value: count() })
       .from(tables.syncConflicts)
       .where(and(eq(tables.syncConflicts.instanceId, instanceId), eq(tables.syncConflicts.status, 'open'))),
     listInstanceCommands(instanceId, 25),
@@ -168,7 +224,11 @@ export async function getInstanceDashboard(instanceId: string): Promise<Instance
       id: inst.id,
       createdAt: toIso(inst.createdAt),
       lastSeenAt: toIso(inst.lastSeenAt),
-      connectionState: classifyConnectionState(inst.lastSeenAt),
+      connectionState: classifyConnectionState(
+        inst.lastSeenAt,
+        Date.now(),
+        reportIntervalMinutes((tel?.details ?? null) as { syncIntervalMinutes?: number } | null),
+      ),
     },
     frame: frame
       ? {
@@ -229,7 +289,7 @@ export async function getInstanceDashboard(instanceId: string): Promise<Instance
           reportedAt: toIso(canvas.reportedAt),
         }
       : null,
-    openConflictsCount: conflicts.length,
+    openConflictsCount: Number(conflictCount?.value ?? 0),
     recentCommands,
   }
 }

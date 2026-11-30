@@ -214,6 +214,7 @@ export const instanceCommands = pgTable('instance_commands', {
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
   dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
+  deliveredAt: timestamp('delivered_at', { withTimezone: true }),
   completedAt: timestamp('completed_at', { withTimezone: true }),
   result: jsonb('result'),
   error: text('error'),

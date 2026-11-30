@@ -164,44 +164,145 @@ export async function canvasPullOptions(instanceId: string): Promise<SyncPullOpt
   return { caHave, canvasAssetRefs }
 }
 
+const FLEET_REQUEST_TIMEOUT_MS = 10_000
+const REMOTE_COMMAND_TIMEOUT_MS = 60_000
+const RESULT_RETRY_BASE_MS = 1_000
+const RESULT_RETRY_MAX_MS = 60_000
+
+type SyncCommand = {
+  id: string
+  action: import('@/lib/console/telemetry-types').InstanceAction
+  payload?: Record<string, unknown> | null
+  dispatchedAt?: string | null
+}
+
+type CommandResultBody = {
+  status: 'running' | 'completed' | 'failed'
+  result?: { ok: boolean; summary: string; stdout?: string; stderr?: string; data?: Record<string, unknown> }
+  error?: string
+}
+
+type PendingResult = {
+  body: CommandResultBody
+  attempts: number
+  nextAttemptAt: number
+}
+
+const pendingResults = new Map<string, PendingResult>()
+const DISRUPTIVE_ACTIONS = new Set<SyncCommand['action']>(['app_restart', 'device_reboot', 'app_update_apply'])
+
+async function postJson<T>(config: SyncConfig, path: string, body: unknown): Promise<{ ok: boolean; status: number; body: T | null }> {
+  const res = await fetch(`${config.endpoint.replace(/\/$/, '')}${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(FLEET_REQUEST_TIMEOUT_MS),
+  }).catch(() => null)
+  if (!res) return { ok: false, status: 0, body: null }
+  const text = await res.text().catch(() => '')
+  let parsed: T | null = null
+  try { parsed = text ? JSON.parse(text) as T : null } catch { parsed = null }
+  return { ok: res.ok, status: res.status, body: parsed }
+}
+
+function resultRetryDelay(attempts: number): number {
+  return Math.min(RESULT_RETRY_MAX_MS, RESULT_RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1))
+}
+
+async function flushPendingResults(config: SyncConfig): Promise<void> {
+  for (const [id, pending] of pendingResults) {
+    if (pending.nextAttemptAt > Date.now()) continue
+    try {
+      const res = await postJson(config, `/api/sync/commands/${encodeURIComponent(id)}/result`, pending.body)
+      if (res.ok || res.status === 409 || (res.status >= 400 && res.status < 500)) {
+        pendingResults.delete(id)
+        continue
+      }
+    } catch {
+      // Retry on the next sync cycle.
+    }
+    pending.attempts += 1
+    pending.nextAttemptAt = Date.now() + resultRetryDelay(pending.attempts)
+  }
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+  })
+  try {
+    return await Promise.race([promise, timeout])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
+export type SyncCycleOutcome =
+  | { status: 'completed'; cursor: string | null }
+  | { status: 'skipped' }
+
 export async function reportTelemetryAndRunCommands(config: SyncConfig): Promise<void> {
   try {
+    await flushPendingResults(config)
     const { collectFrameTelemetry } = await import('@/lib/kiosk/telemetry')
     const { executeRemoteCommand } = await import('@/lib/kiosk/remote-commands')
     const telemetry = await collectFrameTelemetry()
-    const base = config.endpoint.replace(/\/$/, '')
-    const res = await fetch(`${base}/api/sync/telemetry`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
-      body: JSON.stringify(telemetry),
-    })
-    if (!res.ok) return
-    const data = (await res.json().catch(() => null)) as { pendingCommands?: Array<{ id: string; action: import('@/lib/console/telemetry-types').InstanceAction; payload?: Record<string, unknown> | null }> } | null
-    const commands = Array.isArray(data?.pendingCommands) ? data.pendingCommands : []
-    for (const cmd of commands) {
-      let outcome
+
+    const telemetryRes = await postJson<{ pendingCommands?: SyncCommand[] }>(config, '/api/sync/telemetry', telemetry)
+    if (!telemetryRes.ok) return
+    const commands = Array.isArray(telemetryRes.body?.pendingCommands) ? telemetryRes.body.pendingCommands : []
+    if (!commands.length) return
+
+    const deliveries = commands
+      .filter((c) => typeof c.id === 'string' && typeof c.dispatchedAt === 'string')
+      .map((c) => ({ id: c.id, dispatchedAt: c.dispatchedAt as string }))
+    if (!deliveries.length) return
+    const ack = await postJson<{ accepted?: string[] }>(config, '/api/sync/commands/delivery', { commands: deliveries })
+    if (!ack.ok) return
+    const accepted = new Set(Array.isArray(ack.body?.accepted) ? ack.body.accepted : [])
+    const acceptedCommands = commands.filter((c) => accepted.has(c.id))
+    // Reboots, restarts and updates go last so their results cannot delay
+    // delivery of results from earlier commands in the same batch.
+    const ordered = [
+      ...acceptedCommands.filter((c) => !DISRUPTIVE_ACTIONS.has(c.action)),
+      ...acceptedCommands.filter((c) => DISRUPTIVE_ACTIONS.has(c.action)),
+    ]
+
+    for (const cmd of ordered) {
+      let outcome: NonNullable<CommandResultBody['result']> | undefined
       let status: 'completed' | 'failed' = 'completed'
       let errorMsg: string | undefined
       try {
-        outcome = await executeRemoteCommand(cmd)
+        outcome = await withTimeout(
+          executeRemoteCommand(cmd),
+          REMOTE_COMMAND_TIMEOUT_MS,
+          `remote command timed out after ${REMOTE_COMMAND_TIMEOUT_MS}ms`,
+        )
         if (!outcome.ok) status = 'failed'
       } catch (err: unknown) {
         status = 'failed'
         errorMsg = err instanceof Error ? err.message : String(err)
+        outcome = { ok: false, summary: errorMsg }
       }
-      await fetch(`${base}/api/sync/commands/${encodeURIComponent(cmd.id)}/result`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
-        body: JSON.stringify({ status, result: outcome, error: errorMsg }),
-      }).catch(() => {})
+      const body: CommandResultBody = { status, result: outcome, error: errorMsg }
+      const resultRes = await postJson(config, `/api/sync/commands/${encodeURIComponent(cmd.id)}/result`, body)
+      const terminal = resultRes.ok || (resultRes.status >= 400 && resultRes.status < 500)
+      if (!terminal) {
+        pendingResults.set(cmd.id, { body, attempts: 1, nextAttemptAt: Date.now() + resultRetryDelay(1) })
+      }
     }
   } catch {
     // Telemetry & remote commands must never break core config sync
   }
 }
 
-export async function runSyncCycle(config: SyncConfig, checkpoint?: string, options?: { skipTelemetry?: boolean }) {
-  if (running) return
+export async function runSyncCycle(
+  config: SyncConfig,
+  checkpoint?: string,
+  options?: { skipTelemetry?: boolean },
+): Promise<SyncCycleOutcome> {
+  if (running) return { status: 'skipped' }
   running = true
   try {
     await pushPending(config)
@@ -210,14 +311,17 @@ export async function runSyncCycle(config: SyncConfig, checkpoint?: string, opti
     if (cursor) await saveCheckpoint(config.instanceId, cursor)
     lastSyncAt = new Date().toISOString()
     lastError = null
-    if (!options?.skipTelemetry) {
-      await reportTelemetryAndRunCommands(config)
-    }
-    return cursor
+    return { status: 'completed', cursor: cursor ?? null }
   } catch (e: unknown) {
     lastError = e instanceof Error ? e.message : String(e)
     throw e
   } finally {
+    // Fleet reporting runs after the guard is released so sync_now can start
+    // a fresh cycle and command work cannot block configuration sync. Awaiting
+    // it keeps telemetry from leaking past the caller's cycle.
     running = false
+    if (!options?.skipTelemetry) {
+      await reportTelemetryAndRunCommands(config)
+    }
   }
 }
