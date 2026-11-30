@@ -594,6 +594,7 @@ export function ImageFillField({
               onKeyDown={(event) => {
                 if (event.key === 'Enter') {
                   event.preventDefault()
+                  if (event.nativeEvent.isComposing || event.keyCode === 229) return
                   applyUrl()
                 }
               }}
