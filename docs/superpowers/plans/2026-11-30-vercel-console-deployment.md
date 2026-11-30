@@ -79,28 +79,52 @@ rm -f "$EVIDENCE_DIR/env-before.raw.json"
 vercel inspect lockscreen-editor-design-r5pub780j-itariros-projects.vercel.app > "$EVIDENCE_DIR/deploy-before.txt" 2>&1
 ```
 
-Confirm `CLERK_SECRET_KEY` and `CONSOLE_ADMIN_TOKEN` are absent from `env-before.txt` and that every existing variable is listed for its current targets.
+Record whether `CLERK_SECRET_KEY` and `CONSOLE_ADMIN_TOKEN` appear in `env-before.txt`, and confirm every existing variable is listed for its current targets. Section 3 branches on that presence. Never overwrite or silently reuse an existing value.
 
 ## 3. Add Production env vars
 
-Use stdin so no secret appears in command history, logs, or chat. Do not use `--force`. If either add command fails because the variable exists, stop and report it.
+Use stdin so no secret appears in command history, logs, or chat. Do not use `--force`. Treat the two variables separately because a sensitive value cannot be read back from Vercel, so presence in Vercel does not prove a local copy matches it.
 
 ```bash
-CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
-clerk env pull --instance prod --file "$CLERK_ENV_FILE"
-CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
-rm -f "$CLERK_ENV_FILE"
-if [ -z "$CLERK_SECRET_KEY" ]; then
-  echo "CLERK_SECRET_KEY missing from Clerk production keys"
-  exit 1
-fi
-printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes
-unset CLERK_SECRET_KEY
+has_env() {
+  grep -q "\"key\": \"$1\"" "$EVIDENCE_DIR/env-before.txt"
+}
 
+CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
+if has_env CLERK_SECRET_KEY; then
+  echo "CLERK_SECRET_KEY already exists in Vercel. Not overwriting."
+  echo "Pull the Clerk production value only as the source of truth; do not claim it matches Vercel."
+else
+  clerk env pull --instance prod --file "$CLERK_ENV_FILE"
+  CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
+  rm -f "$CLERK_ENV_FILE"
+  if [ -z "$CLERK_SECRET_KEY" ]; then
+    echo "CLERK_SECRET_KEY missing from Clerk production keys"
+    exit 1
+  fi
+  printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes
+  unset CLERK_SECRET_KEY
+fi
+
+CONSOLE_TOKEN_FILE="${TMPDIR:-/tmp}/vercel-console-admin-token"
+if has_env CONSOLE_ADMIN_TOKEN; then
+  if [ "${CONSOLE_ADMIN_TOKEN_ROTATE:-0}" != "1" ]; then
+    echo "CONSOLE_ADMIN_TOKEN already exists and sensitive values cannot be read back."
+    echo "Set CONSOLE_ADMIN_TOKEN_ROTATE=1 only with explicit user approval to remove and replace it."
+    exit 1
+  fi
+  vercel env rm CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --yes
+fi
+
+umask 077
 CONSOLE_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
+rm -f "$CONSOLE_TOKEN_FILE"
+printf %s "$CONSOLE_ADMIN_TOKEN" > "$CONSOLE_TOKEN_FILE"
 printf %s "$CONSOLE_ADMIN_TOKEN" | vercel env add CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --sensitive --yes
 unset CONSOLE_ADMIN_TOKEN
 ```
+
+The token is kept in `$CONSOLE_TOKEN_FILE` with mode `0600` for the authenticated smoke check, never in the repo or the evidence directory. Delete it after the smoke check. If the file is lost after the variable is created, the value cannot be recovered: remove and replace the variable only with explicit user approval, then rerun the smoke check.
 
 Verify the after state without displaying values:
 
@@ -126,9 +150,31 @@ set -a
 set +a
 
 PG_DUMP=/opt/homebrew/opt/postgresql@18/bin/pg_dump
+PG_RESTORE=/opt/homebrew/opt/postgresql@18/bin/pg_restore
+SNAPSHOT="$EVIDENCE_DIR/before-migration.dump"
+if [ -e "$SNAPSHOT" ]; then
+  SNAPSHOT="$EVIDENCE_DIR/before-migration-$(date +%Y%m%dT%H%M%S).dump"
+fi
+SNAPSHOT_TMP="$SNAPSHOT.tmp"
 "$PG_DUMP" --version
-"$PG_DUMP" --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
-pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"
+if ! "$PG_DUMP" --format=custom --file="$SNAPSHOT_TMP" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1; then
+  echo "pg_dump failed; not migrating. See $EVIDENCE_DIR/pgdump.log"
+  rm -f "$SNAPSHOT_TMP"
+  exit 1
+fi
+mv "$SNAPSHOT_TMP" "$SNAPSHOT"
+if ! "$PG_RESTORE" --list "$SNAPSHOT" > "$EVIDENCE_DIR/snapshot-verify.log" 2>&1; then
+  echo "Snapshot verification failed; not migrating. See $EVIDENCE_DIR/snapshot-verify.log"
+  exit 1
+fi
+
+set -o pipefail
+if ! pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"; then
+  echo "Migration failed; not querying migration state. See $EVIDENCE_DIR/migrate.log"
+  rm -f "$TMP_ENV"
+  unset DATABASE_URL
+  exit 1
+fi
 
 node - <<'NODE' > "$EVIDENCE_DIR/migration-state.json"
 const { Client } = require('pg')
@@ -151,9 +197,9 @@ rm -f "$TMP_ENV"
 unset DATABASE_URL
 ```
 
-Expected: `pg_dump.log` is empty, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. There are nine migration files from `0000_pale_mercury` through `0008_command_delivery`.
+Expected: `pgdump.log` is empty, `snapshot-verify.log` is a valid custom-format listing, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. There are nine migration files from `0000_pale_mercury` through `0008_command_delivery`.
 
-If `drizzle-kit migrate` fails with `relation "canvas_state" already exists`, stop before deploy. Compare the existing `canvas_state` and `canvas_assets` columns with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. If they match, take the PG18 snapshot, record those two migrations in `drizzle.__drizzle_migrations` using the SHA-256 hashes of their SQL files and the timestamps from `drizzle/meta/_journal.json`, then rerun migrate. Do not drop or rename existing tables.
+If `drizzle-kit migrate` fails with `relation "canvas_state" already exists`, stop before deploy. Compare the existing `canvas_state` and `canvas_assets` columns and primary-key constraints with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. Record a migration as applied only when both its columns and its constraints match; otherwise leave it unrecorded and stop. When both match, take the PG18 snapshot, record the two migrations in `drizzle.__drizzle_migrations` using the SHA-256 hashes of their SQL files and the timestamps from `drizzle/meta/_journal.json`, then rerun migrate. Do not drop or rename existing tables.
 
 If migration still fails, stop before deploy. Restore from `before-migration.dump` only with explicit user approval.
 
@@ -162,15 +208,17 @@ If migration still fails, stop before deploy. Restore from `before-migration.dum
 This step runs only after the runbook PR merges.
 
 ```bash
+set -euo pipefail
 git fetch origin
-vercel ls lockscreen-editor-design --environment production --format json > "$EVIDENCE_DIR/deploy-before.json" 2>&1
+vercel inspect mural.mudhumeni.africa --json > "$EVIDENCE_DIR/deploy-before.json" 2> "$EVIDENCE_DIR/deploy-before.err"
 
-PREVIOUS_DEPLOYMENT_URL="$(node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const rows=(d.deployments||[]).filter((r)=>r.target==="production"&&r.state==="READY"); if(!rows.length) process.exit(1); process.stdout.write(rows[0].url)' "$EVIDENCE_DIR/deploy-before.json")"
+PREVIOUS_DEPLOYMENT_URL="$(node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(d.target!=="production"||d.readyState!=="READY"||!d.url) process.exit(1); process.stdout.write(d.url)' "$EVIDENCE_DIR/deploy-before.json")"
 printf %s "$PREVIOUS_DEPLOYMENT_URL" > "$EVIDENCE_DIR/previous-deployment-url.txt"
 
 DEPLOY_WORKTREE=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-main-deploy
 git worktree add "$DEPLOY_WORKTREE" origin/main
 cd "$DEPLOY_WORKTREE"
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
 pnpm install --frozen-lockfile
 npx tsc --noEmit
 npm test
@@ -179,7 +227,7 @@ npm run build
 vercel deploy --project lockscreen-editor-design --prod --yes --logs --json > "$EVIDENCE_DIR/deploy.json" 2> "$EVIDENCE_DIR/deploy-stderr.log"
 ```
 
-Expected: checks pass, the deploy command exits 0, and `deploy.json` contains a `url` for the new production deployment.
+Expected: `deploy-before.json` resolves the production alias to the deployment it currently serves, all checks pass, the deploy command exits 0, and `deploy.json` contains a `url` for the new production deployment. The block stops before `vercel deploy` if any earlier command fails.
 
 If the deploy fails or the smoke gate fails, roll back with:
 
@@ -192,12 +240,13 @@ Do not reverse Postgres migrations unless the user explicitly chooses to restore
 ## 6. Smoke check production
 
 ```bash
-TMP_ENV="$EVIDENCE_DIR/production.env"
-vercel env pull "$TMP_ENV" --environment production --project lockscreen-editor-design --yes
-
-set -a
-. "$TMP_ENV"
-set +a
+CONSOLE_TOKEN_FILE="${TMPDIR:-/tmp}/vercel-console-admin-token"
+if [ ! -r "$CONSOLE_TOKEN_FILE" ]; then
+  echo "Missing $CONSOLE_TOKEN_FILE. A sensitive token cannot be read back from Vercel; rotate it only with explicit user approval, then rerun this check."
+  exit 1
+fi
+CONSOLE_ADMIN_TOKEN="$(cat "$CONSOLE_TOKEN_FILE")"
+export CONSOLE_ADMIN_TOKEN
 
 node - <<'NODE' > "$EVIDENCE_DIR/smoke.json"
 const base = 'https://mural.mudhumeni.africa'
@@ -249,20 +298,22 @@ main().catch((error) => {
   process.exit(1)
 })
 NODE
+SMOKE_STATUS=$?
 
-rm -f "$TMP_ENV"
+rm -f "$CONSOLE_TOKEN_FILE"
 unset CONSOLE_ADMIN_TOKEN
+exit "$SMOKE_STATUS"
 ```
 
-Expected: `smoke.json` contains four entries and every `pass` value is `true`. The command exits 0. Do not add response bodies to evidence because instance data may be sensitive.
+Expected: `smoke.json` contains four entries and every `pass` value is `true`. The block exits with the Node command's status, so a failed smoke check stays visible after cleanup. Do not add response bodies to evidence because instance data may be sensitive.
 
 ## 7. Record the result
 
 Keep these evidence files:
 
 - `env-before.txt`, `env-after.txt`
-- `pgdump.log`, `migrate.log`, `migration-state.json`
-- `deploy-before.json`, `deploy.json`, `deploy-stderr.log`, `previous-deployment-url.txt`
+- `pgdump.log`, `snapshot-verify.log`, `migrate.log`, `migration-state.json`
+- `deploy-before.json`, `deploy-before.err`, `deploy.json`, `deploy-stderr.log`, `previous-deployment-url.txt`
 - `smoke.json`
 
 Report the production alias, the new deployment URL, the PR URL, and the evidence directory. Do not report any secret value.
@@ -336,7 +387,7 @@ rm -f "$EVIDENCE_DIR/env-before.raw.json"
 vercel inspect lockscreen-editor-design-r5pub780j-itariros-projects.vercel.app > "$EVIDENCE_DIR/deploy-before.txt" 2>&1
 ```
 
-Expected: `env-before.txt` lists existing production variables and does not contain `CLERK_SECRET_KEY` or `CONSOLE_ADMIN_TOKEN`. `deploy-before.txt` shows the current production deployment.
+Expected: `env-before.txt` lists existing production variables and records whether `CLERK_SECRET_KEY` and `CONSOLE_ADMIN_TOKEN` are present. `deploy-before.txt` shows the current production deployment. Do not overwrite or silently reuse an existing value.
 
 ---
 
@@ -350,23 +401,45 @@ Expected: `env-before.txt` lists existing production variables and does not cont
 Run this whole block once. Do not run any command that echoes a secret value.
 
 ```bash
-CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
-clerk env pull --instance prod --file "$CLERK_ENV_FILE"
-CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
-rm -f "$CLERK_ENV_FILE"
-if [ -z "$CLERK_SECRET_KEY" ]; then
-  echo "CLERK_SECRET_KEY missing from Clerk production keys"
-  exit 1
-fi
-printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes
-unset CLERK_SECRET_KEY
+has_env() {
+  grep -q "\"key\": \"$1\"" "$EVIDENCE_DIR/env-before.txt"
+}
 
+CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
+if has_env CLERK_SECRET_KEY; then
+  echo "CLERK_SECRET_KEY already exists in Vercel. Not overwriting."
+  echo "Pull the Clerk production value only as the source of truth; do not claim it matches Vercel."
+else
+  clerk env pull --instance prod --file "$CLERK_ENV_FILE"
+  CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
+  rm -f "$CLERK_ENV_FILE"
+  if [ -z "$CLERK_SECRET_KEY" ]; then
+    echo "CLERK_SECRET_KEY missing from Clerk production keys"
+    exit 1
+  fi
+  printf %s "$CLERK_SECRET_KEY" | vercel env add CLERK_SECRET_KEY production --project lockscreen-editor-design --sensitive --yes
+  unset CLERK_SECRET_KEY
+fi
+
+CONSOLE_TOKEN_FILE="${TMPDIR:-/tmp}/vercel-console-admin-token"
+if has_env CONSOLE_ADMIN_TOKEN; then
+  if [ "${CONSOLE_ADMIN_TOKEN_ROTATE:-0}" != "1" ]; then
+    echo "CONSOLE_ADMIN_TOKEN already exists and sensitive values cannot be read back."
+    echo "Set CONSOLE_ADMIN_TOKEN_ROTATE=1 only with explicit user approval to remove and replace it."
+    exit 1
+  fi
+  vercel env rm CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --yes
+fi
+
+umask 077
 CONSOLE_ADMIN_TOKEN="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(48).toString("base64url"))')"
+rm -f "$CONSOLE_TOKEN_FILE"
+printf %s "$CONSOLE_ADMIN_TOKEN" > "$CONSOLE_TOKEN_FILE"
 printf %s "$CONSOLE_ADMIN_TOKEN" | vercel env add CONSOLE_ADMIN_TOKEN production --project lockscreen-editor-design --sensitive --yes
 unset CONSOLE_ADMIN_TOKEN
 ```
 
-Expected: both `vercel env add` commands exit 0. If either command reports that the variable exists, stop instead of overwriting it.
+Expected: a missing variable is added, and an existing one is not overwritten. `CONSOLE_ADMIN_TOKEN` is kept in `$CONSOLE_TOKEN_FILE` with mode `0600` for the authenticated smoke check. Rotate an existing token only with explicit user approval.
 
 - [ ] **Step 2: Verify the after state**
 
@@ -392,6 +465,7 @@ Expected: both names appear with Production in their environment lists. `CONSOLE
 **Files:**
 - Evidence: `vercel-console-deploy-evidence/before-migration.dump`
 - Evidence: `vercel-console-deploy-evidence/pgdump.log`
+- Evidence: `vercel-console-deploy-evidence/snapshot-verify.log`
 - Evidence: `vercel-console-deploy-evidence/migrate.log`
 - Evidence: `vercel-console-deploy-evidence/migration-state.json`
 
@@ -410,9 +484,31 @@ set -a
 set +a
 
 PG_DUMP=/opt/homebrew/opt/postgresql@18/bin/pg_dump
+PG_RESTORE=/opt/homebrew/opt/postgresql@18/bin/pg_restore
+SNAPSHOT="$EVIDENCE_DIR/before-migration.dump"
+if [ -e "$SNAPSHOT" ]; then
+  SNAPSHOT="$EVIDENCE_DIR/before-migration-$(date +%Y%m%dT%H%M%S).dump"
+fi
+SNAPSHOT_TMP="$SNAPSHOT.tmp"
 "$PG_DUMP" --version
-"$PG_DUMP" --format=custom --file="$EVIDENCE_DIR/before-migration.dump" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1
-pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"
+if ! "$PG_DUMP" --format=custom --file="$SNAPSHOT_TMP" "$DATABASE_URL" > "$EVIDENCE_DIR/pgdump.log" 2>&1; then
+  echo "pg_dump failed; not migrating. See $EVIDENCE_DIR/pgdump.log"
+  rm -f "$SNAPSHOT_TMP"
+  exit 1
+fi
+mv "$SNAPSHOT_TMP" "$SNAPSHOT"
+if ! "$PG_RESTORE" --list "$SNAPSHOT" > "$EVIDENCE_DIR/snapshot-verify.log" 2>&1; then
+  echo "Snapshot verification failed; not migrating. See $EVIDENCE_DIR/snapshot-verify.log"
+  exit 1
+fi
+
+set -o pipefail
+if ! pnpm exec drizzle-kit migrate 2>&1 | tee "$EVIDENCE_DIR/migrate.log"; then
+  echo "Migration failed; not querying migration state. See $EVIDENCE_DIR/migrate.log"
+  rm -f "$TMP_ENV"
+  unset DATABASE_URL
+  exit 1
+fi
 
 node - <<'NODE' > "$EVIDENCE_DIR/migration-state.json"
 const { Client } = require('pg')
@@ -435,11 +531,11 @@ rm -f "$TMP_ENV"
 unset DATABASE_URL
 ```
 
-Expected: `pg_dump.log` is empty, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9.
+Expected: `pgdump.log` is empty, `snapshot-verify.log` is a valid custom-format listing, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. A failed dump or migration stops the block before later steps.
 
 - [ ] **Step 2: Stop on migration failure**
 
-If the migration command exits non-zero, do not continue. Ask the user before restoring from `before-migration.dump`.
+If the migration command exits non-zero, do not continue. Ask the user before restoring from `before-migration.dump`. If migration fails with `relation "canvas_state" already exists`, compare the existing `canvas_state` and `canvas_assets` columns and primary-key constraints with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. Record a migration as applied only when both its columns and its constraints match; otherwise leave it unrecorded and stop.
 
 ---
 
@@ -503,6 +599,7 @@ Expected: final state is `MERGED`. Do not deploy before this passes.
 
 **Files:**
 - Evidence: `vercel-console-deploy-evidence/deploy-before.json`
+- Evidence: `vercel-console-deploy-evidence/deploy-before.err`
 - Evidence: `vercel-console-deploy-evidence/previous-deployment-url.txt`
 - Evidence: `vercel-console-deploy-evidence/deploy.json`
 - Evidence: `vercel-console-deploy-evidence/deploy-stderr.log`
@@ -514,22 +611,24 @@ Run:
 ```bash
 EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence
 git fetch origin
-vercel ls lockscreen-editor-design --environment production --format json > "$EVIDENCE_DIR/deploy-before.json" 2>&1
+vercel inspect mural.mudhumeni.africa --json > "$EVIDENCE_DIR/deploy-before.json" 2> "$EVIDENCE_DIR/deploy-before.err"
 
-PREVIOUS_DEPLOYMENT_URL="$(node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); const rows=(d.deployments||[]).filter((r)=>r.target==="production"&&r.state==="READY"); if(!rows.length) process.exit(1); process.stdout.write(rows[0].url)' "$EVIDENCE_DIR/deploy-before.json")"
+PREVIOUS_DEPLOYMENT_URL="$(node -e 'const fs=require("fs"); const d=JSON.parse(fs.readFileSync(process.argv[1],"utf8")); if(d.target!=="production"||d.readyState!=="READY"||!d.url) process.exit(1); process.stdout.write(d.url)' "$EVIDENCE_DIR/deploy-before.json")"
 printf %s "$PREVIOUS_DEPLOYMENT_URL" > "$EVIDENCE_DIR/previous-deployment-url.txt"
 ```
 
-Expected: `previous-deployment-url.txt` contains one deployment URL and no other text.
+Expected: `previous-deployment-url.txt` contains the deployment currently served by the production alias, and no other text.
 
 - [ ] **Step 2: Create a clean deploy worktree**
 
 Run:
 
 ```bash
+set -euo pipefail
 DEPLOY_WORKTREE=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-main-deploy
 git worktree add "$DEPLOY_WORKTREE" origin/main
 cd "$DEPLOY_WORKTREE"
+test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
 pnpm install --frozen-lockfile
 npx tsc --noEmit
 npm test
@@ -563,13 +662,13 @@ Run:
 
 ```bash
 EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence
-TMP_ENV="$EVIDENCE_DIR/production.env"
-umask 077
-vercel env pull "$TMP_ENV" --environment production --project lockscreen-editor-design --yes
-
-set -a
-. "$TMP_ENV"
-set +a
+CONSOLE_TOKEN_FILE="${TMPDIR:-/tmp}/vercel-console-admin-token"
+if [ ! -r "$CONSOLE_TOKEN_FILE" ]; then
+  echo "Missing $CONSOLE_TOKEN_FILE. A sensitive token cannot be read back from Vercel; rotate it only with explicit user approval, then rerun this check."
+  exit 1
+fi
+CONSOLE_ADMIN_TOKEN="$(cat "$CONSOLE_TOKEN_FILE")"
+export CONSOLE_ADMIN_TOKEN
 
 node - <<'NODE' > "$EVIDENCE_DIR/smoke.json"
 const base = 'https://mural.mudhumeni.africa'
@@ -621,12 +720,14 @@ main().catch((error) => {
   process.exit(1)
 })
 NODE
+SMOKE_STATUS=$?
 
-rm -f "$TMP_ENV"
+rm -f "$CONSOLE_TOKEN_FILE"
 unset CONSOLE_ADMIN_TOKEN
+exit "$SMOKE_STATUS"
 ```
 
-Expected: the command exits 0 and `smoke.json` contains four entries with `pass: true`.
+Expected: the block exits with the Node command's status and `smoke.json` contains four entries with `pass: true`.
 
 - [ ] **Step 2: Roll back if the smoke gate fails**
 

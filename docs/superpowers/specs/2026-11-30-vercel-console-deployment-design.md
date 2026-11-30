@@ -77,9 +77,9 @@ Add exactly two Production variables.
 
 `CLERK_SECRET_KEY` comes from the linked Clerk app production instance. Pull keys with `clerk env pull --instance prod --file` into a temporary `0600` file, parse `CLERK_SECRET_KEY` into a shell variable, delete the temp file, and pipe the value directly into `vercel env add CLERK_SECRET_KEY production`. The parsed value is never displayed or written to evidence.
 
-`CONSOLE_ADMIN_TOKEN` is generated locally with Node crypto as 48 random bytes encoded as base64url. Pipe it directly into `vercel env add CONSOLE_ADMIN_TOKEN production`. Unset both shell variables after use.
+`CONSOLE_ADMIN_TOKEN` is generated locally with Node crypto as 48 random bytes encoded as base64url. Pipe it directly into `vercel env add CONSOLE_ADMIN_TOKEN production`. Sensitive values cannot be read back from Vercel, so keep the new token in a temporary `0600` file outside the repo and evidence directory until the authenticated smoke check finishes, then delete it. Unset both shell variables after use.
 
-Do not use `--force` on `vercel env add`. If either variable already exists, stop and report it instead of overwriting. Leave `CONSOLE_ADMIN_ROLE` unset.
+Do not use `--force` on `vercel env add`. Record whether each variable already exists before adding anything. An existing `CLERK_SECRET_KEY` is not overwritten: retrieve the Clerk production value as the source of truth, but do not claim it matches Vercel. An existing `CONSOLE_ADMIN_TOKEN` is not reused or overwritten silently: removal and replacement require explicit user approval, after which the new value is retained for the smoke check. Leave `CONSOLE_ADMIN_ROLE` unset.
 
 ## Migration and deploy sequence
 
@@ -87,10 +87,10 @@ Do not use `--force` on `vercel env add`. If either variable already exists, sto
 2. Run `clerk doctor --json`. Stop unless auth is valid and the mural app has a production instance.
 3. Add the two Production env vars using the stdin flow described above.
 4. Verify with a redacted `vercel env ls --project lockscreen-editor-design --format json` summary that both vars exist in Production and no existing var changed target.
-5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a snapshot with a PostgreSQL 18-compatible `pg_dump`, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file.
-6. After the runbook PR merges, create a fresh worktree from the updated `origin/main` and install dependencies there.
+5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a snapshot with a PostgreSQL 18-compatible `pg_dump`, verify the snapshot, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file. A failed dump or migration stops the sequence before any later step.
+6. After the runbook PR merges, resolve the production alias to its current deployment for rollback, then create a fresh worktree from the updated `origin/main` and install dependencies there. Any failed check stops the sequence before deploy.
 7. Run `vercel deploy --project lockscreen-editor-design --prod --yes --logs` from that worktree, record the deployment URL and build result.
-8. Run the smoke gate and save redacted output.
+8. Run the smoke gate with the retained token and save redacted output. The gate command preserves a failing exit status after cleanup.
 
 ## Verification and evidence
 
@@ -117,7 +117,7 @@ The production migration is the main risk. Take a `pg_dump` snapshot before migr
 
 If the deployment is unhealthy, roll back to the previous Vercel deployment with `vercel rollback <previous-deployment-url>`. Do not reverse migrations unless the user explicitly chooses to restore the database.
 
-Env mistakes are limited by targeting Production only and never using `--force`. If a wrong secret is added, remove that exact variable and add a new value after review.
+Env mistakes are limited by targeting Production only and never using `--force`. If a wrong secret is added, remove that exact variable and add a new value after review. Because sensitive values cannot be read back, replacing `CONSOLE_ADMIN_TOKEN` needs explicit user approval, and a lost token file means the variable must be rotated before the smoke gate can run.
 
 The runbook is blocked if Clerk CLI auth or production instance setup is still broken. The repo workflow is blocked if Greptile remains unauthenticated, because the required 5/5 with zero unresolved comments cannot be reached.
 
