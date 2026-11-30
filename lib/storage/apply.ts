@@ -13,6 +13,7 @@ import {
   RETENTION,
   assetsDir,
   canvasAssetsDir,
+  dataDir,
   isNeverDeletePath,
   mediaDir,
   stagingRoot,
@@ -86,6 +87,8 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
     // Stop as soon as measured free space reaches the target. Preview bytes are
     // not a promise about what a deletion will actually free.
     let stagingFreeBytes = freeBefore
+    let dataFreeBytes = filesystemStats(dataDir()).freeBytes
+    const dataTargetBytes = targetFreeBytes(filesystemStats(dataDir()).totalBytes)
 
     const result: GcResult = {
       removedBytes: 0,
@@ -115,9 +118,12 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
       // Free-space stop decision uses the filesystem that owns the candidate.
       let candidateFreeBytes: number
       let candidateTargetBytes: number
-      if (candidate.provider === 'bleachbit' || isSqliteRow(candidate)) {
+      if (candidate.provider === 'bleachbit') {
         candidateFreeBytes = stagingFreeBytes
         candidateTargetBytes = targetBytes
+      } else if (isSqliteRow(candidate)) {
+        candidateFreeBytes = dataFreeBytes
+        candidateTargetBytes = dataTargetBytes
       } else {
         const st = filesystemStats(candidateFsTarget(candidate))
         candidateFreeBytes = st.freeBytes
@@ -202,6 +208,8 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
           fs.rmSync(candidate.path, { recursive: true, force: true })
           const afterFree = filesystemStats(path.dirname(candidate.path)).freeBytes
           result.removedBytes += Math.max(0, afterFree - beforeFree)
+          stagingFreeBytes = filesystemStats(stagingRoot()).freeBytes
+          dataFreeBytes = filesystemStats(dataDir()).freeBytes
           result.removed.push(candidate)
           continue
         }
@@ -226,10 +234,19 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
         fs.mkdirSync(path.dirname(target), { recursive: true })
         fs.renameSync(candidate.path, target)
 
-        // Recheck live references after the move as well as before it.
+        // Recheck live references after the move as well as before it. A
+        // reference can appear between planning and deletion, so restore the
+        // file if the check fails for any reason, including a database read
+        // error.
         if (candidate.tier === 2) {
-          const refs = readStorageDbRefs()
-          if (refs === null || isLiveReference(candidate, refs)) {
+          let live = false
+          try {
+            const refs = readStorageDbRefs()
+            live = refs === null || isLiveReference(candidate, refs)
+          } catch {
+            live = true
+          }
+          if (live) {
             try {
               fs.renameSync(target, candidate.path)
             } catch (error) {
@@ -248,6 +265,8 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
 
         const afterFree = filesystemStats(path.dirname(candidate.path)).freeBytes
         result.removedBytes += Math.max(0, afterFree - beforeFree)
+        stagingFreeBytes = filesystemStats(stagingRoot()).freeBytes
+        dataFreeBytes = filesystemStats(dataDir()).freeBytes
         result.removed.push(candidate)
       } catch (error) {
         result.failures.push({

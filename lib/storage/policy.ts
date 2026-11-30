@@ -45,6 +45,15 @@ export function trashRoot(): string {
 
 function isSafeTrashRoot(candidate: string): boolean {
   const resolved = path.resolve(candidate)
+  const parent = path.dirname(resolved)
+  // Reject a symlinked parent even when the trash root does not exist yet.
+  if (fs.existsSync(parent)) {
+    try {
+      if (fs.lstatSync(parent).isSymbolicLink()) return false
+    } catch {
+      return false
+    }
+  }
   if (!fs.existsSync(resolved)) return true
   let st
   try {
@@ -59,9 +68,6 @@ function isSafeTrashRoot(candidate: string): boolean {
   } catch {
     return false
   }
-  const parent = path.dirname(resolved)
-  // Reject the entry itself when it is a symlink, even if an ancestor path is
-  // symlinked (as /var is on macOS). Compare against the real parent location.
   let parentReal = parent
   if (fs.existsSync(parent)) {
     try {
@@ -70,16 +76,7 @@ function isSafeTrashRoot(candidate: string): boolean {
       return false
     }
   }
-  if (real !== path.join(parentReal, path.basename(resolved))) return false
-  if (fs.existsSync(parent)) {
-    try {
-      const pst = fs.lstatSync(parent)
-      if (pst.isSymbolicLink()) return false
-    } catch {
-      return false
-    }
-  }
-  return true
+  return real === path.join(parentReal, path.basename(resolved))
 }
 
 export function trashRoots(): string[] {
