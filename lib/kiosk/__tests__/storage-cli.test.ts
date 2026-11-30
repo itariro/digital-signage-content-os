@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -118,7 +118,7 @@ describe('mural storage CLI', () => {
     const result = await runCli(['storage', 'gc', '--yes', '--json'])
     expect(result.exitCode).toBe(0)
     expect(fs.existsSync(orphan)).toBe(false)
-    expect(JSON.parse(result.stdout).removedBytes).toBeGreaterThan(0)
+    expect(JSON.parse(result.stdout).removed.length).toBeGreaterThan(0)
   })
 
   it('maps update lock contention to exit 1', async () => {
@@ -142,6 +142,21 @@ describe('mural storage CLI', () => {
     expect(result.stdout).toContain('storage gc --dry-run [--json]')
     expect(result.stdout).toContain('storage gc --yes [--json]')
     expect(result.stdout).toContain('mural install')
+  })
+
+  it('loads the installed frame environment for mural storage', async () => {
+    const originalRead = fs.readFileSync.bind(fs)
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((file: any, ...args: any[]) =>
+      file === '/etc/dscos/frame.env' ? 'FRAME_DATA_DIR=/var/lib/dscos/data\n' : originalRead(file, ...args)) as typeof fs.readFileSync)
+    delete process.env.FRAME_DATA_DIR
+    try {
+      const result = await runCli(['storage', 'report', '--json'])
+      expect(result.exitCode).toBe(0)
+      const report = JSON.parse(result.stdout)
+      expect(report.roots.find((entry: any) => entry.root === 'data').path).toBe('/var/lib/dscos/data')
+    } finally {
+      spy.mockRestore()
+    }
   })
 
   it('does not expose storage on the legacy kiosk entry point', async () => {

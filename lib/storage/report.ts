@@ -7,11 +7,12 @@ import {
   storageRoot,
   targetFreeBytes,
   trashRoot,
+  trashRoots,
   updateRoot,
 } from './policy'
 import { dirStats, filesystemStats, listDirs, pathStats } from './fs-utils'
 import { discoverCleaners, resolveAllowlist, type ExecFileFn } from './os-cleanup'
-import { isDevelopmentOnly } from './runtime-manifest'
+import { isRuntimeExcluded } from './runtime-manifest'
 import type { RootUsage, StorageReport } from './types'
 
 function runtimeUsage(root: string) {
@@ -20,7 +21,7 @@ function runtimeUsage(root: string) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name)
       const relative = path.relative(root, full).replace(/\\/g, '/')
-      if (isDevelopmentOnly(relative)) {
+      if (isRuntimeExcluded(relative)) {
         result.excludedBytes += entry.isDirectory() ? dirStats(full).bytes : pathStats(full).bytes
         continue
       }
@@ -58,6 +59,6 @@ export async function buildStorageReport(opts: { exec?: ExecFileFn } = {}): Prom
     roots: usage,
     runtime: runtimeUsage(appDir()),
     bleachbit: { available: discovered.available, cleaners, missingCleaners },
-    trash: listDirs(trashRoot()),
+    trash: trashRoots().flatMap((root) => listDirs(root)),
   }
 }

@@ -1,18 +1,28 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { acquireUpdateLock, lockFile } from '../kiosk/updater'
-import { deleteExpiredCanvasState, deleteOldHistory } from './db-refs'
+import {
+  deleteExpiredCanvasState,
+  deleteOldHistory,
+  readStorageDbRefs,
+  type StorageDbRefs,
+} from './db-refs'
 import { dirStats, filesystemStats, pathStats } from './fs-utils'
 import { clean, type ExecFileFn } from './os-cleanup'
 import {
   RETENTION,
+  assetsDir,
+  canvasAssetsDir,
   isNeverDeletePath,
+  mediaDir,
   stagingRoot,
   targetFreeBytes,
-  trashRoot,
+  trashForCandidate,
+  trashRoots,
+  uploadsDir,
 } from './policy'
 import { buildGcPlan } from './plan'
-import type { GcCandidate, GcFailure, GcResult } from './types'
+import type { GcCandidate, GcResult } from './types'
 
 export interface ApplyOptions {
   plan?: Awaited<ReturnType<typeof buildGcPlan>>
@@ -24,6 +34,30 @@ function trashName(candidate: GcCandidate, index: number): string {
   return `${String(index).padStart(4, '0')}-${candidate.path.replace(/^[/\\]+/, '').replace(/[:/\\]+/g, '_')}`
 }
 
+function isWithin(target: string, root: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(target))
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+function inTrash(target: string): boolean {
+  return trashRoots().some((root) => isWithin(target, root))
+}
+
+function isSqliteRow(candidate: GcCandidate): boolean {
+  return candidate.path.startsWith('sqlite://')
+}
+
+function isLiveReference(candidate: GcCandidate, refs: StorageDbRefs): boolean {
+  const name = path.basename(candidate.path)
+  if (isWithin(candidate.path, uploadsDir())) return refs.uploadNames.has(name)
+  if (isWithin(candidate.path, mediaDir())) return refs.mediaNames.has(name)
+  if (isWithin(candidate.path, assetsDir())) return refs.assetNames.has(name)
+  if (isWithin(candidate.path, canvasAssetsDir())) {
+    return refs.canvasHashes.has(name.replace(/\.[^.]+$/, ''))
+  }
+  return false
+}
+
 export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
   const nowMs = opts.nowMs ?? Date.now()
   const lock = await acquireUpdateLock(lockFile())
@@ -31,10 +65,12 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
 
   try {
     const plan = opts.plan ?? (await buildGcPlan({ nowMs, exec: opts.exec }))
-    const freeBefore = filesystemStats(stagingRoot()).freeBytes
-    const targetBytes = targetFreeBytes(filesystemStats(stagingRoot()).totalBytes)
-    // Spec §3: stop as soon as the target is reached; never delete beyond it.
-    let removableNeeded = Math.max(0, targetBytes - freeBefore)
+    const initial = filesystemStats(stagingRoot())
+    const freeBefore = initial.freeBytes
+    const targetBytes = targetFreeBytes(initial.totalBytes)
+    // Stop as soon as measured free space reaches the target. Preview bytes are
+    // not a promise about what a deletion will actually free.
+    let freeBytes = freeBefore
 
     const result: GcResult = {
       removedBytes: 0,
@@ -48,43 +84,94 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
     }
 
     const native = plan.candidates.filter((candidate) => candidate.provider === 'native')
-    const bleachbitIds = plan.candidates
-      .filter((candidate) => candidate.provider === 'bleachbit' && candidate.cleanerId)
-      .map((candidate) => candidate.cleanerId!)
+    const batches = new Map<string, string>()
+    for (const candidate of native) {
+      const root = trashForCandidate(candidate.path, candidate.root)
+      const batch = path.join(root, `${nowMs}-${process.pid}`)
+      if (!batches.has(root)) {
+        batches.set(root, batch)
+        fs.mkdirSync(batch, { recursive: true })
+      }
+    }
+    for (const [root, batch] of batches) {
+      const candidates = native.filter((candidate) => trashForCandidate(candidate.path, candidate.root) === root)
+      fs.writeFileSync(
+        path.join(batch, 'plan.json'),
+        JSON.stringify({ generatedAt: plan.generatedAt, candidates }, null, 2),
+        { mode: 0o600 },
+      )
+    }
 
-    const batch = path.join(trashRoot(), `${nowMs}-${process.pid}`)
-    fs.mkdirSync(batch, { recursive: true })
-    fs.writeFileSync(
-      path.join(batch, 'plan.json'),
-      JSON.stringify({ generatedAt: plan.generatedAt, candidates: native }, null, 2),
-      { mode: 0o600 },
-    )
+    const bleachbitIds: string[] = []
+    for (const candidate of plan.candidates) {
+      if (candidate.provider !== 'bleachbit' || !candidate.cleanerId) continue
+      if (!bleachbitIds.includes(candidate.cleanerId)) bleachbitIds.push(candidate.cleanerId)
+    }
+    let bleachbitDone = false
 
-    const moved: string[] = []
-    for (const [index, candidate] of native.entries()) {
-      if (result.removedBytes >= removableNeeded) {
+    // Planner order is the contract: tier 1 native work and allowlisted OS
+    // cleanup run before tier 2 content, and apply stops at the first point
+    // where measured free space meets the target.
+    for (const [index, candidate] of plan.candidates.entries()) {
+      if (freeBytes >= targetBytes) {
         result.skipped.push({ path: candidate.path, reason: 'free-space target reached' })
         continue
       }
-      if (isNeverDeletePath(candidate.path)) {
+
+      if (candidate.provider === 'bleachbit') {
+        if (bleachbitDone) {
+          result.skipped.push({ path: candidate.path, reason: 'already cleaned' })
+          continue
+        }
+        bleachbitDone = true
+        if (!bleachbitIds.length) continue
+        result.bleachbitCleaners = [...bleachbitIds]
+        try {
+          await clean(bleachbitIds, opts.exec)
+          freeBytes = filesystemStats(stagingRoot()).freeBytes
+        } catch (error) {
+          result.failures.push({
+            path: bleachbitIds.join(','),
+            reason: error instanceof Error ? error.message : String(error),
+          })
+        }
+        continue
+      }
+
+      if (!inTrash(candidate.path) && isNeverDeletePath(candidate.path)) {
         result.skipped.push({ path: candidate.path, reason: 'never-delete policy' })
         continue
       }
 
-      try {
-        if (candidate.path.startsWith('sqlite://display_history/')) {
-          const deleted = deleteOldHistory(nowMs - RETENTION.historyDays * 86_400_000)
-          if (!deleted) throw new Error('no expired history rows remained')
+      if (isSqliteRow(candidate)) {
+        try {
+          const deleted = candidate.path.startsWith('sqlite://display_history/')
+            ? deleteOldHistory(nowMs - RETENTION.historyDays * 86_400_000)
+            : deleteExpiredCanvasState(nowMs)
+          if (!deleted) throw new Error('no expired rows remained')
           result.removed.push(candidate)
-          continue
+        } catch (error) {
+          result.failures.push({
+            path: candidate.path,
+            reason: error instanceof Error ? error.message : String(error),
+          })
         }
-        if (candidate.path.startsWith('sqlite://canvas_state/')) {
-          const deleted = deleteExpiredCanvasState(nowMs)
-          if (!deleted) throw new Error('no expired canvas state rows remained')
-          result.removed.push(candidate)
-          continue
-        }
+        continue
+      }
 
+      if (candidate.tier === 2) {
+        const refs = readStorageDbRefs()
+        if (!refs) {
+          result.skipped.push({ path: candidate.path, reason: 'database refs unavailable' })
+          continue
+        }
+        if (isLiveReference(candidate, refs)) {
+          result.skipped.push({ path: candidate.path, reason: 'live database reference' })
+          continue
+        }
+      }
+
+      try {
         const stats = fs.existsSync(candidate.path) && fs.lstatSync(candidate.path).isDirectory()
           ? dirStats(candidate.path)
           : pathStats(candidate.path)
@@ -92,39 +179,20 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
         if (candidate.mtimeMs && Math.abs(stats.mtimeMs - candidate.mtimeMs) > 1000) throw new Error('candidate changed since planning')
         if (candidate.bytes && stats.bytes !== candidate.bytes) throw new Error('candidate size changed since planning')
 
+        const batch = batches.get(trashForCandidate(candidate.path, candidate.root))
+        if (!batch) throw new Error('no trash batch for candidate')
         const target = path.join(batch, trashName(candidate, index))
         fs.mkdirSync(path.dirname(target), { recursive: true })
         fs.renameSync(candidate.path, target)
-        moved.push(target)
+        fs.rmSync(target, { recursive: true, force: true })
+
+        const after = filesystemStats(stagingRoot()).freeBytes
+        result.removedBytes += Math.max(0, after - freeBytes)
+        freeBytes = after
         result.removed.push(candidate)
-        result.removedBytes += stats.bytes
       } catch (error) {
         result.failures.push({
           path: candidate.path,
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-
-    for (const target of moved) {
-      try {
-        fs.rmSync(target, { recursive: true, force: true })
-      } catch (error) {
-        result.failures.push({
-          path: target,
-          reason: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-
-    const freeAfterNative = filesystemStats(stagingRoot()).freeBytes
-    if (freeAfterNative < targetBytes && bleachbitIds.length) {
-      try {
-        await clean(bleachbitIds, opts.exec)
-        result.bleachbitCleaners = bleachbitIds
-      } catch (error) {
-        result.failures.push({
-          path: bleachbitIds.join(','),
           reason: error instanceof Error ? error.message : String(error),
         })
       }

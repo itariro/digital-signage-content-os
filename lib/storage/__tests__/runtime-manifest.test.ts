@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { pruneRuntimeExcludes } from '../runtime-manifest'
+import { isDevelopmentOnly, isRuntimeExcluded, pruneRuntimeExcludes } from '../runtime-manifest'
 
 describe('pruneRuntimeExcludes', () => {
   let root: string
@@ -13,6 +13,25 @@ describe('pruneRuntimeExcludes', () => {
 
   afterEach(() => {
     if (root) fs.rmSync(root, { recursive: true, force: true })
+  })
+
+  it('separates installed runtime measurement from archive exclusions', () => {
+    expect(isDevelopmentOnly('node_modules/pkg/index.js')).toBe(true)
+    expect(isRuntimeExcluded('node_modules/pkg/index.js')).toBe(false)
+    expect(isRuntimeExcluded('docs/guide.md')).toBe(true)
+    expect(isRuntimeExcluded('lib/x.js.map')).toBe(true)
+    expect(isRuntimeExcluded('lib/kiosk/cli.ts')).toBe(false)
+  })
+
+  it('prunes node_modules from release archives', () => {
+    const dependency = path.join(root, 'node_modules', 'pkg', 'index.js')
+    fs.mkdirSync(path.dirname(dependency), { recursive: true })
+    fs.writeFileSync(dependency, 'x')
+
+    const removed = pruneRuntimeExcludes(root)
+
+    expect(fs.existsSync(dependency)).toBe(false)
+    expect(removed).toContain('node_modules')
   })
 
   it('removes development-only files and keeps runtime files', () => {

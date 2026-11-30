@@ -9,6 +9,8 @@ import {
   dataDir,
   updateRoot,
   trashRoot,
+  trashRoots,
+  trashForCandidate,
   neverDeletePaths,
   isNeverDeletePath,
   RETENTION,
@@ -64,6 +66,15 @@ describe('storage policy', () => {
     expect(dataDir()).toBe(path.join(root, 'data'))
     expect(updateRoot()).toBe(path.join(root, 'updates'))
     expect(trashRoot()).toBe(path.join(root, 'storage', 'trash'))
+  })
+
+  it('offers a data-side trash root and routes candidates to their own filesystem', () => {
+    const updateTrash = path.join(root, 'storage', 'trash')
+    const dataTrash = path.join(root, 'data', '.mural-trash')
+    expect(trashRoots()).toEqual([updateTrash, dataTrash])
+    expect(trashForCandidate(path.join(root, 'data', 'uploads', 'orphan.png'), 'data')).toBe(dataTrash)
+    expect(trashForCandidate(path.join(root, 'updates', 'staging', '0.9.0'), 'updates')).toBe(updateTrash)
+    expect(trashForCandidate(path.join(dataTrash, 'old-batch'), 'trash')).toBe(dataTrash)
   })
 
   it('treats only exact critical paths and the app tree as never-delete', () => {

@@ -16,6 +16,14 @@ export function isDevelopmentOnly(relative: string): boolean {
   return false
 }
 
+// Release archives drop node_modules, but an installed runtime needs its
+// production dependencies. Measure them; only prune them from archives.
+export function isRuntimeExcluded(relative: string): boolean {
+  const normalized = relative.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (normalized === 'node_modules' || normalized.startsWith('node_modules/')) return false
+  return isDevelopmentOnly(relative)
+}
+
 export function pruneRuntimeExcludes(root: string): string[] {
   const removed: string[] = []
   const walk = (dir: string) => {

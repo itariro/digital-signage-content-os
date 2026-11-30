@@ -33,6 +33,7 @@ import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
 import { filesystemStats } from '../storage/fs-utils'
+import { loadInstalledEnvironment } from '../storage/environment'
 import { targetFreeBytes } from '../storage/policy'
 
 export function configPath(): string { return process.env.KIOSK_CONFIG_PATH || '/etc/kiosk/kiosk.conf' }
@@ -1337,6 +1338,7 @@ function formatGcResult(result: Awaited<ReturnType<typeof applyGc>>): string {
 }
 
 async function cmdStorage(ctx: Ctx, subcommand: string, args: string[]): Promise<number> {
+  if (process.env.MURAL_CLI_ENTRY === '1') loadInstalledEnvironment()
   if (subcommand === 'report') {
     const report = await buildStorageReport()
     out(ctx, ctx.json ? JSON.stringify(report, null, 2) : formatStorageReport(report))

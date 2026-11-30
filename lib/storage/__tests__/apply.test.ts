@@ -52,7 +52,7 @@ describe('storage apply', () => {
     const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
     const result = await applyGc({ plan, nowMs: fixture.nowMs, exec })
 
-    expect(result.removedBytes).toBeGreaterThan(0)
+    expect(result.removed.length).toBeGreaterThan(0)
     expect(result.bleachbitCleaners).toContain('apt.clean')
     expect(fs.existsSync(path.join(fixture.updateRoot, 'staging', '0.9.0'))).toBe(false)
     expect(fs.existsSync(path.join(fixture.uploadsDir, 'orphan.png'))).toBe(false)
@@ -121,6 +121,117 @@ describe('storage apply', () => {
       path: orphan,
       reason: 'candidate disappeared',
     }]))
+  })
+
+  it('skips a planned orphan that gains a live database reference after planning', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-apply-ref-')))
+    process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
+    process.env.MURAL_TEST_FREE_BYTES = '0'
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
+    const orphan = path.join(fixture.uploadsDir, 'orphan.png')
+    expect(plan.candidates.some((candidate) => candidate.path === orphan)).toBe(true)
+
+    const { getSqliteRaw } = await import('../../db/sqlite')
+    const raw = getSqliteRaw() as any
+    raw.prepare('UPDATE frame_documents SET data = ? WHERE id = ?')
+      .run(JSON.stringify({ image: '/api/uploads/orphan.png' }), 'frame-1')
+
+    const result = await applyGc({ plan, nowMs: fixture.nowMs, exec })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.skipped).toContainEqual({ path: orphan, reason: 'live database reference' })
+    expect(fs.existsSync(orphan)).toBe(true)
+  })
+
+  it('measures free space after each deletion and stops when the measured target is met', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-apply-measured-')))
+    process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
+    process.env.MURAL_TEST_FREE_BYTES = '0'
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
+    const firstOrphan = path.join(fixture.assetsDir, 'bbbbbbbbbbbb.png')
+    const laterOrphan = path.join(fixture.mediaDir, 'orphan.png')
+    expect(plan.candidates.some((candidate) => candidate.path === laterOrphan)).toBe(true)
+
+    const renameSync = fs.renameSync.bind(fs)
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation(((from: any, to: any) => {
+      renameSync(from, to)
+      if (String(from) === firstOrphan) process.env.MURAL_TEST_FREE_BYTES = String(2 * 1024 ** 3)
+    }) as typeof fs.renameSync)
+    try {
+      const result = await applyGc({ plan, nowMs: fixture.nowMs, exec })
+      expect(result.exitCode).toBe(0)
+      expect(result.removedBytes).toBe(2 * 1024 ** 3)
+      expect(fs.existsSync(firstOrphan)).toBe(false)
+      expect(fs.existsSync(laterOrphan)).toBe(true)
+      expect(result.skipped).toEqual(expect.arrayContaining([{
+        path: laterOrphan,
+        reason: 'free-space target reached',
+      }]))
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('moves data candidates into the data-side trash instead of across filesystems', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-apply-trash-roots-')))
+    process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
+    process.env.MURAL_TEST_FREE_BYTES = '0'
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
+    const orphan = path.join(fixture.uploadsDir, 'orphan.png')
+
+    const dataTrash = path.join(fixture.dataDir, '.mural-trash')
+    const destinations: string[] = []
+    const renameSync = fs.renameSync.bind(fs)
+    const spy = vi.spyOn(fs, 'renameSync').mockImplementation(((from: any, to: any) => {
+      destinations.push(String(to))
+      return renameSync(from, to)
+    }) as typeof fs.renameSync)
+    let result: Awaited<ReturnType<typeof applyGc>>
+    try {
+      result = await applyGc({ plan, nowMs: fixture.nowMs, exec })
+    } finally {
+      spy.mockRestore()
+    }
+
+    expect(result.exitCode).toBe(0)
+    expect(result.failures.some((failure) => /EXDEV|cross-device/i.test(failure.reason))).toBe(false)
+    expect(fs.existsSync(orphan)).toBe(false)
+    expect(fs.readdirSync(dataTrash)).toHaveLength(1)
+    const dataMoves = destinations.filter((destination) => destination.startsWith(`${dataTrash}${path.sep}`))
+    expect(dataMoves.length).toBeGreaterThan(0)
+    expect(dataMoves.some((destination) => destination.endsWith('uploads_orphan.png'))).toBe(true)
+  })
+
+  it('runs the allowlisted cleaner before tier 2 and stops when it meets the target', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-apply-tier-order-')))
+    process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
+    process.env.MURAL_TEST_FREE_BYTES = '0'
+    const exec: ExecFileFn = vi.fn(async (_file, args) => {
+      if (args[0] === '--list-cleaners') return { stdout: 'apt.clean\n', stderr: '' }
+      if (args[0] === '--preview') return { stdout: 'Preview: 1MB\n', stderr: '' }
+      if (args[0] === '--clean') {
+        process.env.MURAL_TEST_FREE_BYTES = String(2 * 1024 ** 3)
+        return { stdout: 'cleaned\n', stderr: '' }
+      }
+      return { stdout: '', stderr: '' }
+    })
+    const plan = await buildGcPlan({ nowMs: fixture.nowMs, exec })
+    const orphan = path.join(fixture.uploadsDir, 'orphan.png')
+    const cleanerIndex = plan.candidates.findIndex((candidate) => candidate.path === 'apt.clean')
+    const orphanIndex = plan.candidates.findIndex((candidate) => candidate.path === orphan)
+    expect(cleanerIndex).toBeGreaterThanOrEqual(0)
+    expect(orphanIndex).toBeGreaterThan(cleanerIndex)
+
+    const result = await applyGc({ plan, nowMs: fixture.nowMs, exec })
+
+    expect(result.exitCode).toBe(0)
+    expect(result.bleachbitCleaners).toEqual(['apt.clean'])
+    expect(exec).toHaveBeenCalledWith(process.env.MURAL_BLEACHBIT_BIN, ['--clean', 'apt.clean'])
+    expect(fs.existsSync(orphan)).toBe(true)
+    expect(result.skipped).toContainEqual({ path: orphan, reason: 'free-space target reached' })
   })
 
   it('refuses to run while the update lock is held', async () => {

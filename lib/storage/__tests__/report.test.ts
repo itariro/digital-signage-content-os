@@ -65,6 +65,21 @@ describe('storage report', () => {
     expect(fs.readdirSync(fixture.root)).toEqual(before)
   })
 
+  it('counts installed production node_modules in runtime usage', async () => {
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-report-runtime-')))
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    const before = await buildStorageReport({ exec })
+    const dependency = path.join(fixture.appDir, 'node_modules', 'pkg', 'index.js')
+    fs.mkdirSync(path.dirname(dependency), { recursive: true })
+    fs.writeFileSync(dependency, 'x'.repeat(4096))
+
+    const after = await buildStorageReport({ exec })
+
+    expect(after.runtime.bytes - before.runtime.bytes).toBe(4096)
+    expect(after.runtime.files - before.runtime.files).toBe(1)
+    expect(after.runtime.excludedBytes).toBe(before.runtime.excludedBytes)
+  })
+
   it('reports all allowlisted cleaners missing when discovery fails', async () => {
     const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-report-unavailable-')))
     const exec: ExecFileFn = vi.fn(async () => {

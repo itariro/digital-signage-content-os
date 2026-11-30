@@ -14,7 +14,7 @@ import {
   stagingRoot,
   stateFile,
   targetFreeBytes,
-  trashRoot,
+  trashRoots,
   uploadsDir,
 } from './policy'
 import { ageDays, dirStats, filesystemStats, listDirs, listFiles, pathStats } from './fs-utils'
@@ -171,19 +171,19 @@ function dbRowCandidates(nowMs: number): GcCandidate[] {
 }
 
 function trashCandidates(nowMs: number): GcCandidate[] {
-  return listDirs(trashRoot()).map((dir) => {
+  return trashRoots().flatMap((root) => listDirs(root).map((dir) => {
     const stats = dirStats(dir)
     return makeCandidate({
       path: dir,
-      root: 'trash',
+      root: 'trash' as const,
       bytes: stats.bytes,
-      tier: 1,
+      tier: 1 as const,
       reason: 'pending trash from an earlier GC run',
-      provider: 'native',
+      provider: 'native' as const,
       mtimeMs: stats.mtimeMs,
       nowMs,
     })
-  })
+  }))
 }
 
 async function bleachbitCandidates(ids: string[], exec?: ExecFileFn): Promise<GcCandidate[]> {

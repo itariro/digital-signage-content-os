@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { StorageRootName } from './types'
 
 export const GIB = 1024 ** 3
 export const DEFAULT_FREE_TARGET_BYTES = 2 * GIB
@@ -40,6 +41,25 @@ export function storageRoot(): string {
 
 export function trashRoot(): string {
   return path.join(storageRoot(), 'trash')
+}
+
+export function trashRoots(): string[] {
+  const roots = [trashRoot()]
+  const dataTrash = path.join(dataDir(), '.mural-trash')
+  if (!roots.some((root) => path.resolve(root) === path.resolve(dataTrash))) roots.push(dataTrash)
+  return roots
+}
+
+function isWithin(target: string, root: string): boolean {
+  const relative = path.relative(path.resolve(root), path.resolve(target))
+  return relative === '' || (!relative.startsWith(`..${path.sep}`) && relative !== '..' && !path.isAbsolute(relative))
+}
+
+export function trashForCandidate(target: string, root: StorageRootName): string {
+  const existing = trashRoots().find((trash) => isWithin(target, trash))
+  if (existing) return existing
+  if (root === 'data') return path.join(dataDir(), '.mural-trash')
+  return trashRoot()
 }
 
 export function stagingRoot(): string {
