@@ -92,7 +92,7 @@ function runtimeBackupCandidates(nowMs: number): GcCandidate[] {
     }))
 }
 
-function appBackupCandidates(): GcCandidate[] {
+function appBackupCandidates(nowMs: number): GcCandidate[] {
   const backups = listDirs(backupRoot())
     .map((dir) => ({ dir, stats: dirStats(dir) }))
     .sort((a, b) => b.stats.mtimeMs - a.stats.mtimeMs)
@@ -111,10 +111,11 @@ function appBackupCandidates(): GcCandidate[] {
       reason: 'app backup beyond last-known-good',
       provider: 'native',
       mtimeMs: stats.mtimeMs,
+      nowMs,
     }))
 }
 
-function dbBackupCandidates(): GcCandidate[] {
+function dbBackupCandidates(nowMs: number): GcCandidate[] {
   const siblings = (base: string) => [base, `${base}-wal`, `${base}-shm`].filter((candidate) => fs.existsSync(candidate))
   const bases = listFiles(dbBackupsDir())
     .filter((file) => /^frame-.*\.db$/.test(path.basename(file)))
@@ -135,6 +136,7 @@ function dbBackupCandidates(): GcCandidate[] {
       reason: 'database backup beyond retention',
       provider: 'native',
       mtimeMs: stats.mtimeMs,
+      nowMs,
     }))
   }
   return candidates
@@ -168,7 +170,7 @@ function dbRowCandidates(nowMs: number): GcCandidate[] {
   return candidates
 }
 
-function trashCandidates(): GcCandidate[] {
+function trashCandidates(nowMs: number): GcCandidate[] {
   return listDirs(trashRoot()).map((dir) => {
     const stats = dirStats(dir)
     return makeCandidate({
@@ -179,6 +181,7 @@ function trashCandidates(): GcCandidate[] {
       reason: 'pending trash from an earlier GC run',
       provider: 'native',
       mtimeMs: stats.mtimeMs,
+      nowMs,
     })
   })
 }
@@ -243,15 +246,19 @@ function tier2Candidates(nowMs: number): GcCandidate[] {
   return candidates
 }
 
+// The planner returns the full deterministic, ordered candidate set. Task 8's
+// apply step consumes candidates in this order and stops once
+// targetBytes - freeBytes has been reclaimed; later candidates stay unexecuted.
+// The planner itself does not stop early and does not apply anything.
 export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
   const nowMs = opts.nowMs ?? Date.now()
   const candidates = [
     ...updateCandidates(nowMs),
     ...runtimeBackupCandidates(nowMs),
-    ...appBackupCandidates(),
-    ...dbBackupCandidates(),
+    ...appBackupCandidates(nowMs),
+    ...dbBackupCandidates(nowMs),
     ...dbRowCandidates(nowMs),
-    ...trashCandidates(),
+    ...trashCandidates(nowMs),
     ...(await bleachbitCandidates(opts.exec)),
     ...tier2Candidates(nowMs),
   ].sort((a, b) => a.tier - b.tier || b.ageDays - a.ageDays || a.path.localeCompare(b.path))
@@ -260,6 +267,8 @@ export async function buildGcPlan(opts: PlanOptions = {}): Promise<GcPlan> {
   return {
     generatedAt: new Date(nowMs).toISOString(),
     candidates,
+    // BleachBit preview bytes are estimates, so this total is an estimate too.
+    // Apply and report must not present it as exact reclaimed space.
     projectedBytes: candidates.reduce((sum, candidate) => sum + candidate.bytes, 0),
     targetBytes: targetFreeBytes(fsStats.totalBytes),
     freeBytes: fsStats.freeBytes,

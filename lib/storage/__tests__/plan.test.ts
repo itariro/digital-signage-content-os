@@ -4,6 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { seedStorageFixture } from '../../../tests/fixtures/storage'
 import { buildGcPlan } from '../plan'
+import { DAY_MS } from '../fs-utils'
 import type { ExecFileFn } from '../os-cleanup'
 
 const fixtureEnvKeys = [
@@ -63,5 +64,21 @@ describe('storage planner', () => {
     expect(plan.candidates.every((candidate) => candidate.tier === 1 || candidate.tier === 2)).toBe(true)
     expect(plan.candidates.find((candidate) => candidate.path === 'apt.clean')!.provider).toBe('bleachbit')
     expect(plan.projectedBytes).toBe(plan.candidates.reduce((sum, candidate) => sum + candidate.bytes, 0))
+  })
+
+  it('uses the injected clock for app backup, database backup, and trash ages', async () => {
+    const nowMs = Date.now() + 100 * DAY_MS
+    const fixture = await seedStorageFixture(fs.mkdtempSync(path.join(os.tmpdir(), 'mural-plan-clock-')), nowMs)
+    const trashDir = path.join(fixture.storageRoot, 'trash', 'old-batch')
+    fs.mkdirSync(trashDir, { recursive: true })
+    const stamp = new Date(nowMs - 20 * DAY_MS)
+    fs.utimesSync(trashDir, stamp, stamp)
+    const exec: ExecFileFn = vi.fn(async () => ({ stdout: '', stderr: '' }))
+    const plan = await buildGcPlan({ nowMs, exec })
+    const ageOf = (target: string) => plan.candidates.find((candidate) => candidate.path === target)!.ageDays
+
+    expect(ageOf(path.join(fixture.updateRoot, 'backup', '0.9.0'))).toBeCloseTo(15, 0)
+    expect(ageOf(path.join(fixture.dataDir, 'backups', 'frame-a.db'))).toBeCloseTo(6, 0)
+    expect(ageOf(trashDir)).toBeCloseTo(20, 0)
   })
 })
