@@ -1,39 +1,39 @@
 {
-  "capturedAt": "2026-11-30T04:39:00.723Z",
+  "capturedAt": "2026-11-30T04:52:25.066Z",
   "mode": "after",
   "before": {
-    "generatedAt": "2026-11-30T04:38:51.248Z",
+    "generatedAt": "2026-11-30T04:52:16.225Z",
     "freeBytes": 2147483647,
     "totalBytes": 8589934592,
     "targetBytes": 2147483648,
     "roots": [
       {
         "root": "app",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/app",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/app",
         "bytes": 34,
         "files": 2
       },
       {
         "root": "updates",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates",
         "bytes": 1549,
         "files": 11
       },
       {
         "root": "data",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data",
         "bytes": 283978,
         "files": 17
       },
       {
         "root": "trash",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/storage/trash",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/storage/trash",
         "bytes": 0,
         "files": 0
       }
     ],
     "runtime": {
-      "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/app",
+      "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/app",
       "bytes": 34,
       "files": 2,
       "excludedBytes": 0
@@ -53,57 +53,57 @@
     "trash": []
   },
   "plan": {
-    "generatedAt": "2026-11-30T04:38:51.253Z",
+    "generatedAt": "2026-11-30T04:52:16.226Z",
     "candidates": [
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/backup/0.8.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/backup/0.8.0",
         "root": "updates",
         "bytes": 19,
         "tier": 1,
         "reason": "app backup beyond last-known-good",
         "provider": "native",
-        "mtimeMs": 1793421531220.999,
-        "ageDays": 30.000000370381674
+        "mtimeMs": 1793422336203,
+        "ageDays": 30.000000266203703
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/runtime-backup/old",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/runtime-backup/old",
         "root": "updates",
         "bytes": 2,
         "tier": 1,
         "reason": "completed runtime snapshot beyond retention",
         "provider": "native",
-        "mtimeMs": 1794285531220.999,
-        "ageDays": 20.000000370381674
+        "mtimeMs": 1794286336203,
+        "ageDays": 20.000000266203703
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/staging/0.9.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/staging/0.9.0",
         "root": "updates",
         "bytes": 19,
         "tier": 1,
         "reason": "staging is not the current version",
         "provider": "native",
-        "mtimeMs": 1794285531220.999,
-        "ageDays": 20.000000370381674
+        "mtimeMs": 1794286336203,
+        "ageDays": 20.000000266203703
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/staging/old.tar.gz",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/staging/old.tar.gz",
         "root": "updates",
         "bytes": 1300,
         "tier": 1,
         "reason": "staging archive",
         "provider": "native",
-        "mtimeMs": 1794285531220.999,
-        "ageDays": 20.000000370381674
+        "mtimeMs": 1794286336203,
+        "ageDays": 20.000000266203703
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/backup/0.9.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/backup/0.9.0",
         "root": "updates",
         "bytes": 19,
         "tier": 1,
         "reason": "app backup beyond last-known-good",
         "provider": "native",
-        "mtimeMs": 1794717531220.999,
-        "ageDays": 15.000000370381674
+        "mtimeMs": 1794718336203,
+        "ageDays": 15.000000266203704
       },
       {
         "path": "sqlite://canvas_state/expired",
@@ -124,74 +124,74 @@
         "provider": "native"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db",
         "root": "data",
         "bytes": 2000,
         "tier": 1,
         "reason": "database backup beyond retention",
         "provider": "native",
-        "mtimeMs": 1795495131220.999,
-        "ageDays": 6.000000370381673
+        "mtimeMs": 1795495936203,
+        "ageDays": 6.0000002662037035
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db-shm",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db-shm",
         "root": "data",
         "bytes": 3,
         "tier": 1,
         "reason": "database backup beyond retention",
         "provider": "native",
-        "mtimeMs": 1795495131220.999,
-        "ageDays": 6.000000370381673
+        "mtimeMs": 1795495936203,
+        "ageDays": 6.0000002662037035
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db-wal",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db-wal",
         "root": "data",
         "bytes": 3,
         "tier": 1,
         "reason": "database backup beyond retention",
         "provider": "native",
-        "mtimeMs": 1795495131220.999,
-        "ageDays": 6.000000370381673
+        "mtimeMs": 1795495936203,
+        "ageDays": 6.0000002662037035
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/assets/bbbbbbbbbbbb.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/assets/bbbbbbbbbbbb.png",
         "root": "data",
         "bytes": 12,
         "tier": 2,
         "reason": "asset file has no registry row",
         "provider": "native",
-        "mtimeMs": 1792557531220.999,
-        "ageDays": 40.00000037038167
+        "mtimeMs": 1792558336203,
+        "ageDays": 40.000000266203706
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/canvas-assets/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/canvas-assets/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png",
         "root": "data",
         "bytes": 13,
         "tier": 2,
         "reason": "canvas asset has no active or pending state",
         "provider": "native",
-        "mtimeMs": 1792557531220.999,
-        "ageDays": 40.00000037038167
+        "mtimeMs": 1792558336203,
+        "ageDays": 40.000000266203706
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/media/orphan.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/media/orphan.png",
         "root": "data",
         "bytes": 12,
         "tier": 2,
         "reason": "media has no frame reference",
         "provider": "native",
-        "mtimeMs": 1792557531220.999,
-        "ageDays": 40.00000037038167
+        "mtimeMs": 1792558336203,
+        "ageDays": 40.000000266203706
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/uploads/orphan.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/uploads/orphan.png",
         "root": "data",
         "bytes": 13,
         "tier": 2,
         "reason": "upload has no database reference",
         "provider": "native",
-        "mtimeMs": 1792557531220.999,
-        "ageDays": 40.00000037038167
+        "mtimeMs": 1792558336203,
+        "ageDays": 40.000000266203706
       }
     ],
     "projectedBytes": 3415,
@@ -211,31 +211,31 @@
     "removedBytes": 19,
     "removed": [
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/backup/0.8.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/backup/0.8.0",
         "root": "updates",
         "bytes": 19,
         "tier": 1,
         "reason": "app backup beyond last-known-good",
         "provider": "native",
-        "mtimeMs": 1793421531220.999,
-        "ageDays": 30.000000370381674
+        "mtimeMs": 1793422336203,
+        "ageDays": 30.000000266203703
       }
     ],
     "skipped": [
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/runtime-backup/old",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/runtime-backup/old",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/staging/0.9.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/staging/0.9.0",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/staging/old.tar.gz",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/staging/old.tar.gz",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates/backup/0.9.0",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates/backup/0.9.0",
         "reason": "free-space target reached"
       },
       {
@@ -247,31 +247,31 @@
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db-shm",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db-shm",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/backups/frame-a.db-wal",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/backups/frame-a.db-wal",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/assets/bbbbbbbbbbbb.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/assets/bbbbbbbbbbbb.png",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/canvas-assets/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/canvas-assets/dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd.png",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/media/orphan.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/media/orphan.png",
         "reason": "free-space target reached"
       },
       {
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data/uploads/orphan.png",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data/uploads/orphan.png",
         "reason": "free-space target reached"
       }
     ],
@@ -282,38 +282,38 @@
     "exitCode": 0
   },
   "after": {
-    "generatedAt": "2026-11-30T04:38:51.274Z",
+    "generatedAt": "2026-11-30T04:52:16.238Z",
     "freeBytes": 2147483666,
     "totalBytes": 8589934592,
     "targetBytes": 2147483648,
     "roots": [
       {
         "root": "app",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/app",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/app",
         "bytes": 34,
         "files": 2
       },
       {
         "root": "updates",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/updates",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/updates",
         "bytes": 5626,
         "files": 11
       },
       {
         "root": "data",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/data",
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/data",
         "bytes": 283978,
         "files": 17
       },
       {
         "root": "trash",
-        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/storage/trash",
-        "bytes": 4771,
+        "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/storage/trash",
+        "bytes": 4730,
         "files": 1
       }
     ],
     "runtime": {
-      "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/app",
+      "path": "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/app",
       "bytes": 34,
       "files": 2,
       "excludedBytes": 0
@@ -331,13 +331,13 @@
       ]
     },
     "trash": [
-      "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-94873/storage/trash/1796013531270-94873"
+      "/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/mural-storage-evidence-after-26186/storage/trash/1796014336235-26186"
     ]
   },
   "simulatedFreeBytesBefore": 2147483647,
   "simulatedFreeBytesAfter": 2147483666,
-  "releaseArchiveBytes": 52936391,
-  "releaseArchiveEntries": 4251,
+  "releaseArchiveBytes": 52932139,
+  "releaseArchiveEntries": 4249,
   "releaseArchivePath": "docs/evidence/storage/release-after/dscos-0.10.0.tar.gz",
   "developmentOnlyEntries": []
 }
