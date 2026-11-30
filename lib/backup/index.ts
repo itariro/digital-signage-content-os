@@ -4,7 +4,7 @@ import path from 'node:path'
 export interface BackupFile { name: string; mtime: number; path: string }
 
 export function rotateBackups(files: BackupFile[], maxN: number): BackupFile[] {
-  const sorted = [...files].sort((a, b) => a.mtime - b.mtime)
+  const sorted = files.toSorted((a, b) => a.mtime - b.mtime)
   return sorted.slice(Math.max(0, sorted.length - maxN))
 }
 

@@ -20,7 +20,7 @@ export function selectWinner(
 ): ScoredCandidate | null {
   if (candidates.length === 0) return null
 
-  const sorted = [...candidates].sort((a, b) => {
+  const sorted = candidates.toSorted((a, b) => {
     if (b.score !== a.score) return b.score - a.score
     if (b.rule.priority !== a.rule.priority) return b.rule.priority - a.rule.priority
     return a.rule.id.localeCompare(b.rule.id)

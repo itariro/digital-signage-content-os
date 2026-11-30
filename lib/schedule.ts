@@ -66,7 +66,7 @@ export function resolveDisplay(store: Pick<FrameStore, 'activeId' | 'layouts' | 
 }
 
 export function describeDays(days: number[]) {
-  const sorted = [...days].sort()
+  const sorted = days.toSorted()
   if (sorted.length === 7) return 'Every day'
   if (sorted.join() === '1,2,3,4,5') return 'Weekdays'
   if (sorted.join() === '0,6') return 'Weekends'
