@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ReleaseError } from './version'
+import { isDevelopmentOnly, pruneRuntimeExcludes } from '../storage/runtime-manifest'
 
 export interface ReleaseArchive {
   path: string
@@ -101,7 +102,15 @@ function copyBuildOutput(root: string, destination: string): void {
     verbatimSymlinks: true,
     filter: (entry) => {
       const relative = path.relative(source, entry)
-      return relative !== 'cache' && !relative.startsWith(`cache${path.sep}`)
+      // Turbopack copies tests, docs and source maps into .next/standalone.
+      // Verification rejects them as development-only. Root node_modules here
+      // holds the alias shims normalized below, so keep those.
+      const shim = relative === 'node_modules' || relative.startsWith(`node_modules${path.sep}`)
+      return (
+        relative !== 'cache' &&
+        !relative.startsWith(`cache${path.sep}`) &&
+        (!isDevelopmentOnly(relative) || shim)
+      )
     },
   })
 }
@@ -196,6 +205,9 @@ export function verifyReleaseArchive(opts: { path: string; version: string }): v
     if (FORBIDDEN_PREFIXES.some((prefix) => entry.startsWith(prefix))) {
       throw new ReleaseError(`release archive contains a forbidden path: ${entry}`)
     }
+    if (isDevelopmentOnly(entry)) {
+      throw new ReleaseError(`release archive contains a development-only path: ${entry}`)
+    }
   }
 
   const packageEntry = rawEntries.find((entry) => normalizeEntry(entry) === 'package.json')
@@ -245,6 +257,7 @@ export function createReleaseArchive(opts: {
       { stdio: 'pipe' },
     )
     execFileSync('tar', ['-xf', sourceTar, '-C', sourceDir], { stdio: 'pipe' })
+    pruneRuntimeExcludes(sourceDir)
     copyBuildOutput(root, path.join(sourceDir, '.next'))
     normalizeBuildSymlinks(path.join(sourceDir, '.next'))
     execFileSync('tar', ['-czf', assetPath, '-C', sourceDir, '.'], { stdio: 'pipe' })

@@ -22,9 +22,12 @@ const originalEnv = {
   FAKE_HEALTH_CODE: process.env.FAKE_HEALTH_CODE,
   FAKE_HEALTH_SLOW: process.env.FAKE_HEALTH_SLOW,
   FAKE_SERVICE_STATE: process.env.FAKE_SERVICE_STATE,
+  MURAL_TEST_TOTAL_BYTES: process.env.MURAL_TEST_TOTAL_BYTES,
+  MURAL_TEST_FREE_BYTES: process.env.MURAL_TEST_FREE_BYTES,
 }
 
 interface Harness {
+  version: string
   root: string
   appDir: string
   binDir: string
@@ -177,7 +180,7 @@ fi
   delete process.env.FAKE_HEALTH_SLOW
   delete process.env.FAKE_SERVICE_STATE
 
-  return { root, appDir, binDir, cfgPath, versionFile, logPath, updateRoot, statePath, runtimeRoot, tarPath }
+  return { version, root, appDir, binDir, cfgPath, versionFile, logPath, updateRoot, statePath, runtimeRoot, tarPath }
 }
 
 function mockRelease(h: Harness, version = '0.9.0'): void {
@@ -590,5 +593,17 @@ describe('update command', () => {
     const result = await runCli(['update', 'apply', '--yes'])
     expect(result.exitCode).toBe(0)
     expect(fs.readFileSync(h.logPath, 'utf8')).toContain('pkill -TERM -u kiosk -x surf')
+  })
+
+  it('refuses apply below the free-space target before staging', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    process.env.MURAL_TEST_TOTAL_BYTES = String(8 * 1024 ** 3)
+    process.env.MURAL_TEST_FREE_BYTES = String(1024 ** 3)
+    const result = await runCli(['update', 'apply', h.version, '--yes'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toContain('free space')
+    expect(result.stderr).toContain('mural storage gc')
+    expect(fs.existsSync(path.join(h.updateRoot, 'staging', h.version))).toBe(false)
   })
 })

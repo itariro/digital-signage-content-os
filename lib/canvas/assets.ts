@@ -66,6 +66,18 @@ export function getCanvasAsset(hash: string): Buffer | null {
   return fs.readFileSync(path.join(dir, found))
 }
 
+export function canvasAssetHashesPresent(): Set<string> {
+  const dir = path.join(dataDir(), 'canvas-assets')
+  const hashes = new Set<string>()
+  if (!fs.existsSync(dir)) return hashes
+  for (const name of fs.readdirSync(dir)) {
+    const dot = name.indexOf('.')
+    const prefix = dot === -1 ? name : name.slice(0, dot)
+    if (prefix) hashes.add(prefix)
+  }
+  return hashes
+}
+
 export async function listCanvasAssets(): Promise<CanvasAssetRecord[]> {
   const db = getDb()
   const { canvasAssets } = getTables()

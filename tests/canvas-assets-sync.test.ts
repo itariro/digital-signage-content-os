@@ -91,6 +91,27 @@ describe('canvas asset sync', () => {
     expect(url.searchParams.get('canvasAssetRefs')?.split(',')).toContain(ref)
   })
 
+  it('does not advertise a stale registry row as caHave', async () => {
+    const { resetSqliteDb } = await import('@/lib/db/sqlite')
+    const { runMigrations } = await import('@/lib/db/migrate')
+    resetSqliteDb()
+    await runMigrations()
+    const { hashCanvasAsset, putCanvasAsset } = await import('@/lib/canvas/assets')
+    const liveHash = hashCanvasAsset(png)
+    await putCanvasAsset({ hash: liveHash, mime: 'image/png', bytes: png })
+    const staleHash = 'e'.repeat(64)
+    const { getSqliteRaw } = await import('@/lib/db/sqlite')
+    ;(getSqliteRaw() as any).prepare(
+      'INSERT INTO canvas_assets (hash, mime, size, created_at) VALUES (?, ?, ?, ?)',
+    ).run(staleHash, 'image/png', png.length, Date.now())
+
+    const { canvasPullOptions } = await import('@/lib/sync/client')
+    const { caHave } = await canvasPullOptions('frame-a')
+
+    expect(caHave).toContain(liveHash)
+    expect(caHave).not.toContain(staleHash)
+  })
+
   it('keeps asset options on the 410 retry', async () => {
     const urls: string[] = []
     globalThis.fetch = vi.fn(async (input: string) => {

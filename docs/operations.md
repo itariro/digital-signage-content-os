@@ -69,3 +69,13 @@
 - Problem labels: Offline means no report for more than three poll intervals. Out of date means the rendering revision trails the delivered revision after `effectiveAt`. Clock drift risk means poor quality or uncertainty above 50 ms. Wrong aspect ratio means the viewport differs from 9 by 16 by more than 1 percent. No report yet means the frame never sent a canvas report. Unpublished changes means the library differs from the deployed snapshot. Frame missing means the instance is gone or was revoked.
 - Revoking an instance with `DELETE /api/instances/<id>` deletes its `canvas_state` row. Remove or replace any revoked frame still assigned to a slot before deploying again; otherwise the deploy fails with `E_UNKNOWN_FRAME`. A canvas whose only member was revoked disappears from the Status tab until you assign a new frame and deploy.
 - Canvas state is derived data. Backups cover the authoring library through frame documents. A rebuild on the next deploy restores delivery rows.
+
+## Storage GC
+
+Run `mural storage report` before cleanup and `mural storage gc --dry-run` before applying. Keep the dry-run JSON with maintenance records.
+
+The installer adds BleachBit from Debian. The CLI invokes only `apt.clean`, `apt.autoclean`, `system.tmp`, `system.rotated_logs`, `system.trash`, and `thumbnails.cache`, after resolving those IDs from `bleachbit --list-cleaners`. Report output lists IDs absent from the installed image under `missingCleaners` and apply skips them. It never uses shredding, free-space wiping, presets, wildcards, or `--all-but-warning`.
+
+Runtime and OS cleanup share the update lock. Updates refuse to stage below the target free space (2 GiB on 8 GB-class devices) and point the operator to `mural storage gc`.
+
+Fixture tests prove classification, retention, and two-phase trash. A real Dell Wyse 3040 run is required before release to verify eMMC behavior, installed layout, BleachBit cleaner IDs on the Debian image, and update headroom.

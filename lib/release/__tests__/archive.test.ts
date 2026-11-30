@@ -56,16 +56,15 @@ describe('release archive', () => {
     )
   })
 
-  it('rejects a tracked node_modules entry', () => {
+  it('prunes tracked node_modules from the release archive', () => {
     const root = makeRepo()
     fs.mkdirSync(path.join(root, 'node_modules'), { recursive: true })
     fs.writeFileSync(path.join(root, 'node_modules/evil.js'), 'x')
     git(root, ['add', '-f', 'node_modules/evil.js'])
     git(root, ['commit', '-qm', 'force node_modules'])
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    expect(() => createReleaseArchive({ root, version: '0.9.0', outDir: out })).toThrow(
-      /node_modules/,
-    )
+    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
+    expect(archive.entries.some((entry) => entry === 'node_modules' || entry.startsWith('node_modules/'))).toBe(false)
   })
 
   it('rejects a missing required file', () => {
