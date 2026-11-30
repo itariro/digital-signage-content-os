@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ReleaseError } from './version'
+import { isDevelopmentOnly, pruneRuntimeExcludes } from '../storage/runtime-manifest'
 
 export interface ReleaseArchive {
   path: string
@@ -196,6 +197,9 @@ export function verifyReleaseArchive(opts: { path: string; version: string }): v
     if (FORBIDDEN_PREFIXES.some((prefix) => entry.startsWith(prefix))) {
       throw new ReleaseError(`release archive contains a forbidden path: ${entry}`)
     }
+    if (isDevelopmentOnly(entry)) {
+      throw new ReleaseError(`release archive contains a development-only path: ${entry}`)
+    }
   }
 
   const packageEntry = rawEntries.find((entry) => normalizeEntry(entry) === 'package.json')
@@ -245,6 +249,7 @@ export function createReleaseArchive(opts: {
       { stdio: 'pipe' },
     )
     execFileSync('tar', ['-xf', sourceTar, '-C', sourceDir], { stdio: 'pipe' })
+    pruneRuntimeExcludes(sourceDir)
     copyBuildOutput(root, path.join(sourceDir, '.next'))
     normalizeBuildSymlinks(path.join(sourceDir, '.next'))
     execFileSync('tar', ['-czf', assetPath, '-C', sourceDir, '.'], { stdio: 'pipe' })

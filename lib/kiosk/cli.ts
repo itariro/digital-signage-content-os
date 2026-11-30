@@ -811,7 +811,7 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
 
   // Releases exclude node_modules; install them before touching the live app.
   if (!fs.existsSync(path.join(staging, 'node_modules'))) {
-    const r = execCmdLong('pnpm', ['install', '--frozen-lockfile', '--dir', staging])
+    const r = execCmdLong('pnpm', ['install', '--frozen-lockfile', '--prod', '--dir', staging])
     if (r.status !== 0) {
       err(ctx, `dependency install failed: ${r.stderr}`)
       return 1
