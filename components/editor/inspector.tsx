@@ -444,7 +444,7 @@ function ArrangeSection({ editor, selection }: { editor: EditorApi; selection: W
 
   function distribute(axis: 'x' | 'y') {
     const size = axis === 'x' ? 'w' : 'h'
-    const sorted = [...selection].sort((a, b) => a[axis] - b[axis])
+    const sorted = selection.toSorted((a, b) => a[axis] - b[axis])
     const start = sorted[0][axis]
     const end = Math.max(...sorted.map((w) => w[axis] + w[size]))
     const occupied = sorted.reduce((sum, w) => sum + w[size], 0)

@@ -97,13 +97,13 @@ export function validateConfig(config: KioskConfig): ValidationError[] {
 }
 
 export function redactConfig(config: KioskConfig): KioskConfig {
-  const copy: KioskConfig = JSON.parse(JSON.stringify(config))
+  const copy = structuredClone(config)
   for (const key of Object.keys(copy.secrets)) copy.secrets[key] = '***REDACTED***'
   return copy
 }
 
 export function setConfigValue(config: KioskConfig, key: string, rawValue: string): KioskConfig {
-  const next = JSON.parse(JSON.stringify(config)) as KioskConfig
+  const next = structuredClone(config)
   const parts = key.split('.')
   let cursor: any = next
   for (let i = 0; i < parts.length - 1; i++) {

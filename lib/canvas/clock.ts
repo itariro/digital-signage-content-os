@@ -48,7 +48,7 @@ export function estimate(samples: ClockSample[], now: number): ClockEstimate | n
 
   const recent = fresh.slice(-RECENT)
   const best = recent.reduce((winner, sample) => (sample.rttMs < winner.rttMs ? sample : winner), recent[0])
-  const lowRtt = [...recent].sort((a, b) => a.rttMs - b.rttMs).slice(0, 4)
+  const lowRtt = recent.toSorted((a, b) => a.rttMs - b.rttMs).slice(0, 4)
   const jitterMs = standardDeviation(lowRtt.map((sample) => sample.offsetMs))
   const uncertaintyMs = best.rttMs / 2
   const quality: ClockQuality =

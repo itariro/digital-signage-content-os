@@ -13,7 +13,7 @@ export function fillCss(fill: TextFill): React.CSSProperties {
   if (fill.kind === 'solid') return { backgroundImage: 'none', color: fill.color }
   if (fill.kind === 'gradient') {
     const g = fill.gradient
-    const stops = [...g.stops].sort((a, b) => a.position - b.position).map(s => `${s.color} ${s.position}%`).join(', ')
+    const stops = g.stops.toSorted((a, b) => a.position - b.position).map(s => `${s.color} ${s.position}%`).join(', ')
     const bg = g.type === 'linear' ? `linear-gradient(${g.angle}deg, ${stops})` : `radial-gradient(closest-side, ${stops})`
     return { backgroundImage: bg, backgroundClip: 'text', WebkitBackgroundClip: 'text', color: 'transparent' } as React.CSSProperties
   }
