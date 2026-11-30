@@ -35,6 +35,8 @@ function parseJson(text: unknown): unknown {
 export function readStorageDbRefs(): StorageDbRefs | null {
   if (getDatabaseMode() !== 'sqlite') return null
   const raw = getSqliteReadOnly() as any
+  // An unreadable database must not turn every stored file into an orphan.
+  if (!raw) return null
   const refs: StorageDbRefs = {
     uploadNames: new Set<string>(),
     mediaNames: new Set<string>(),
@@ -42,7 +44,6 @@ export function readStorageDbRefs(): StorageDbRefs | null {
     assetIds: new Set<string>(),
     canvasHashes: new Set<string>(),
   }
-  if (!raw) return refs
 
   for (const row of raw.prepare('SELECT data FROM frame_documents').all() as Array<{ data: unknown }>) {
     walkStrings(parseJson(row.data), (text) => {
