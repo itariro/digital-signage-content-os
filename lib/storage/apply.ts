@@ -96,7 +96,7 @@ export async function applyGc(opts: ApplyOptions = {}): Promise<GcResult> {
       removedBytes: 0,
       removed: [],
       skipped: [],
-      failures: [],
+      failures: [...(plan.failures ?? [])],
       bleachbitCleaners: [],
       freeBytesBefore: freeBefore,
       freeBytesAfter: freeBefore,
