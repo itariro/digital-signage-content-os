@@ -37,7 +37,14 @@ EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/v
 mkdir -p "$EVIDENCE_DIR"
 umask 077
 
-vercel env ls --project lockscreen-editor-design > "$EVIDENCE_DIR/env-before.txt" 2>&1
+env_summary() {
+  node -e 'const fs=require("fs"); const t=fs.readFileSync(process.argv[1],"utf8"); const d=JSON.parse(t.slice(t.search(/[\[{]/))); const rows=d.envs||[]; process.stdout.write(JSON.stringify(rows.map((r)=>({key:r.key,type:r.type,target:r.target})),null,2)+"\n")' "$1"
+}
+
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-before.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-before.raw.json" > "$EVIDENCE_DIR/env-before.txt"
+rm -f "$EVIDENCE_DIR/env-before.raw.json"
+
 vercel inspect lockscreen-editor-design-r5pub780j-itariros-projects.vercel.app > "$EVIDENCE_DIR/deploy-before.txt" 2>&1
 ```
 
@@ -48,7 +55,10 @@ Confirm `CLERK_SECRET_KEY` and `CONSOLE_ADMIN_TOKEN` are absent from `env-before
 Use stdin so no secret appears in command history, logs, or chat. Do not use `--force`. If either add command fails because the variable exists, stop and report it.
 
 ```bash
-CLERK_SECRET_KEY="$(clerk env pull --instance prod --print | awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }')"
+CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
+clerk env pull --instance prod --file "$CLERK_ENV_FILE"
+CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
+rm -f "$CLERK_ENV_FILE"
 if [ -z "$CLERK_SECRET_KEY" ]; then
   echo "CLERK_SECRET_KEY missing from Clerk production keys"
   exit 1
@@ -64,7 +74,9 @@ unset CONSOLE_ADMIN_TOKEN
 Verify the after state without displaying values:
 
 ```bash
-vercel env ls --project lockscreen-editor-design > "$EVIDENCE_DIR/env-after.txt" 2>&1
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-after.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-after.raw.json" > "$EVIDENCE_DIR/env-after.txt"
+rm -f "$EVIDENCE_DIR/env-after.raw.json"
 grep -E 'CLERK_SECRET_KEY|CONSOLE_ADMIN_TOKEN' "$EVIDENCE_DIR/env-after.txt"
 ```
 
