@@ -153,7 +153,9 @@ unset DATABASE_URL
 
 Expected: `pg_dump.log` is empty, `pnpm exec drizzle-kit migrate` exits 0, and `migration-state.json` reports a count of at least 9. There are nine migration files from `0000_pale_mercury` through `0008_command_delivery`.
 
-If migration fails, stop before deploy. Restore from `before-migration.dump` only with explicit user approval.
+If `drizzle-kit migrate` fails with `relation "canvas_state" already exists`, stop before deploy. Compare the existing `canvas_state` and `canvas_assets` columns with `0005_canvas_state.sql` and `0006_public_red_shift.sql`. If they match, take the PG18 snapshot, record those two migrations in `drizzle.__drizzle_migrations` using the SHA-256 hashes of their SQL files and the timestamps from `drizzle/meta/_journal.json`, then rerun migrate. Do not drop or rename existing tables.
+
+If migration still fails, stop before deploy. Restore from `before-migration.dump` only with explicit user approval.
 
 ## 5. Deploy merged main
 
