@@ -193,6 +193,21 @@ describe('remote command guards', () => {
     )
     expect(unknown.ok).toBe(false)
     expect(unknown.summary).toContain('Unsupported remote command')
+
+    let executed = false
+    const reload = await executeRemoteCommand(
+      { id: '3', action: 'display_reload' },
+      {
+        platform: 'darwin',
+        execFile: () => {
+          executed = true
+          return { status: 0, stdout: '', stderr: '' }
+        },
+      },
+    )
+    expect(reload.ok).toBe(false)
+    expect(reload.summary).toContain('only supported on Linux')
+    expect(executed).toBe(false)
   })
 
   it('treats postgres mode as skipped for frame queue resets', async () => {

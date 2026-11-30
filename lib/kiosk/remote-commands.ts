@@ -287,19 +287,7 @@ export async function executeRemoteCommand(
 
     case 'display_reload': {
       if (platform !== 'linux') {
-        const telemetry = await collectFrameTelemetry()
-        return {
-          ok: true,
-          summary: `Collected runtime status snapshot (journalctl unavailable on ${platform})`,
-          stdout: JSON.stringify({
-            hostname: telemetry.hostname,
-            appVersion: telemetry.appVersion,
-            uptimeSeconds: telemetry.uptimeSeconds,
-            appStatus: telemetry.appStatus,
-            syncStatus: telemetry.syncStatus,
-            syncError: telemetry.syncError,
-          }, null, 2),
-        }
+        return { ok: false, summary: `Display reload is only supported on Linux frames (running on ${platform})` }
       }
       const r = exec('pkill', ['-HUP', 'surf'])
       return {

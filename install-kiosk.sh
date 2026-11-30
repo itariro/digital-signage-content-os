@@ -974,7 +974,21 @@ esac
 CTL_EOF
 }
 
+t_ensure_sudo() {
+    # --update-runtime skips the package list above, and a minimal root
+    # install may not include sudo. The remote helper needs sudo and its
+    # sudoers.d directory before the kiosk user can call it.
+    if ! command -v sudo >/dev/null 2>&1; then
+        echo "sudo missing; installing"
+        apt-get update || true
+        apt-get install -y --no-install-recommends sudo
+        command -v sudo >/dev/null 2>&1 || { echo "sudo still missing after install" >&2; return 1; }
+    fi
+    mkdir -p /etc/sudoers.d
+}
+
 t_write_remote_action() {
+    t_ensure_sudo
     # The frame service runs as kiosk. Console-issued updates and service
     # restarts need root, so expose one root-owned helper with a fixed action
     # vocabulary and grant sudo access to that binary alone.
@@ -997,7 +1011,7 @@ case "$action" in
             exit 2
         fi
         if [ -n "$version" ]; then
-            set -- /usr/local/bin/kiosk update apply --yes --json "$version"
+            set -- /usr/local/bin/kiosk update apply --yes --json --version "$version"
         else
             set -- /usr/local/bin/kiosk update apply --yes --json
         fi
@@ -1687,6 +1701,7 @@ PACKAGES=(
     curl ca-certificates
     fonts-dejavu-core fonts-noto-color-emoji
     systemd-timesyncd
+    sudo
     git
     build-essential python3
 )
