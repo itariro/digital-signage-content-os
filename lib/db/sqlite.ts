@@ -47,7 +47,7 @@ export function getSqlitePath() { return resolvedPaths().DB_PATH }
 function readOnlyFingerprintFor(dbPath: string): string {
   return [dbPath, `${dbPath}-wal`].map((file) => {
     try {
-      const stat = fs.statSync(file)
+      const stat = fs.statSync(/* turbopackIgnore: true */ file)
       return `${stat.size}:${stat.mtimeMs}`
     } catch {
       return 'none'
@@ -60,7 +60,7 @@ function closeReadOnly(): void {
     try { _readOnly.close() } catch {}
   }
   if (readOnlyDir) {
-    try { fs.rmSync(readOnlyDir, { recursive: true, force: true }) } catch {}
+    try { fs.rmSync(/* turbopackIgnore: true */ readOnlyDir, { recursive: true, force: true }) } catch {}
   }
   _readOnly = null
   readOnlyPath = null
@@ -74,10 +74,12 @@ process.once('exit', closeReadOnly)
 
 function copyReadOnlySnapshot(dbPath: string, dir: string): string {
   const copyPath = path.join(dir, path.basename(dbPath))
-  fs.copyFileSync(dbPath, copyPath)
+  fs.copyFileSync(/* turbopackIgnore: true */ dbPath, copyPath)
   // Skip -shm: SQLite rebuilds it in the private directory from the copied WAL.
   const walPath = `${dbPath}-wal`
-  if (fs.existsSync(walPath)) fs.copyFileSync(walPath, `${copyPath}-wal`)
+  if (fs.existsSync(/* turbopackIgnore: true */ walPath)) {
+    fs.copyFileSync(/* turbopackIgnore: true */ walPath, `${copyPath}-wal`)
+  }
   return copyPath
 }
 
@@ -86,7 +88,7 @@ export function getSqliteReadOnly(): Database.Database | null {
   const fingerprint = readOnlyFingerprintFor(DB_PATH)
   if (_readOnly && readOnlyPath === DB_PATH && readOnlyFingerprint === fingerprint) return _readOnly
   closeReadOnly()
-  if (!fs.existsSync(DB_PATH)) return null
+  if (!fs.existsSync(/* turbopackIgnore: true */ DB_PATH)) return null
 
   // A read-only connection to a WAL database still writes to its -shm file.
   // Read from a private copy so dry runs never touch the live database files.
@@ -120,7 +122,7 @@ export function getSqliteReadOnly(): Database.Database | null {
       lastError = error instanceof Error ? error.message : String(error)
     } finally {
       if (!keep) {
-        try { fs.rmSync(dir, { recursive: true, force: true }) } catch {}
+        try { fs.rmSync(/* turbopackIgnore: true */ dir, { recursive: true, force: true }) } catch {}
       }
     }
   }
