@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, real, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core'
 
 export const frameDocuments = sqliteTable('frame_documents', {
   id: text('id').primaryKey(),
@@ -145,3 +145,56 @@ export const canvasAssets = sqliteTable('canvas_assets', {
   size: integer('size').notNull(),
   createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
 })
+
+export const instanceTelemetry = sqliteTable('instance_telemetry', {
+  instanceId: text('instance_id').primaryKey(),
+  reportedAt: integer('reported_at', { mode: 'timestamp_ms' }).notNull(),
+  uptimeSeconds: integer('uptime_seconds').notNull().default(0),
+  appUptimeSeconds: integer('app_uptime_seconds').notNull().default(0),
+  appStatus: text('app_status').notNull().default('unknown'),
+  systemStatus: text('system_status').notNull().default('unknown'),
+  cpuUsagePct: real('cpu_usage_pct'),
+  loadAvg1m: real('load_avg_1m'),
+  loadAvg5m: real('load_avg_5m'),
+  loadAvg15m: real('load_avg_15m'),
+  cpuCores: integer('cpu_cores'),
+  memoryTotalBytes: real('memory_total_bytes'),
+  memoryUsedBytes: real('memory_used_bytes'),
+  memoryRssBytes: real('memory_rss_bytes'),
+  storageTotalBytes: real('storage_total_bytes'),
+  storageUsedBytes: real('storage_used_bytes'),
+  storageFreeBytes: real('storage_free_bytes'),
+  appVersion: text('app_version'),
+  installerVersion: text('installer_version'),
+  nodeVersion: text('node_version'),
+  nextVersion: text('next_version'),
+  osName: text('os_name'),
+  osArch: text('os_arch'),
+  hostname: text('hostname'),
+  syncStatus: text('sync_status'),
+  lastSyncAt: integer('last_sync_at', { mode: 'timestamp_ms' }),
+  syncError: text('sync_error'),
+  syncQueueDepth: integer('sync_queue_depth'),
+  syncConflictCount: integer('sync_conflict_count'),
+  updateAvailable: integer('update_available', { mode: 'boolean' }).default(false),
+  latestVersion: text('latest_version'),
+  updateChannel: text('update_channel'),
+  details: text('details', { mode: 'json' }),
+  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
+})
+
+export const instanceCommands = sqliteTable('instance_commands', {
+  id: text('id').primaryKey(),
+  instanceId: text('instance_id').notNull(),
+  action: text('action').notNull(),
+  payload: text('payload', { mode: 'json' }),
+  status: text('status').notNull().default('pending'),
+  createdBy: text('created_by').notNull(),
+  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+  dispatchedAt: integer('dispatched_at', { mode: 'timestamp_ms' }),
+  completedAt: integer('completed_at', { mode: 'timestamp_ms' }),
+  result: text('result', { mode: 'json' }),
+  error: text('error'),
+}, (t) => ({
+  instanceCreatedIdx: index('instance_commands_instance_created_idx').on(t.instanceId, t.createdAt),
+}))

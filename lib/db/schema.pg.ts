@@ -1,4 +1,4 @@
-import { pgTable, text, bigserial, timestamp, doublePrecision, index, uniqueIndex, integer, jsonb } from 'drizzle-orm/pg-core'
+import { pgTable, text, bigserial, timestamp, doublePrecision, index, uniqueIndex, integer, jsonb, boolean } from 'drizzle-orm/pg-core'
 
 export const frameDocuments = pgTable('frame_documents', {
   id: text('id').primaryKey(),
@@ -167,3 +167,56 @@ export const canvasAssets = pgTable('canvas_assets', {
   size: integer('size').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
 })
+
+export const instanceTelemetry = pgTable('instance_telemetry', {
+  instanceId: text('instance_id').primaryKey(),
+  reportedAt: timestamp('reported_at', { withTimezone: true }).notNull(),
+  uptimeSeconds: integer('uptime_seconds').notNull().default(0),
+  appUptimeSeconds: integer('app_uptime_seconds').notNull().default(0),
+  appStatus: text('app_status').notNull().default('unknown'),
+  systemStatus: text('system_status').notNull().default('unknown'),
+  cpuUsagePct: doublePrecision('cpu_usage_pct'),
+  loadAvg1m: doublePrecision('load_avg_1m'),
+  loadAvg5m: doublePrecision('load_avg_5m'),
+  loadAvg15m: doublePrecision('load_avg_15m'),
+  cpuCores: integer('cpu_cores'),
+  memoryTotalBytes: doublePrecision('memory_total_bytes'),
+  memoryUsedBytes: doublePrecision('memory_used_bytes'),
+  memoryRssBytes: doublePrecision('memory_rss_bytes'),
+  storageTotalBytes: doublePrecision('storage_total_bytes'),
+  storageUsedBytes: doublePrecision('storage_used_bytes'),
+  storageFreeBytes: doublePrecision('storage_free_bytes'),
+  appVersion: text('app_version'),
+  installerVersion: text('installer_version'),
+  nodeVersion: text('node_version'),
+  nextVersion: text('next_version'),
+  osName: text('os_name'),
+  osArch: text('os_arch'),
+  hostname: text('hostname'),
+  syncStatus: text('sync_status'),
+  lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
+  syncError: text('sync_error'),
+  syncQueueDepth: integer('sync_queue_depth'),
+  syncConflictCount: integer('sync_conflict_count'),
+  updateAvailable: boolean('update_available').default(false),
+  latestVersion: text('latest_version'),
+  updateChannel: text('update_channel'),
+  details: jsonb('details'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+})
+
+export const instanceCommands = pgTable('instance_commands', {
+  id: text('id').primaryKey(),
+  instanceId: text('instance_id').notNull(),
+  action: text('action').notNull(),
+  payload: jsonb('payload'),
+  status: text('status').notNull().default('pending'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+  dispatchedAt: timestamp('dispatched_at', { withTimezone: true }),
+  completedAt: timestamp('completed_at', { withTimezone: true }),
+  result: jsonb('result'),
+  error: text('error'),
+}, (t) => ({
+  instanceCreatedIdx: index('instance_commands_instance_created_idx').on(t.instanceId, t.createdAt),
+}))

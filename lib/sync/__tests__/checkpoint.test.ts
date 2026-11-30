@@ -31,7 +31,8 @@ function stubConsole(cursor: string) {
     if (url.endsWith('/api/sync/push')) {
       return Response.json({ accepted: [], conflicts: [], rejected: [] })
     }
-    pullUrls.push(url)
+    // Telemetry also POSTs on each cycle; only pull requests belong in this list.
+    if (url.includes('/api/sync/pull')) pullUrls.push(url)
     return Response.json({ changes: [], cursor, resolvedConflicts: [] })
   }) as typeof globalThis.fetch
 }

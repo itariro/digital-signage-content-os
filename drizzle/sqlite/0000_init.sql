@@ -135,3 +135,56 @@ CREATE TABLE IF NOT EXISTS canvas_assets (
   size INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS instance_telemetry (
+  instance_id TEXT PRIMARY KEY,
+  reported_at INTEGER NOT NULL,
+  uptime_seconds INTEGER NOT NULL DEFAULT 0,
+  app_uptime_seconds INTEGER NOT NULL DEFAULT 0,
+  app_status TEXT NOT NULL DEFAULT 'unknown',
+  system_status TEXT NOT NULL DEFAULT 'unknown',
+  cpu_usage_pct REAL,
+  load_avg_1m REAL,
+  load_avg_5m REAL,
+  load_avg_15m REAL,
+  cpu_cores INTEGER,
+  memory_total_bytes REAL,
+  memory_used_bytes REAL,
+  memory_rss_bytes REAL,
+  storage_total_bytes REAL,
+  storage_used_bytes REAL,
+  storage_free_bytes REAL,
+  app_version TEXT,
+  installer_version TEXT,
+  node_version TEXT,
+  next_version TEXT,
+  os_name TEXT,
+  os_arch TEXT,
+  hostname TEXT,
+  sync_status TEXT,
+  last_sync_at INTEGER,
+  sync_error TEXT,
+  sync_queue_depth INTEGER,
+  sync_conflict_count INTEGER,
+  update_available INTEGER DEFAULT 0,
+  latest_version TEXT,
+  update_channel TEXT,
+  details TEXT,
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS instance_commands (
+  id TEXT PRIMARY KEY,
+  instance_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  payload TEXT,
+  status TEXT NOT NULL DEFAULT 'pending',
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  dispatched_at INTEGER,
+  completed_at INTEGER,
+  result TEXT,
+  error TEXT
+);
+
+CREATE INDEX IF NOT EXISTS instance_commands_instance_created_idx ON instance_commands (instance_id, created_at);

@@ -334,6 +334,27 @@ export function switchRelease(opts: SwitchOpts): { ok: boolean; error?: string }
   }
 }
 
+export interface UpdateState {
+  installedVersion: string | null
+  channel?: string
+  lastCheckedAt?: string
+  lastUpdatedAt?: string
+  lastBackup?: string | null
+}
+
+export function readUpdateState(): UpdateState | null {
+  try {
+    const raw = fs.readFileSync(stateFile(), 'utf8')
+    const parsed = JSON.parse(raw)
+    if (typeof parsed === 'object' && parsed !== null) {
+      return parsed as UpdateState
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
 export interface RollbackOpts {
   appDir: string
   backup: string

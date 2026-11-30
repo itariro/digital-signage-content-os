@@ -164,7 +164,43 @@ export async function canvasPullOptions(instanceId: string): Promise<SyncPullOpt
   return { caHave, canvasAssetRefs }
 }
 
-export async function runSyncCycle(config: SyncConfig, checkpoint?: string) {
+export async function reportTelemetryAndRunCommands(config: SyncConfig): Promise<void> {
+  try {
+    const { collectFrameTelemetry } = await import('@/lib/kiosk/telemetry')
+    const { executeRemoteCommand } = await import('@/lib/kiosk/remote-commands')
+    const telemetry = await collectFrameTelemetry()
+    const base = config.endpoint.replace(/\/$/, '')
+    const res = await fetch(`${base}/api/sync/telemetry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
+      body: JSON.stringify(telemetry),
+    })
+    if (!res.ok) return
+    const data = (await res.json().catch(() => null)) as { pendingCommands?: Array<{ id: string; action: import('@/lib/console/telemetry-types').InstanceAction; payload?: Record<string, unknown> | null }> } | null
+    const commands = Array.isArray(data?.pendingCommands) ? data.pendingCommands : []
+    for (const cmd of commands) {
+      let outcome
+      let status: 'completed' | 'failed' = 'completed'
+      let errorMsg: string | undefined
+      try {
+        outcome = await executeRemoteCommand(cmd)
+        if (!outcome.ok) status = 'failed'
+      } catch (err: unknown) {
+        status = 'failed'
+        errorMsg = err instanceof Error ? err.message : String(err)
+      }
+      await fetch(`${base}/api/sync/commands/${encodeURIComponent(cmd.id)}/result`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${config.token}` },
+        body: JSON.stringify({ status, result: outcome, error: errorMsg }),
+      }).catch(() => {})
+    }
+  } catch {
+    // Telemetry & remote commands must never break core config sync
+  }
+}
+
+export async function runSyncCycle(config: SyncConfig, checkpoint?: string, options?: { skipTelemetry?: boolean }) {
   if (running) return
   running = true
   try {
@@ -174,6 +210,9 @@ export async function runSyncCycle(config: SyncConfig, checkpoint?: string) {
     if (cursor) await saveCheckpoint(config.instanceId, cursor)
     lastSyncAt = new Date().toISOString()
     lastError = null
+    if (!options?.skipTelemetry) {
+      await reportTelemetryAndRunCommands(config)
+    }
     return cursor
   } catch (e: unknown) {
     lastError = e instanceof Error ? e.message : String(e)
