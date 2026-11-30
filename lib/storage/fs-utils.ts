@@ -51,11 +51,15 @@ export function ageDays(mtimeMs: number, nowMs = Date.now()): number {
 }
 
 export function filesystemStats(target: string): { totalBytes: number; freeBytes: number } {
-  if (process.env.MURAL_TEST_TOTAL_BYTES && process.env.MURAL_TEST_FREE_BYTES) {
-    return {
-      totalBytes: Number(process.env.MURAL_TEST_TOTAL_BYTES),
-      freeBytes: Number(process.env.MURAL_TEST_FREE_BYTES),
-    }
+  const totalOverride = Number(process.env.MURAL_TEST_TOTAL_BYTES)
+  const freeOverride = Number(process.env.MURAL_TEST_FREE_BYTES)
+  if (
+    process.env.MURAL_TEST_TOTAL_BYTES &&
+    process.env.MURAL_TEST_FREE_BYTES &&
+    Number.isFinite(totalOverride) &&
+    Number.isFinite(freeOverride)
+  ) {
+    return { totalBytes: totalOverride, freeBytes: freeOverride }
   }
   let dir = path.resolve(target)
   while (!fs.existsSync(dir)) {

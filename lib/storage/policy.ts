@@ -1,7 +1,9 @@
+import fs from 'node:fs'
 import path from 'node:path'
 
 export const GIB = 1024 ** 3
 export const DEFAULT_FREE_TARGET_BYTES = 2 * GIB
+export const EIGHT_GB_CLASS_MIN_BYTES = 7 * GIB
 
 export const RETENTION = {
   runtimeSnapshotDays: 7,
@@ -85,7 +87,7 @@ export function mediaDir(): string {
 }
 
 export function targetFreeBytes(totalBytes: number): number {
-  if (totalBytes >= 8 * GIB) return DEFAULT_FREE_TARGET_BYTES
+  if (totalBytes >= EIGHT_GB_CLASS_MIN_BYTES) return DEFAULT_FREE_TARGET_BYTES
   return Math.min(DEFAULT_FREE_TARGET_BYTES, Math.floor(totalBytes * 0.2))
 }
 
@@ -101,9 +103,23 @@ export function neverDeletePaths(): string[] {
 }
 
 export function isNeverDeletePath(target: string): boolean {
-  const resolved = path.resolve(target)
+  const lexical = path.resolve(target)
+  const candidates = [lexical]
+  if (fs.existsSync(lexical)) {
+    try {
+      candidates.push(fs.realpathSync(lexical))
+    } catch {}
+  }
   return neverDeletePaths().some((keep) => {
     const root = path.resolve(keep)
-    return resolved === root || resolved.startsWith(root + path.sep)
+    const roots = [root]
+    if (fs.existsSync(root)) {
+      try {
+        roots.push(fs.realpathSync(root))
+      } catch {}
+    }
+    return candidates.some((candidate) =>
+      roots.some((candidateRoot) => candidate === candidateRoot || candidate.startsWith(candidateRoot + path.sep)),
+    )
   })
 }
