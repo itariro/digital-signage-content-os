@@ -30,7 +30,7 @@ Prepare and perform a production Vercel deployment of the hosted console from me
 | --- | --- |
 | Migration mechanism | Explicit `pnpm exec drizzle-kit migrate` against the existing Neon database |
 | Admin token target | Production only |
-| Missing Clerk secret | Fetch from Clerk production instance with `clerk env pull --instance prod --print` |
+| Missing Clerk secret | Fetch from Clerk production instance with `clerk env pull --instance prod --file` into a temporary `0600` file |
 | Repository deliverable | Runbook document only, no helper script or app code |
 | Deploy timing | After the runbook PR merges, from a clean worktree at the updated `origin/main` |
 | Acceptance gate | Full runtime smoke check |
@@ -75,7 +75,7 @@ No existing document needs to change. No app code needs to change.
 
 Add exactly two Production variables.
 
-`CLERK_SECRET_KEY` comes from the linked Clerk app production instance. Pull keys with `clerk env pull --instance prod --print`, parse `CLERK_SECRET_KEY` into a shell variable, and pipe it directly into `vercel env add CLERK_SECRET_KEY production`. The pull output is never displayed or written to a file.
+`CLERK_SECRET_KEY` comes from the linked Clerk app production instance. Pull keys with `clerk env pull --instance prod --file` into a temporary `0600` file, parse `CLERK_SECRET_KEY` into a shell variable, delete the temp file, and pipe the value directly into `vercel env add CLERK_SECRET_KEY production`. The parsed value is never displayed or written to evidence.
 
 `CONSOLE_ADMIN_TOKEN` is generated locally with Node crypto as 48 random bytes encoded as base64url. Pipe it directly into `vercel env add CONSOLE_ADMIN_TOKEN production`. Unset both shell variables after use.
 
@@ -86,7 +86,7 @@ Do not use `--force` on `vercel env add`. If either variable already exists, sto
 1. Verify a clean checkout at the current `origin/main`, install with `pnpm install --frozen-lockfile`, rerun `npm test`, and rerun `npm run build`.
 2. Run `clerk doctor --json`. Stop unless auth is valid and the mural app has a production instance.
 3. Add the two Production env vars using the stdin flow described above.
-4. Verify with `vercel env ls --project lockscreen-editor-design` that both vars exist in Production and no existing var changed target.
+4. Verify with a redacted `vercel env ls --project lockscreen-editor-design --format json` summary that both vars exist in Production and no existing var changed target.
 5. Pull Production env into a temporary `0600` file with `vercel env pull`, take a `pg_dump` snapshot, run `pnpm exec drizzle-kit migrate`, record the output, and delete the temp file.
 6. After the runbook PR merges, create a fresh worktree from the updated `origin/main` and install dependencies there.
 7. Run `vercel deploy --project lockscreen-editor-design --prod --yes --logs` from that worktree, record the deployment URL and build result.
@@ -103,7 +103,7 @@ The smoke gate checks:
 
 Evidence is stored outside the repo:
 
-- Before and after `vercel env ls` output.
+- Before and after redacted `vercel env ls --format json` summaries containing key, type, and target only.
 - Baseline `npm test` and `npm run build` logs.
 - `pg_dump` completion note and migration output.
 - Deploy JSON and build log.

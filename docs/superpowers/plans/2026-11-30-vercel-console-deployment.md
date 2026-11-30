@@ -68,7 +68,14 @@ EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/v
 mkdir -p "$EVIDENCE_DIR"
 umask 077
 
-vercel env ls --project lockscreen-editor-design > "$EVIDENCE_DIR/env-before.txt" 2>&1
+env_summary() {
+  node -e 'const fs=require("fs"); const t=fs.readFileSync(process.argv[1],"utf8"); const d=JSON.parse(t.slice(t.search(/[\[{]/))); const rows=d.envs||[]; process.stdout.write(JSON.stringify(rows.map((r)=>({key:r.key,type:r.type,target:r.target})),null,2)+"\n")' "$1"
+}
+
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-before.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-before.raw.json" > "$EVIDENCE_DIR/env-before.txt"
+rm -f "$EVIDENCE_DIR/env-before.raw.json"
+
 vercel inspect lockscreen-editor-design-r5pub780j-itariros-projects.vercel.app > "$EVIDENCE_DIR/deploy-before.txt" 2>&1
 ```
 
@@ -79,7 +86,10 @@ Confirm `CLERK_SECRET_KEY` and `CONSOLE_ADMIN_TOKEN` are absent from `env-before
 Use stdin so no secret appears in command history, logs, or chat. Do not use `--force`. If either add command fails because the variable exists, stop and report it.
 
 ```bash
-CLERK_SECRET_KEY="$(clerk env pull --instance prod --print | awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }')"
+CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
+clerk env pull --instance prod --file "$CLERK_ENV_FILE"
+CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
+rm -f "$CLERK_ENV_FILE"
 if [ -z "$CLERK_SECRET_KEY" ]; then
   echo "CLERK_SECRET_KEY missing from Clerk production keys"
   exit 1
@@ -95,7 +105,9 @@ unset CONSOLE_ADMIN_TOKEN
 Verify the after state without displaying values:
 
 ```bash
-vercel env ls --project lockscreen-editor-design > "$EVIDENCE_DIR/env-after.txt" 2>&1
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-after.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-after.raw.json" > "$EVIDENCE_DIR/env-after.txt"
+rm -f "$EVIDENCE_DIR/env-after.raw.json"
 grep -E 'CLERK_SECRET_KEY|CONSOLE_ADMIN_TOKEN' "$EVIDENCE_DIR/env-after.txt"
 ```
 
@@ -257,7 +269,7 @@ Report the production alias, the new deployment URL, the PR URL, and the evidenc
 Run:
 
 ```bash
-grep -nE 'clerk env pull --instance prod --print|vercel env add CLERK_SECRET_KEY|vercel env add CONSOLE_ADMIN_TOKEN|pnpm exec drizzle-kit migrate|vercel deploy --project lockscreen-editor-design --prod|vercel rollback|/api/time|/console|/api/instances' docs/vercel-console-deployment.md
+grep -nE 'clerk env pull --instance prod --file|vercel env add CLERK_SECRET_KEY|vercel env add CONSOLE_ADMIN_TOKEN|pnpm exec drizzle-kit migrate|vercel deploy --project lockscreen-editor-design --prod|vercel rollback|/api/time|/console|/api/instances' docs/vercel-console-deployment.md
 ```
 
 Expected output includes every pattern. No line contains a secret value.
@@ -311,7 +323,12 @@ Run:
 EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence
 mkdir -p "$EVIDENCE_DIR"
 umask 077
-vercel env ls --project lockscreen-editor-design > "$EVIDENCE_DIR/env-before.txt" 2>&1
+env_summary() {
+  node -e 'const fs=require("fs"); const t=fs.readFileSync(process.argv[1],"utf8"); const d=JSON.parse(t.slice(t.search(/[\[{]/))); const rows=d.envs||[]; process.stdout.write(JSON.stringify(rows.map((r)=>({key:r.key,type:r.type,target:r.target})),null,2)+"\n")' "$1"
+}
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-before.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-before.raw.json" > "$EVIDENCE_DIR/env-before.txt"
+rm -f "$EVIDENCE_DIR/env-before.raw.json"
 vercel inspect lockscreen-editor-design-r5pub780j-itariros-projects.vercel.app > "$EVIDENCE_DIR/deploy-before.txt" 2>&1
 ```
 
@@ -329,7 +346,10 @@ Expected: `env-before.txt` lists existing production variables and does not cont
 Run this whole block once. Do not run any command that echoes a secret value.
 
 ```bash
-CLERK_SECRET_KEY="$(clerk env pull --instance prod --print | awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }')"
+CLERK_ENV_FILE="$EVIDENCE_DIR/clerk-production.env"
+clerk env pull --instance prod --file "$CLERK_ENV_FILE"
+CLERK_SECRET_KEY="$(awk -F= '$1 == "CLERK_SECRET_KEY" { sub(/^[^=]*=/, ""); print; exit }' "$CLERK_ENV_FILE")"
+rm -f "$CLERK_ENV_FILE"
 if [ -z "$CLERK_SECRET_KEY" ]; then
   echo "CLERK_SECRET_KEY missing from Clerk production keys"
   exit 1
@@ -349,8 +369,14 @@ Expected: both `vercel env add` commands exit 0. If either command reports that 
 Run:
 
 ```bash
-vercel env ls --project lockscreen-editor-design > /private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence/env-after.txt 2>&1
-grep -E 'CLERK_SECRET_KEY|CONSOLE_ADMIN_TOKEN' /private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence/env-after.txt
+EVIDENCE_DIR=/private/var/folders/3x/vty317751d9dtvqpsjpvygzc0000gn/T/opencode/vercel-console-deploy-evidence
+env_summary() {
+  node -e 'const fs=require("fs"); const t=fs.readFileSync(process.argv[1],"utf8"); const d=JSON.parse(t.slice(t.search(/[\[{]/))); const rows=d.envs||[]; process.stdout.write(JSON.stringify(rows.map((r)=>({key:r.key,type:r.type,target:r.target})),null,2)+"\n")' "$1"
+}
+vercel env ls --project lockscreen-editor-design --format json > "$EVIDENCE_DIR/env-after.raw.json" 2>&1
+env_summary "$EVIDENCE_DIR/env-after.raw.json" > "$EVIDENCE_DIR/env-after.txt"
+rm -f "$EVIDENCE_DIR/env-after.raw.json"
+grep -E 'CLERK_SECRET_KEY|CONSOLE_ADMIN_TOKEN' "$EVIDENCE_DIR/env-after.txt"
 ```
 
 Expected: both names appear with Production in their environment lists. `CONSOLE_ADMIN_ROLE` is still absent.
