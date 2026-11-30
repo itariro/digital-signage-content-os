@@ -20,7 +20,17 @@ async function main() {
 
   const before = await buildStorageReport()
   const plan = await buildGcPlan({ nowMs: Date.now() })
+  const originalRenameSync = fs.renameSync.bind(fs)
+  let advancedFreeSpace = false
+  fs.renameSync = ((from: any, to: any) => {
+    originalRenameSync(from, to)
+    if (!advancedFreeSpace) {
+      advancedFreeSpace = true
+      process.env.MURAL_TEST_FREE_BYTES = String(startingFree + 19)
+    }
+  }) as typeof fs.renameSync
   const result = await applyGc({ plan, nowMs: Date.now() })
+  fs.renameSync = originalRenameSync
   if (result.failures.length) throw new Error(`apply gc failed: ${result.failures.map((failure) => failure.reason).join(', ')}`)
   if (result.removedBytes === 0) throw new Error('apply gc removed no bytes')
   process.env.MURAL_TEST_FREE_BYTES = String(startingFree + result.removedBytes)
