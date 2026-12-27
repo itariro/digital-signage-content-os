@@ -82,6 +82,35 @@ describe('DashboardTab', () => {
     expect(responses).toBe(3)
   })
 
+  it('shows installed dependency versions without duplicating next and flags conflicts in the sync card', async () => {
+    const data: InstanceDashboardData = {
+      ...baseData,
+      telemetry: {
+        reportedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        uptimeSeconds: 600,
+        appUptimeSeconds: 300,
+        appStatus: 'healthy',
+        systemStatus: 'healthy',
+        syncStatus: 'conflicts',
+        syncConflictCount: 3,
+        details: {
+          dependencies: { pg: '8.23.1', next: '16.4.5', zod: '4.6.7' },
+        },
+      },
+    }
+    globalThis.fetch = vi.fn(async () => Response.json(data)) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    expect(screen.getByText('conflicts')).toBeTruthy()
+    expect(screen.getByText('3 conflicts')).toBeTruthy()
+    expect(screen.getByText('pg').parentElement?.textContent).toBe('pg 8.23.1')
+    expect(screen.getByText('zod').parentElement?.textContent).toBe('zod 4.6.7')
+    expect(screen.queryByText('next')).toBeNull()
+  })
+
   it('dispatches confirmed actions and closes the dialog', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)

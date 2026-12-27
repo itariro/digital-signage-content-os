@@ -305,6 +305,8 @@ export async function runSyncCycle(
   if (running) return { status: 'skipped' }
   running = true
   try {
+    const { reconcileSyncState } = await import('./reconcile')
+    await reconcileSyncState(config.instanceId)
     await pushPending(config)
     const since = checkpoint ?? await loadCheckpoint(config.instanceId)
     const cursor = await pullRemote(config, since, false, await canvasPullOptions(config.instanceId))

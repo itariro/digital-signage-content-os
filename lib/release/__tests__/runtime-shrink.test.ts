@@ -66,4 +66,43 @@ describe('runtime shrink packaging', () => {
     execFileSync('tar', ['-czf', archive, '-C', src, '.'])
     expect(() => verifyReleaseArchive({ path: archive, version: '9.9.9' })).toThrow(/development-only/)
   })
+
+  it('excludes tracked .data, agent dirs and scripts from release archives', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mural-pack-dev-'))
+    const out = path.join(root, 'dist')
+    const git = (args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'pipe' })
+    git(['init', '-q'])
+    git(['config', 'user.email', 'test@example.com'])
+    git(['config', 'user.name', 'Release Test'])
+    for (const dir of ['.next', 'lib/kiosk', '.data/media', '.github/workflows', '.superpowers', 'scripts', 'before-and-after', 'greploop']) {
+      fs.mkdirSync(path.join(root, dir), { recursive: true })
+    }
+    fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '9.9.9' }))
+    fs.writeFileSync(path.join(root, 'pnpm-lock.yaml'), 'lockfileVersion: "9.0"\n')
+    fs.writeFileSync(path.join(root, 'next.config.mjs'), '')
+    fs.writeFileSync(path.join(root, 'install-kiosk.sh'), '')
+    fs.writeFileSync(path.join(root, 'lib', 'kiosk', 'cli.ts'), '// cli\n')
+    fs.writeFileSync(path.join(root, '.next', 'BUILD_ID'), 'build')
+    fs.writeFileSync(path.join(root, '.data', 'frame-store.json'), '{}')
+    fs.writeFileSync(path.join(root, '.data', 'media', 'a.jpg'), 'x')
+    fs.writeFileSync(path.join(root, '.github', 'workflows', 'release.yml'), 'x')
+    fs.writeFileSync(path.join(root, '.superpowers', 'state.json'), '{}')
+    fs.writeFileSync(path.join(root, 'scripts', 'release.ts'), '// x')
+    fs.writeFileSync(path.join(root, 'before-and-after', 'SKILL.md'), 'x')
+    fs.writeFileSync(path.join(root, 'greploop', 'SKILL.md'), 'x')
+    fs.writeFileSync(path.join(root, 'AGENTS.md'), 'x')
+    fs.writeFileSync(path.join(root, 'CLAUDE.md'), 'x')
+    fs.writeFileSync(path.join(root, 'README.md'), 'x')
+    git(['add', '.'])
+    git(['commit', '-qm', 'fixture'])
+
+    const archive = createReleaseArchive({ root, version: '9.9.9', outDir: out })
+    const forbidden = ['.data', '.github', '.superpowers', 'scripts', 'before-and-after', 'greploop', 'AGENTS.md', 'CLAUDE.md', 'README.md']
+    for (const entry of archive.entries) {
+      for (const prefix of forbidden) {
+        expect(entry === prefix || entry.startsWith(`${prefix}/`), entry).toBe(false)
+      }
+    }
+    expect(() => verifyReleaseArchive({ path: archive.path, version: '9.9.9' })).not.toThrow()
+  })
 })

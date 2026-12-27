@@ -39,7 +39,7 @@ export function readStorageStats(targetPath = process.env.FRAME_DATA_DIR || proc
   try {
     const statfs = (fs as unknown as { statfsSync?: (p: string) => { bsize: number; blocks: number; bavail: number } }).statfsSync
     if (typeof statfs !== 'function') return { totalBytes: null, freeBytes: null, usedBytes: null }
-    const s = statfs(fs.existsSync(targetPath) ? targetPath : '/')
+    const s = statfs(fs.existsSync(/*turbopackIgnore: true*/ targetPath) ? targetPath : '/')
     const totalBytes = s.blocks * s.bsize
     const freeBytes = s.bavail * s.bsize
     const usedBytes = Math.max(0, totalBytes - freeBytes)
@@ -47,6 +47,36 @@ export function readStorageStats(targetPath = process.env.FRAME_DATA_DIR || proc
   } catch {
     return { totalBytes: null, freeBytes: null, usedBytes: null }
   }
+}
+
+export function deriveSyncStatus(input: {
+  running: boolean
+  lastError: string | null
+  lastSyncAt: string | null
+  conflictCount: number
+}): 'running' | 'error' | 'conflicts' | 'success' | 'idle' {
+  if (input.running) return 'running'
+  if (input.lastError) return 'error'
+  if (input.conflictCount > 0) return 'conflicts'
+  return input.lastSyncAt ? 'success' : 'idle'
+}
+
+function readInstalledVersion(appRoot: string, name: string): string | null {
+  try {
+    const pkg = JSON.parse(
+      fs.readFileSync(path.join(appRoot, 'node_modules', name, 'package.json'), 'utf8'),
+    ) as { version?: unknown }
+    return typeof pkg.version === 'string' && pkg.version.length > 0 ? pkg.version : null
+  } catch {
+    return null
+  }
+}
+
+function cleanDeclaredVersion(spec: string | undefined): string | null {
+  if (!spec) return null
+  const trimmed = spec.trim()
+  if (!/^[\^~]?\d+\.\d+/.test(trimmed)) return null
+  return trimmed.replace(/^[\^~]/, '')
 }
 
 export function readPackageDependencies(): { nextVersion: string | null; dependencies: Record<string, string> } {
@@ -59,12 +89,18 @@ export function readPackageDependencies(): { nextVersion: string | null; depende
     try {
       const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')) as { dependencies?: Record<string, string> }
       const deps = pkg.dependencies ?? {}
+      const appRoot = path.dirname(pkgPath)
       const trackedKeys = ['next', 'react', 'react-dom', 'drizzle-orm', 'better-sqlite3', 'pg', 'zod', 'lucide-react', '@clerk/nextjs']
       const dependencies: Record<string, string> = {}
+      let nextVersion: string | null = null
       for (const k of trackedKeys) {
-        if (deps[k]) dependencies[k] = deps[k]
+        if (!deps[k]) continue
+        const version = readInstalledVersion(appRoot, k) ?? cleanDeclaredVersion(deps[k])
+        if (!version) continue
+        if (k === 'next') nextVersion = version
+        else dependencies[k] = version
       }
-      return { nextVersion: deps.next ?? null, dependencies }
+      return { nextVersion, dependencies }
     } catch {
       // try next candidate
     }
@@ -181,7 +217,12 @@ export async function collectFrameTelemetry(): Promise<InstanceTelemetryPayload>
     osName: readOsPrettyName(),
     osArch: os.arch(),
     hostname: os.hostname(),
-    syncStatus: syncState.running ? 'running' : syncState.lastError ? 'error' : syncState.lastSyncAt ? 'success' : 'idle',
+    syncStatus: deriveSyncStatus({
+      running: syncState.running,
+      lastError: syncState.lastError,
+      lastSyncAt: syncState.lastSyncAt,
+      conflictCount: conflictCountNum,
+    }),
     lastSyncAt: syncState.lastSyncAt,
     syncError: syncState.lastError,
     syncQueueDepth: queueDepth,

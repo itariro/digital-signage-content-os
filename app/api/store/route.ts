@@ -1,6 +1,6 @@
 import { NextResponse, after } from 'next/server'
 import { readStore } from '@/lib/store'
-import { tickBobEngine } from '@/lib/bob-bridge'
+import { applyBobOverlay, getBobNotifications, tickBobEngine } from '@/lib/bob-bridge'
 import { frameIdParam } from '@/lib/frames/request'
 import { isLibraryFrame } from '@/lib/canvas/library'
 
@@ -20,7 +20,7 @@ export async function GET(request: Request) {
       await tickBobEngine(frameId)
     })
   }
-  return NextResponse.json(store, {
+  return NextResponse.json(applyBobOverlay(store, getBobNotifications(frameId)), {
     headers: {
       'Cache-Control': 'no-store, max-age=0',
     },

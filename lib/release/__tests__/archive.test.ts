@@ -230,6 +230,38 @@ describe('build output symlink shims', () => {
     )
   })
 
+  it('rejects AppleDouble metadata entries', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    const handBuilt = path.join(out, 'appledouble.tar.gz')
+    // bsdtar filters AppleDouble entries while creating archives, so build
+    // this fixture with Python's tarfile to exercise the verifier.
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        "import io,sys,tarfile\nout=sys.argv[1]\nwith tarfile.open(out,'w:gz') as t:\n  for name,data in [('package.json','{\"version\":\"0.9.0\"}'),('pnpm-lock.yaml','lockfileVersion: \"9.0\"\\n'),('next.config.mjs',''),('install-kiosk.sh',''),('lib/kiosk/cli.ts','// cli\\n'),('.next/BUILD_ID','build'),('._package.json','x')]:\n    b=data.encode(); info=tarfile.TarInfo(name); info.size=len(b); t.addfile(info, io.BytesIO(b))",
+        handBuilt,
+      ],
+      { stdio: 'pipe' },
+    )
+    expect(() => verifyReleaseArchive({ path: handBuilt, version: '0.9.0' })).toThrow(/AppleDouble/)
+  })
+
+  it('rejects __MACOSX entries', () => {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    const handBuilt = path.join(out, 'macosx.tar.gz')
+    execFileSync(
+      'python3',
+      [
+        '-c',
+        "import io,sys,tarfile\nout=sys.argv[1]\nwith tarfile.open(out,'w:gz') as t:\n  for name,data in [('package.json','{\"version\":\"0.9.0\"}'),('pnpm-lock.yaml','lockfileVersion: \"9.0\"\\n'),('next.config.mjs',''),('install-kiosk.sh',''),('lib/kiosk/cli.ts','// cli\\n'),('.next/BUILD_ID','build'),('__MACOSX/meta','x')]:\n    b=data.encode(); info=tarfile.TarInfo(name); info.size=len(b); t.addfile(info, io.BytesIO(b))",
+        handBuilt,
+      ],
+      { stdio: 'pipe' },
+    )
+    expect(() => verifyReleaseArchive({ path: handBuilt, version: '0.9.0' })).toThrow(/AppleDouble/)
+  })
+
   it('rewrites a foreign target whose path contains a non-boundary node_modules segment', () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-rewrite-'))
     const shims = path.join(root, '.next/node_modules')

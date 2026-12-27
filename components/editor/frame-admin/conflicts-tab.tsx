@@ -63,6 +63,7 @@ function formatDate(value: string | null) {
 export function ConflictsTab() {
   const [state, setState] = useState<ConflictState>({ status: 'loading' })
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null)
 
   const loadConflicts = useCallback(async () => {
@@ -127,9 +128,58 @@ export function ConflictsTab() {
     }
   }
 
+  async function discardAllRejected() {
+    setBulkBusy(true)
+    setActionError(null)
+    try {
+      const response = await fetch('/api/sync/conflicts', {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+      if (response.status === 401 || response.status === 403) {
+        setState({ status: 'unauthorized' })
+        return
+      }
+      if (!response.ok) {
+        setActionError({ id: 'bulk', message: `Request error (${response.status}) discarding rejected conflicts.` })
+        return
+      }
+      const body: unknown = await response.json()
+      if (!isRecord(body) || !hasExactKeys(body, ['ok', 'discarded']) || body.ok !== true || typeof body.discarded !== 'number') {
+        setActionError({ id: 'bulk', message: 'Request error: the server returned an invalid result.' })
+        return
+      }
+      await loadConflicts()
+    } catch {
+      setActionError({ id: 'bulk', message: 'Request error: could not discard rejected conflicts.' })
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  const rejectedCount = state.status === 'loaded' ? state.conflicts.filter((c) => c.status === 'rejected').length : 0
+
   return (
     <section aria-label="Conflicts" className="space-y-3">
-      <Section title="Open and rejected conflicts">{null}</Section>
+      <Section
+        title="Open and rejected conflicts"
+        action={rejectedCount > 0 && (
+          <EditorButton
+            type="button"
+            onClick={() => void discardAllRejected()}
+            disabled={bulkBusy || busyId !== null}
+            variant="destructive"
+            className="text-xs"
+          >
+            {bulkBusy ? 'Working…' : `Discard all rejected (${rejectedCount})`}
+          </EditorButton>
+        )}
+      >{null}</Section>
+      {actionError?.id === 'bulk' && (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError.message}</AlertDescription>
+        </Alert>
+      )}
       {state.status === 'loading' && (
         <div role="status" className="flex flex-col gap-2">
           <Skeleton className="h-24 w-full" />

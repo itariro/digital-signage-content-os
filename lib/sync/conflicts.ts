@@ -40,6 +40,20 @@ export async function listConflicts(instanceId?: string) {
   return db.select().from(syncConflicts)
 }
 
+/** Bulk-discard every rejected (never-delivered) conflict on the console. */
+export async function discardRejectedConflicts(): Promise<number> {
+  const db = getDb()
+  const { syncConflicts } = getTables()
+  const rejected = await db.select({ id: syncConflicts.id })
+    .from(syncConflicts)
+    .where(eq(syncConflicts.status, 'rejected'))
+  if (!rejected.length) return 0
+  await db.update(syncConflicts)
+    .set({ status: 'discarded' })
+    .where(eq(syncConflicts.status, 'rejected'))
+  return rejected.length
+}
+
 export async function resolveConflict(id: string, resolution: 'local' | 'remote' | 'discard', appliedBy?: string) {
   const db = getDb()
   const { syncConflicts } = getTables()

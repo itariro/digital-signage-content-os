@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { runCli } from '../cli'
+import { runCli, KIOSK_SERVICE } from '../cli'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -66,6 +66,35 @@ describe('cli', () => {
     const r = await runCli(['version'])
     expect(r.exitCode).toBe(0)
     expect(r.stdout).toContain('installer:')
+  })
+
+  it('targets getty@tty1 for session logs instead of legacy lightdm', async () => {
+    expect(KIOSK_SERVICE).toBe('getty@tty1')
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'kiosk-logs-'))
+    const binDir = path.join(root, 'bin')
+    const logPath = path.join(root, 'cmds.log')
+    fs.mkdirSync(binDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(binDir, 'journalctl'),
+      '#!/bin/sh\necho "journalctl $*" >> "$FAKE_LOG"\necho session-log\nexit 0\n',
+      { mode: 0o755 },
+    )
+    const origPath = process.env.PATH
+    process.env.FAKE_LOG = logPath
+    process.env.PATH = `${binDir}:${origPath}`
+    try {
+      const ok = await runCli(['logs', '--unit', 'getty@tty1'])
+      expect(ok.exitCode).toBe(0)
+      expect(ok.stdout).toContain('session-log')
+      expect(fs.readFileSync(logPath, 'utf8')).toContain('journalctl -u getty@tty1')
+      const legacy = await runCli(['logs', '--unit', 'lightdm'])
+      expect(legacy.exitCode).toBe(2)
+      expect(legacy.stderr).toContain('unknown unit: lightdm')
+    } finally {
+      process.env.PATH = origPath
+      delete process.env.FAKE_LOG
+      fs.rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('reset requires --yes', async () => {

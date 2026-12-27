@@ -503,7 +503,7 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
               </Badge>
             </StatCard>
             <StatCard label="Sync">
-              <p>{t.syncStatus ?? '—'}</p>
+              <p className={t.syncConflictCount ? 'text-amber-600' : undefined}>{t.syncStatus ?? '—'}</p>
               <p className="text-xs text-muted-foreground">
                 Last sync {formatRelative(t.lastSyncAt)}
               </p>
@@ -573,9 +573,12 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
             {t.nextVersion && <p><span className="font-medium text-foreground">Next.js</span> {t.nextVersion}</p>}
             {t.osName && <p><span className="font-medium text-foreground">OS</span> {t.osName} {t.osArch}</p>}
             {t.hostname && <p><span className="font-medium text-foreground">Host</span> {t.hostname}</p>}
-            {t.details?.dependencies && Object.entries(t.details.dependencies).slice(0, 6).map(([k, v]) => (
-              <p key={k}><span className="font-medium text-foreground">{k}</span> {v}</p>
-            ))}
+            {t.details?.dependencies && Object.entries(t.details.dependencies)
+              .filter(([k]) => k !== 'next')
+              .sort(([a], [b]) => a.localeCompare(b))
+              .map(([k, v]) => (
+                <p key={k}><span className="font-medium text-foreground">{k}</span> {v}</p>
+              ))}
           </div>
           {t.updateAvailable && (
             <Alert className="mt-2 border-blue-300 bg-blue-50 dark:bg-blue-950">

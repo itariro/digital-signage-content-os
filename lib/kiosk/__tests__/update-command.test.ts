@@ -47,8 +47,22 @@ function writeExecutable(file: string, body: string): void {
 function makeReleaseTar(root: string, version: string, installerVersion: string): string {
   const src = path.join(root, 'release')
   fs.mkdirSync(path.join(src, 'lib', 'kiosk'), { recursive: true })
-  fs.mkdirSync(path.join(src, '.next'))
-  fs.mkdirSync(path.join(src, 'node_modules'))
+  fs.mkdirSync(path.join(src, '.next', 'standalone', '.next'), { recursive: true })
+  fs.mkdirSync(path.join(src, '.next', 'standalone', 'node_modules', '.pnpm', 'better-sqlite3@13.0.3', 'node_modules', 'better-sqlite3'), { recursive: true })
+  fs.writeFileSync(
+    path.join(src, '.next', 'standalone', 'node_modules', '.pnpm', 'better-sqlite3@13.0.3', 'node_modules', 'better-sqlite3', 'package.json'),
+    JSON.stringify({ name: 'better-sqlite3', version: '13.0.3' }),
+  )
+  fs.mkdirSync(path.join(src, '.next', 'standalone', 'node_modules', 'drizzle-orm'), { recursive: true })
+  fs.writeFileSync(path.join(src, '.next', 'standalone', 'node_modules', 'drizzle-orm', 'index.cjs'), 'module.exports = {}\n')
+  fs.writeFileSync(path.join(src, '.next', 'standalone', 'server.js'), '// standalone server\n')
+  fs.writeFileSync(path.join(src, '.next', 'standalone', '.next', 'BUILD_ID'), 'build\n')
+  fs.mkdirSync(path.join(src, '.next', 'static', 'chunks'), { recursive: true })
+  fs.writeFileSync(path.join(src, '.next', 'static', 'chunks', 'app.js'), 'chunk\n')
+  fs.mkdirSync(path.join(src, 'public'), { recursive: true })
+  fs.writeFileSync(path.join(src, 'public', 'logo.svg'), '<svg/>')
+  fs.mkdirSync(path.join(src, 'drizzle', 'sqlite'), { recursive: true })
+  fs.writeFileSync(path.join(src, 'drizzle', 'sqlite', '0000_init.sql'), 'CREATE TABLE t (id TEXT);')
   fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ version }))
   fs.writeFileSync(path.join(src, 'lib', 'kiosk', 'cli.ts'), '// new cli')
   fs.writeFileSync(
@@ -129,6 +143,10 @@ exit 0
   writeExecutable(path.join(binDir, 'pkill'), `
 echo "pkill $*" >> "$FAKE_LOG"
 exit 0
+`)
+  writeExecutable(path.join(binDir, 'pnpm'), `
+echo "pnpm $*" >> "$FAKE_LOG"
+exit 1
 `)
   writeExecutable(path.join(binDir, 'curl'), `
 echo "curl $*" >> "$FAKE_LOG"
@@ -273,6 +291,43 @@ describe('update command', () => {
     expect(
       fs.readlinkSync(path.join(h.appDir, '.next/node_modules/better-sqlite3-bfc5648742806807')),
     ).toBe('../../node_modules/.pnpm/better-sqlite3@13.0.3/node_modules/better-sqlite3')
+  })
+
+  it('prepares the standalone runtime and links root node_modules to it', async () => {
+    h = setupHarness()
+    mockRelease(h)
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    const standalone = path.join(h.appDir, '.next', 'standalone')
+    expect(fs.existsSync(path.join(standalone, '.next', 'static', 'chunks', 'app.js'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, 'public', 'logo.svg'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, 'drizzle', 'sqlite', '0000_init.sql'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, '.next', 'cache'))).toBe(true)
+    expect(fs.readFileSync(path.join(standalone, 'node_modules', 'drizzle-orm', 'index.cjs'), 'utf8')).toContain('module.exports')
+    expect(fs.lstatSync(path.join(standalone, 'node_modules', 'better-sqlite3')).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(path.join(h.appDir, 'node_modules')).isSymbolicLink()).toBe(true)
+    expect(fs.readlinkSync(path.join(h.appDir, 'node_modules'))).toBe('.next/standalone/node_modules')
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).not.toContain('pnpm install')
+  })
+
+  it('cleans package caches after a successful update', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    const npmCache = path.join(h.runtimeRoot, 'root', '.npm', '_cacache', 'data')
+    const pnpmStore = path.join(h.runtimeRoot, 'root', '.local', 'share', 'pnpm', 'store', 'data')
+    const aptList = path.join(h.runtimeRoot, 'var', 'lib', 'apt', 'lists', 'example')
+    for (const file of [npmCache, pnpmStore, aptList]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, 'x')
+    }
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    expect(fs.existsSync(path.join(h.runtimeRoot, 'root', '.npm'))).toBe(false)
+    expect(fs.existsSync(path.join(h.runtimeRoot, 'root', '.local', 'share', 'pnpm'))).toBe(false)
+    expect(fs.readdirSync(path.join(h.runtimeRoot, 'var', 'lib', 'apt', 'lists'))).toEqual([])
   })
 
   it('fails fast before the app switch when Node is below 24', async () => {

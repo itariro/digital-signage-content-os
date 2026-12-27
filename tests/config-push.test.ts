@@ -32,13 +32,31 @@ async function docRow(id: string) {
 }
 
 describe('resolver-gated enqueue', () => {
-  it('enqueues when the mode resolves to sqlite with FRAME_MODE unset', async () => {
+  it('enqueues when the mode resolves to sqlite and the frame is paired with FRAME_MODE unset', async () => {
     await freshDb()
     delete env.FRAME_MODE
+    env.SYNC_ENDPOINT = 'https://console.test'
+    env.SYNC_TOKEN = 'tok'
+    env.INSTANCE_ID = 'inst-1'
     const { mutateStore } = await import('@/lib/store')
     await mutateStore((s) => { s.customFonts.push('resolver-1') }, 'home')
     const { getPending } = await import('@/lib/sync/queue')
     expect((await getPending()).length).toBe(1)
+    delete env.SYNC_ENDPOINT
+    delete env.SYNC_TOKEN
+    delete env.INSTANCE_ID
+  })
+
+  it('does not enqueue unpaired sqlite mutations', async () => {
+    await freshDb()
+    delete env.FRAME_MODE
+    delete env.SYNC_ENDPOINT
+    delete env.SYNC_TOKEN
+    delete env.INSTANCE_ID
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => { s.customFonts.push('unpaired') }, 'home')
+    const { getPending } = await import('@/lib/sync/queue')
+    expect((await getPending()).length).toBe(0)
   })
 })
 

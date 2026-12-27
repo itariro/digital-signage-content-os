@@ -29,6 +29,7 @@ import {
 } from './updater'
 import { parseOsRelease, isSupportedDebian, checkPrerequisites, formatBytes } from './device'
 import { normalizeBuildSymlinks } from '../release/archive'
+import { prepareStandalone, linkRuntimeNodeModules, cleanPackageCaches } from './standalone'
 import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
@@ -38,7 +39,7 @@ import { targetFreeBytes } from '../storage/policy'
 
 export function configPath(): string { return process.env.KIOSK_CONFIG_PATH || '/etc/kiosk/kiosk.conf' }
 export const APP_SERVICE = 'dscos'
-export const KIOSK_SERVICE = 'lightdm'
+export const KIOSK_SERVICE = 'getty@tty1'
 
 export interface RunResult { exitCode: number; stdout: string; stderr: string }
 
@@ -810,21 +811,25 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   }
   fs.rmSync(tarPath, { force: true })
 
-  // Releases exclude node_modules; install them before touching the live app.
-  if (!fs.existsSync(path.join(staging, 'node_modules'))) {
-    const r = execCmdLong('pnpm', ['install', '--frozen-lockfile', '--prod', '--dir', staging])
-    if (r.status !== 0) {
-      err(ctx, `dependency install failed: ${r.stderr}`)
-      return 1
-    }
-  }
-  // Defend against build artifacts whose external-module shims carry targets
-  // from the packaging machine (v0.9.3 shipped /home/runner/... links that
-  // 500ed every request on the frame). Whatever the archive contains, the
-  // staged tree must resolve its own .next/node_modules aliases.
+  // Releases ship a prepared standalone runtime with traced dependencies;
+  // no full pnpm install is needed on the frame. Prepare/verify the staged
+  // tree before touching the live app, and defend against build artifacts
+  // whose external-module shims carry targets from the packaging machine
+  // (v0.9.3 shipped /home/runner/... links that 500ed every request).
   normalizeBuildSymlinks(path.join(staging, '.next'))
+  normalizeBuildSymlinks(path.join(staging, '.next', 'standalone', '.next'))
+  const prepared = prepareStandalone(staging)
+  if (!prepared.ok) {
+    err(ctx, `standalone runtime preparation failed: ${prepared.error}`)
+    return 1
+  }
+  const linked = linkRuntimeNodeModules(staging)
+  if (!linked.ok) {
+    err(ctx, `could not link runtime node_modules: ${linked.error}`)
+    return 1
+  }
   if (!validateStaging(staging, version)) {
-    err(ctx, 'staging validation failed (missing package.json/.next/node_modules/lib or version mismatch)')
+    err(ctx, 'staging validation failed (missing package.json/.next/standalone runtime/lib or version mismatch)')
     return 1
   }
 
@@ -957,6 +962,12 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   const finalized = markRuntimeBackupComplete(runtimeSnapshot)
   if (!finalized.ok) {
     err(ctx, `warning: could not finalize runtime backup: ${finalized.error}`)
+  }
+  // Reclaim apt/npm/pnpm caches left by the installer and dependency installs.
+  try {
+    cleanPackageCaches({ root: process.env.KIOSK_RUNTIME_ROOT || '/' })
+  } catch {
+    // cache cleanup is best effort; the update itself succeeded
   }
   refreshCompiledCli(ctx, appDir)
   out(ctx, `updated to ${version}`)
@@ -1146,6 +1157,17 @@ async function cmdEnroll(ctx: Ctx, url: string | undefined, code: string | undef
   if (!res.ok) { err(ctx, res.message ?? 'enroll failed'); return 1 }
   out(ctx, `enrolled: wrote ${res.written}`)
   if (res.warning) err(ctx, res.warning)
+  try {
+    if (res.written) {
+      const { reconcileAfterEnroll } = await import('../sync/reconcile')
+      const reconciled = reconcileAfterEnroll(res.written)
+      if (reconciled.removedQueue || reconciled.removedConflicts || reconciled.removedCheckpoints) {
+        out(ctx, `sync state reconciled: ${reconciled.removedQueue} queued, ${reconciled.removedConflicts} conflicts, ${reconciled.removedCheckpoints} checkpoints retired`)
+      }
+    }
+  } catch (e: unknown) {
+    err(ctx, `warning: could not reconcile previous sync state: ${e instanceof Error ? e.message : String(e)}`)
+  }
   // systemctl only exists on the Linux frame image; dev/test machines skip the
   // restart gracefully so install-time calls are safe before the unit exists.
   if (process.platform === 'linux' && !process.env.VITEST) {
@@ -1281,6 +1303,7 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
     '/etc/lightdm/lightdm.conf.d/50-kiosk.conf',
     '/usr/share/xsessions/kiosk.desktop',
     '/etc/chromium/policies/managed/kiosk.json',
+    '/etc/systemd/system/getty@tty1.service.d/override.conf',
   ]
   for (const f of files) {
     try { fs.rmSync(f, { force: true }) } catch (e: unknown) { failures.push(`rm ${f}: ${e instanceof Error ? e.message : String(e)}`) }

@@ -32,11 +32,13 @@ export function installerVersionFile(): string {
 // helpers that an older or newer release adds or removes.
 export const RUNTIME_FILES = [
   '/usr/local/bin/kiosk',
+  '/usr/local/bin/mural',
   '/usr/local/lib/kiosk/session.sh',
   '/usr/local/bin/kiosk-ctl',
   '/usr/local/bin/dscos-remote-action',
   '/etc/sudoers.d/dscos-remote',
-  '/usr/share/xsessions/kiosk.desktop',
+  '/usr/local/bin/kiosk-xinit',
+  '/etc/systemd/system/getty@tty1.service.d/override.conf',
   '/etc/systemd/system/dscos.service',
   '/etc/systemd/system/kiosk-update.service',
   '/etc/systemd/system/kiosk-update.timer',
@@ -96,7 +98,7 @@ export function writeTimerState(dest: string, entries: TimerStateEntry[]): Runti
 
 export function runtimeFiles(): string[] {
   const root = process.env.KIOSK_RUNTIME_ROOT || ''
-  return RUNTIME_FILES.map((file) => (root ? path.join(root, file) : file))
+  return RUNTIME_FILES.map((file) => (root ? path.join(/*turbopackIgnore: true*/ root, file) : file))
 }
 
 export function runtimeBackupDir(version: string): string {
@@ -116,8 +118,9 @@ export function validateStaging(dir: string, expectedVersion?: string): boolean 
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
     if (!pkg?.version) return false
     if (expectedVersion && pkg.version !== expectedVersion) return false
-    if (!fs.existsSync(path.join(dir, '.next'))) return false
-    if (!fs.existsSync(path.join(dir, 'node_modules'))) return false
+    const standalone = path.join(dir, '.next', 'standalone')
+    if (!fs.existsSync(path.join(standalone, 'server.js'))) return false
+    if (!fs.existsSync(path.join(standalone, 'node_modules'))) return false
     // The installed CLI wrapper runs this file. A release without it would
     // remove `kiosk` from the frame after the switch.
     if (!fs.existsSync(path.join(dir, 'lib/kiosk/cli.ts'))) return false
@@ -140,7 +143,7 @@ export function readAppVersion(appDir: string): string {
 
 export function readInstallerVersion(): string {
   try {
-    return fs.readFileSync(installerVersionFile(), 'utf8').trim() || 'unknown'
+    return fs.readFileSync(/*turbopackIgnore: true*/ installerVersionFile(), 'utf8').trim() || 'unknown'
   } catch {
     return 'unknown'
   }
@@ -355,7 +358,7 @@ export interface UpdateState {
 
 export function readUpdateState(): UpdateState | null {
   try {
-    const raw = fs.readFileSync(stateFile(), 'utf8')
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ stateFile(), 'utf8')
     const parsed = JSON.parse(raw)
     if (typeof parsed === 'object' && parsed !== null) {
       return parsed as UpdateState

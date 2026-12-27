@@ -53,6 +53,11 @@ readonly DEFAULT_LOG="/var/log/kiosk-install.log"
 readonly MIN_FREE_KB=1500000
 readonly MIN_RAM_KB=1000000
 
+SCRIPT_DIR=""
+if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
+    SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+fi
+
 # Files replaced by --update-runtime. Keep in sync with t_install_cli,
 # t_write_session, t_write_ctl, t_write_remote_action, t_xinit, t_getty,
 # t_write_app_service, t_write_update_timer, t_write_standby_scripts,
@@ -820,6 +825,18 @@ ensure_display() {
 
 # ---- start-up gates --------------------------------------------------------
 
+x_alive() {
+    xset q >/dev/null 2>&1
+}
+
+wait_for_x() {
+    for _ in $(seq 1 20); do
+        x_alive && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
 wait_for_wm() {
     for _ in $(seq 1 20); do
         xprop -root _NET_SUPPORTING_WM_CHECK 2>/dev/null | grep -q 'window id' && return 0
@@ -884,6 +901,11 @@ main() {
     trap cleanup EXIT
     trap 'exit 0' TERM INT HUP
 
+    if ! wait_for_x; then
+        log "ERROR: X display :0 is not reachable; ending session so Xorg can restart"
+        exit 1
+    fi
+
     xset s off
     xset s noblank
     xset -dpms
@@ -896,6 +918,10 @@ main() {
     local fails=0 started up rc delay first=1
     while :; do
         load_config
+        if ! x_alive; then
+            log "X display :0 is gone; ending session so Xorg can restart"
+            exit 0
+        fi
         ensure_display "$KIOSK_DISPLAY_WAIT" || true
         if (( first )); then
             apply_touch
@@ -903,6 +929,10 @@ main() {
             first=0
         fi
         wait_for_network
+        if ! x_alive; then
+            log "X display :0 is gone before browser launch; ending session so Xorg can restart"
+            exit 0
+        fi
         prepare_profile
 
         started=$SECONDS
@@ -911,6 +941,13 @@ main() {
 
         # Supervise: re-assert rotation if the monitor was power-cycled.
         while kill -0 "$BROWSER_PID" 2>/dev/null; do
+            if ! x_alive; then
+                log "X display :0 disappeared; stopping browser and ending session so Xorg can restart"
+                kill "$BROWSER_PID" 2>/dev/null || true
+                wait "$BROWSER_PID" 2>/dev/null || true
+                BROWSER_PID=""
+                exit 0
+            fi
             sleep 5
             ensure_display 0 || true
         done
@@ -1139,14 +1176,27 @@ t_install_node() {
 build_kiosk_cli() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
     local tsc="${app_dir}/node_modules/.bin/tsc"
-    if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
-        # No build possible from this tree. Drop any previously compiled
-        # build so the wrapper falls back to this tree's sources through
-        # tsx instead of running a CLI that no longer matches the app.
-        rm -rf /usr/local/lib/kiosk/build
+    local prebuilt="${app_dir}/lib/kiosk/cli-build"
+    install -d -m 0755 /usr/local/lib/kiosk
+    if [[ -f "${prebuilt}/kiosk/cli.js" ]]; then
+        local tmp
+        tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
+        if cp -a "${prebuilt}/." "$tmp/"; then
+            rm -rf /usr/local/lib/kiosk/.build.prev
+            [[ -d /usr/local/lib/kiosk/build ]] && mv /usr/local/lib/kiosk/build /usr/local/lib/kiosk/.build.prev
+            chmod 0755 "$tmp"
+            mv "$tmp" /usr/local/lib/kiosk/build
+            rm -rf /usr/local/lib/kiosk/.build.prev
+        else
+            rm -rf "$tmp"
+        fi
         return 0
     fi
-    install -d -m 0755 /usr/local/lib/kiosk
+    if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
+        # No build possible from this tree. Keep any existing compiled CLI
+        # instead of deleting the working management command.
+        return 0
+    fi
     local tmp
     tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
     if ! ( cd "$app_dir" && "$tsc" lib/kiosk/cli.ts \
@@ -1195,14 +1245,80 @@ CLI_EOF
     build_kiosk_cli
 }
 
+is_dscos_source() {
+    local dir=$1
+    [[ -f "$dir/package.json" && -f "$dir/install-kiosk.sh" && -f "$dir/lib/kiosk/cli.ts" ]]
+}
+
+stage_app_source() {
+    local src=$1 dest=$2
+    mkdir -p "$dest"
+    tar -C "$src" \
+        --exclude=.git --exclude=node_modules --exclude=.next --exclude=.data \
+        --exclude=docs --exclude=tests --exclude=examples --exclude=.github \
+        --exclude=.superpowers --exclude=scripts --exclude=before-and-after \
+        --exclude=greploop --exclude=greploop-apps --exclude=unslop \
+        --exclude=evidence-driven-testing --exclude=new-feature --exclude=code-structure \
+        -cf - . | tar -C "$dest" -xf -
+}
+
 t_deploy_app() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
-    if [[ ! -d "$app_dir/.git" && ! -f "$app_dir/package.json" ]]; then
+    # Back up legacy or unrecognised directories instead of silently reusing
+    # stale source (for example an old my-project checkout in /opt/dscos).
+    if [[ -d "$app_dir" ]] && ! is_dscos_source "$app_dir"; then
+        if [[ -n "$(ls -A "$app_dir" 2>/dev/null || true)" ]]; then
+            local backup="${app_dir}.legacy-$(date +%Y%m%d%H%M%S)"
+            echo "existing ${app_dir} is not a Digital Signage Content OS source tree; moving it to ${backup}"
+            mv "$app_dir" "$backup"
+        fi
+    fi
+    local app_real="" src_real=""
+    if [[ -d "$app_dir" ]]; then app_real=$(cd "$app_dir" && pwd -P); fi
+    if [[ -n $SCRIPT_DIR ]] && is_dscos_source "$SCRIPT_DIR"; then
+        src_real=$(cd "$SCRIPT_DIR" && pwd -P)
+    fi
+    if [[ -n $src_real && ( ! -d "$app_dir" || $src_real != "$app_real" ) ]]; then
+        # Running from a checkout different from the app dir: stage a fresh
+        # copy and swap it into place so stale code is never reused.
+        echo "deploying application source from ${src_real} to ${app_dir}"
+        mkdir -p "$(dirname "$app_dir")"
+        local stage
+        stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
+        stage_app_source "$src_real" "$stage"
+        if [[ -d "$app_dir" ]]; then
+            local old="${app_dir}.old.$$"
+            mv "$app_dir" "$old"
+            if mv "$stage" "$app_dir"; then
+                rm -rf "$old"
+            else
+                mv "$old" "$app_dir"
+                rm -rf "$stage"
+                return 1
+            fi
+        else
+            mv "$stage" "$app_dir"
+        fi
+    elif [[ ! -d "$app_dir" || ( ! -f "$app_dir/package.json" && ! -d "$app_dir/.git" ) ]]; then
         if [[ -n "${DSCOS_REPO:-}" ]]; then
-            git clone "$DSCOS_REPO" "$app_dir"
+            mkdir -p "$(dirname "$app_dir")"
+            local stage
+            stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
+            rmdir "$stage"
+            git clone "$DSCOS_REPO" "$stage"
+            mv "$stage" "$app_dir"
         elif [[ -f ./package.json ]]; then
-            mkdir -p "$app_dir"
-            cp -a . "$app_dir"/
+            mkdir -p "$(dirname "$app_dir")"
+            local stage
+            stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
+            stage_app_source "$PWD" "$stage"
+            if [[ -d "$app_dir" ]]; then
+                local old="${app_dir}.old.$$"
+                mv "$app_dir" "$old"
+                if mv "$stage" "$app_dir"; then rm -rf "$old"; else mv "$old" "$app_dir"; rm -rf "$stage"; return 1; fi
+            else
+                mv "$stage" "$app_dir"
+            fi
         else
             echo "application source not found; set DSCOS_APP_DIR or DSCOS_REPO" >&2
             return 1
@@ -1250,6 +1366,68 @@ t_build_app() {
         load_frame_build_env /etc/dscos/frame.env
     fi
     pnpm run build
+    # Compile the CLI while the build dependencies (tsc) still exist; the
+    # standalone preparation below replaces node_modules with the traced
+    # runtime dependencies and removes TypeScript from the frame.
+    build_kiosk_cli
+    t_prepare_standalone
+}
+
+# Prepare .next/standalone as the self-contained runtime: static assets,
+# public files and SQL migrations live beside server.js, CLI runtime
+# dependencies are exposed from the standalone node_modules, and the root
+# node_modules becomes a symlink to the traced runtime dependencies so build
+# tooling can be removed from the 8 GB eMMC.
+t_prepare_standalone() {
+    local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
+    local standalone="${app_dir}/.next/standalone"
+    if [[ ! -f "${standalone}/server.js" ]]; then
+        echo "standalone server missing at ${standalone}/server.js" >&2
+        return 1
+    fi
+    if [[ -d "${app_dir}/.next/static" ]]; then
+        rm -rf "${standalone}/.next/static"
+        mkdir -p "${standalone}/.next"
+        cp -a "${app_dir}/.next/static" "${standalone}/.next/static"
+    fi
+    if [[ -d "${app_dir}/public" ]]; then
+        rm -rf "${standalone}/public"
+        cp -a "${app_dir}/public" "${standalone}/public"
+    fi
+    if [[ -d "${app_dir}/drizzle" ]]; then
+        rm -rf "${standalone}/drizzle"
+        cp -a "${app_dir}/drizzle" "${standalone}/drizzle"
+    fi
+    [[ -f "${standalone}/drizzle/sqlite/0000_init.sql" ]] || {
+        echo "standalone runtime is missing drizzle/sqlite/0000_init.sql" >&2
+        return 1
+    }
+    mkdir -p "${standalone}/.next/cache"
+    local nm="${standalone}/node_modules"
+    mkdir -p "$nm"
+    if [[ ! -d "${nm}/drizzle-orm" ]]; then
+        if [[ -e "${app_dir}/node_modules/drizzle-orm" ]]; then
+            cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm"
+        else
+            echo "drizzle-orm missing from app node_modules" >&2
+            return 1
+        fi
+    fi
+    if [[ ! -e "${nm}/better-sqlite3" ]]; then
+        local candidate rel
+        candidate=$(find "${nm}/.pnpm" -maxdepth 4 -path '*/node_modules/better-sqlite3/package.json' -print -quit 2>/dev/null || true)
+        if [[ -n "$candidate" ]]; then
+            rel=${candidate%/package.json}
+            rel=${rel#"${nm}/"}
+            ln -sfn "$rel" "${nm}/better-sqlite3"
+        else
+            echo "better-sqlite3 missing from standalone node_modules" >&2
+            return 1
+        fi
+    fi
+    chown -R kiosk:kiosk "${standalone}/.next/cache" 2>/dev/null || true
+    rm -rf "${app_dir}/node_modules"
+    ln -s .next/standalone/node_modules "${app_dir}/node_modules"
 }
 
 # A chromium-born frame that updates to the surf runtime has no surf
@@ -1285,6 +1463,7 @@ enable_runtime_unit() {
 
 t_write_app_service() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
+    install -d -o kiosk -g kiosk -m 0755 "${app_dir}/.next/standalone/.next/cache" 2>/dev/null || true
     cat > /etc/systemd/system/dscos.service <<SVC_EOF
 [Unit]
 Description=Digital Signage Content OS
@@ -1296,11 +1475,12 @@ Type=simple
 User=kiosk
 WorkingDirectory=${app_dir}
 Environment=NODE_ENV=production
+Environment=HOSTNAME=127.0.0.1
 Environment=PORT=3000
 Environment=KIOSK_MGMT_PORT=8808
 Environment=FRAME_DATA_DIR=/var/lib/dscos/data
 EnvironmentFile=-/etc/dscos/frame.env
-ExecStart=/usr/bin/npm run start -- -p 3000 -H 127.0.0.1
+ExecStart=/usr/bin/node .next/standalone/server.js
 Restart=always
 RestartSec=5
 
@@ -1438,14 +1618,35 @@ EOF
     enable_runtime_unit "kiosk standby timers" enable --now kiosk-standby-on.timer kiosk-standby-off.timer
 }
 
+t_purge_legacy() {
+    # Older frames installed lightdm + Chromium. Remove both so nothing can
+    # race getty@tty1 for the display or keep booting to a graphical target.
+    systemctl stop lightdm 2>/dev/null || true
+    systemctl disable lightdm 2>/dev/null || true
+    local legacy=()
+    if dpkg-query -W -f='${Status}' lightdm 2>/dev/null | grep -q 'install ok installed'; then
+        legacy+=(lightdm)
+    fi
+    if dpkg-query -W -f='${Status}' chromium 2>/dev/null | grep -q 'install ok installed'; then
+        legacy+=(chromium)
+    fi
+    if ((${#legacy[@]})); then
+        apt-get purge -y "${legacy[@]}" || true
+    fi
+    rm -f /etc/lightdm/lightdm.conf.d/50-kiosk.conf \
+          /etc/chromium/policies/managed/kiosk.json \
+          /usr/share/xsessions/kiosk.desktop
+    rm -rf /etc/lightdm /etc/chromium /home/kiosk/.config/chromium 2>/dev/null || true
+}
+
 t_getty() {
+    t_purge_legacy
     install -d -m 0755 /etc/systemd/system/getty@tty1.service.d
     write_file /etc/systemd/system/getty@tty1.service.d/override.conf 0644 <<'EOF'
 [Service]
 ExecStart=
 ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
 EOF
-    systemctl disable lightdm.service 2>/dev/null || true
     systemctl daemon-reload
 }
 
@@ -1536,11 +1737,17 @@ t_validate() {
 }
 
 t_enable_boot() {
-    systemctl set-default graphical.target
-    systemctl enable lightdm.service 2>/dev/null || true
+    systemctl set-default multi-user.target
+    systemctl enable getty@tty1.service 2>/dev/null || true
 }
 
-t_apt_clean() { apt-get clean; apt-get autoremove --purge -y; }
+t_apt_clean() {
+    apt-get clean
+    apt-get autoremove --purge -y
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb 2>/dev/null || true
+    rm -rf /root/.npm /root/.local/share/pnpm /root/.pnpm-store /root/.cache \
+           /home/kiosk/.npm /home/kiosk/.local/share/pnpm /home/kiosk/.cache 2>/dev/null || true
+}
 
 # ==========================================================================
 # Screens

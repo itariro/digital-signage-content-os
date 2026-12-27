@@ -48,6 +48,7 @@ describe('frame administration panel', () => {
     expect(conflictsSource).toContain('/resolve')
     expect(conflictsSource).toContain('isConflictList')
     expect(conflictsSource).toContain('await loadConflicts()')
+    expect(conflictsSource).toContain('Discard all rejected')
   })
 
   it('uses the audit endpoint and validates response rows', () => {

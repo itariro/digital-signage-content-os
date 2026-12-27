@@ -1,14 +1,43 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+const DEVELOPMENT_TOP_LEVEL = [
+  'docs',
+  'tests',
+  'examples',
+  '.data',
+  '.github',
+  '.superpowers',
+  'before-and-after',
+  'greploop',
+  'greploop-apps',
+  'unslop',
+  'evidence-driven-testing',
+  'new-feature',
+  'code-structure',
+  'scripts',
+]
+
+const DEVELOPMENT_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md']
+
+export function isAppleDouble(relative: string): boolean {
+  const normalized = relative.replace(/\\/g, '/').replace(/^\.\//, '')
+  if (normalized === '__MACOSX' || normalized.startsWith('__MACOSX/') || normalized.includes('/__MACOSX/')) {
+    return true
+  }
+  const base = normalized.split('/').pop() ?? normalized
+  return base.startsWith('._')
+}
+
 export function isDevelopmentOnly(relative: string): boolean {
   const normalized = relative.replace(/\\/g, '/').replace(/^\.\//, '')
   if (normalized === '.git' || normalized.startsWith('.git/')) return true
   if (normalized === '.next/cache' || normalized.startsWith('.next/cache/')) return true
   if (normalized === 'node_modules' || normalized.startsWith('node_modules/')) return true
-  if (normalized === 'docs' || normalized.startsWith('docs/')) return true
-  if (normalized === 'tests' || normalized.startsWith('tests/')) return true
-  if (normalized === 'examples' || normalized.startsWith('examples/')) return true
+  for (const dir of DEVELOPMENT_TOP_LEVEL) {
+    if (normalized === dir || normalized.startsWith(`${dir}/`)) return true
+  }
+  if (DEVELOPMENT_FILES.includes(normalized)) return true
   if (normalized.startsWith('.vscode/') || normalized.startsWith('.idea/')) return true
   if (normalized.endsWith('.map')) return true
   if (normalized === '__tests__' || normalized.startsWith('__tests__/') || normalized.includes('/__tests__/')) return true
@@ -31,7 +60,7 @@ export function pruneRuntimeExcludes(root: string): string[] {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name)
       const relative = path.relative(root, full).replace(/\\/g, '/')
-      if (isDevelopmentOnly(relative)) {
+      if (isDevelopmentOnly(relative) || isAppleDouble(relative)) {
         fs.rmSync(full, { recursive: true, force: true })
         removed.push(relative)
         continue
