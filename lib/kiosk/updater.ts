@@ -73,6 +73,44 @@ export function timerStatePath(dest: string): string {
   return path.join(dest, 'timers.json')
 }
 
+// Display services touched by the legacy session migration. Their enablement
+// and activation live in systemd, not in the runtime file list, so a failed
+// update must replay them along with the restored helper files.
+export const DISPLAY_UNITS = ['getty@tty1', 'lightdm']
+
+export interface DisplayStateEntry {
+  unit: string
+  enabled: string
+  active: string
+}
+
+export function displayStatePath(dest: string): string {
+  return path.join(dest, 'display.json')
+}
+
+export function readDisplayState(dest: string): DisplayStateEntry[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(displayStatePath(dest), 'utf8'))
+    const entries = Array.isArray(parsed?.units) ? parsed.units : []
+    return entries.filter((e: any): e is DisplayStateEntry =>
+      typeof e?.unit === 'string' &&
+      DISPLAY_UNITS.includes(e.unit) &&
+      typeof e?.enabled === 'string' &&
+      typeof e?.active === 'string')
+  } catch {
+    return []
+  }
+}
+
+export function writeDisplayState(dest: string, entries: DisplayStateEntry[]): RuntimeFileResult {
+  try {
+    fs.writeFileSync(displayStatePath(dest), JSON.stringify({ units: entries }, null, 2), { mode: 0o600 })
+    return { ok: true }
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+}
+
 export function readTimerState(dest: string): TimerStateEntry[] {
   try {
     const parsed = JSON.parse(fs.readFileSync(timerStatePath(dest), 'utf8'))

@@ -227,7 +227,7 @@ export function ConflictsTab() {
                       <EditorButton
                         type="button"
                         onClick={() => void resolveConflict(conflict, 'remote')}
-                        disabled={busyId !== null}
+                        disabled={bulkBusy || busyId !== null}
                         variant="secondary"
                         className="text-xs"
                       >
@@ -236,7 +236,7 @@ export function ConflictsTab() {
                       <EditorButton
                         type="button"
                         onClick={() => void resolveConflict(conflict, 'local')}
-                        disabled={busyId !== null}
+                        disabled={bulkBusy || busyId !== null}
                         variant="secondary"
                         className="text-xs"
                       >
@@ -247,7 +247,7 @@ export function ConflictsTab() {
                     <EditorButton
                       type="button"
                       onClick={() => void resolveConflict(conflict, 'discard')}
-                      disabled={busyId !== null}
+                      disabled={bulkBusy || busyId !== null}
                       variant="destructive"
                       className="text-xs"
                     >

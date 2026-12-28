@@ -44,14 +44,11 @@ export async function listConflicts(instanceId?: string) {
 export async function discardRejectedConflicts(): Promise<number> {
   const db = getDb()
   const { syncConflicts } = getTables()
-  const rejected = await db.select({ id: syncConflicts.id })
-    .from(syncConflicts)
-    .where(eq(syncConflicts.status, 'rejected'))
-  if (!rejected.length) return 0
-  await db.update(syncConflicts)
+  const discarded = await db.update(syncConflicts)
     .set({ status: 'discarded' })
     .where(eq(syncConflicts.status, 'rejected'))
-  return rejected.length
+    .returning({ id: syncConflicts.id })
+  return discarded.length
 }
 
 export async function resolveConflict(id: string, resolution: 'local' | 'remote' | 'discard', appliedBy?: string) {

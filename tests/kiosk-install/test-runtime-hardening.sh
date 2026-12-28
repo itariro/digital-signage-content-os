@@ -60,6 +60,88 @@ DEPLOY=$(sed -n '/^t_deploy_app()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$DEPLOY" | grep -Fq 'is_dscos_source' || bad "t_deploy_app does not validate the existing app source"
 printf '%s\n' "$DEPLOY" | grep -Fq '.legacy-' || bad "t_deploy_app does not back up legacy directories"
 printf '%s\n' "$DEPLOY" | grep -Fq '.stage.' || bad "t_deploy_app does not stage replacement source"
+if printf '%s\n' "$DEPLOY" | grep -Fq 'rm -rf "$old"'; then bad "t_deploy_app deletes the previous runtime before the build validates the replacement"; fi
+printf '%s\n' "$DEPLOY" | grep -Fq 'restore_previous_app' || bad "t_deploy_app does not restore the previous app when install fails"
+# Device data configured inside the app tree must survive a source swap.
+CONFIGURED_DATA=$(sed -n '/^configured_data_dir()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$CONFIGURED_DATA" | grep -Fq 'FRAME_DATA_DIR' || bad "configured_data_dir does not read FRAME_DATA_DIR"
+PRESERVE=$(sed -n '/^preserve_device_data()/,/^}/p' "$SCRIPT")
+[[ -n $PRESERVE ]] || bad "preserve_device_data function missing"
+printf '%s\n' "$PRESERVE" | grep -Fq 'cp -a' || bad "preserve_device_data does not copy device data"
+ACTIVATE=$(sed -n '/^activate_staged_app()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$ACTIVATE" | grep -Fq 'preserve_device_data' || bad "activate_staged_app does not preserve device data"
+if printf '%s\n' "$ACTIVATE" | grep -Fq 'rm -rf "$old"'; then bad "activate_staged_app deletes the previous runtime"; fi
+COMMIT=$(sed -n '/^commit_previous_app()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$COMMIT" | grep -Fq 'rm -rf' || bad "commit_previous_app does not remove the previous runtime after validation"
+BUILD=$(sed -n '/^t_build_app()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$BUILD" | grep -Fq 'restore_previous_app' || bad "t_build_app does not restore the previous runtime on failure"
+printf '%s\n' "$BUILD" | grep -Fq 'commit_previous_app' || bad "t_build_app does not commit the replacement after validation"
+
+# The compiled CLI resolves @/ aliases by bundling with esbuild.
+CLI_BUILD=$(sed -n '/^build_kiosk_cli()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--bundle' || bad "build_kiosk_cli does not bundle the CLI"
+printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--alias:@=' || bad "build_kiosk_cli does not resolve @/ aliases"
+
+# Deploy probe: swapping source preserves configured device data, keeps the
+# previous tree until commit, restores it, and replaces an empty destination
+# without nesting the checkout.
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+{
+  printf '%s\n' 'set -Eeuo pipefail'
+  sed -n '/^configured_data_dir()/,/^}/p' "$SCRIPT"
+  sed -n '/^preserve_device_data()/,/^}/p' "$SCRIPT"
+  sed -n '/^activate_staged_app()/,/^}/p' "$SCRIPT"
+  sed -n '/^restore_previous_app()/,/^}/p' "$SCRIPT"
+  sed -n '/^commit_previous_app()/,/^}/p' "$SCRIPT"
+  cat <<'PROBE'
+WORK=$1
+app="$WORK/app"
+stage="$WORK/app.stage.1"
+mkdir -p "$app/.data/assets" "$stage"
+printf 'old-db\n' > "$app/.data/frame.db"
+printf 'asset\n' > "$app/.data/assets/banner.png"
+printf 'v1\n' > "$app/package.json"
+printf 'new\n' > "$stage/package.json"
+printf 'FRAME_DATA_DIR=%s/.data\n' "$app" > "$WORK/frame.env"
+export FRAME_ENV_PATH="$WORK/frame.env"
+
+activate_staged_app "$app" "$stage"
+[[ -f "$app/package.json" ]] || exit 10
+[[ -f "$app/.data/frame.db" ]] || exit 11
+[[ -f "$app/.data/assets/banner.png" ]] || exit 12
+[[ -d "$app.old" && -f "$app.old/package.json" ]] || exit 13
+
+restore_previous_app "$app"
+[[ ! -d "$app.old" ]] || exit 20
+[[ $(cat "$app/package.json") == v1 ]] || exit 21
+[[ -f "$app/.data/frame.db" ]] || exit 22
+
+stage="$WORK/app.stage.2"
+mkdir -p "$stage"
+printf 'v2\n' > "$stage/package.json"
+activate_staged_app "$app" "$stage"
+[[ -f "$app/.data/frame.db" ]] || exit 30
+commit_previous_app "$app"
+[[ ! -d "$app.old" ]] || exit 31
+[[ $(cat "$app/package.json") == v2 ]] || exit 32
+
+empty="$WORK/empty"
+stage="$WORK/app.stage.3"
+mkdir -p "$empty" "$stage"
+printf 'clone\n' > "$stage/package.json"
+activate_staged_app "$empty" "$stage"
+[[ -f "$empty/package.json" ]] || exit 40
+[[ ! -d "$empty/app.stage.3" ]] || exit 41
+restore_previous_app "$empty"
+[[ -d "$empty" && -z "$(ls -A "$empty")" ]] || exit 42
+PROBE
+} > "$WORK/probe.sh"
+if bash "$WORK/probe.sh" "$WORK"; then
+  ok "deploy swap preserves data, restores failures, and handles empty dirs"
+else
+  bad "deploy swap probe failed"
+fi
 
 (( fail == 0 )) && echo "ALL PASS"
 exit "$fail"

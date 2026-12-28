@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { runCli } from '../cli'
-import { backupRuntimeFiles, markRuntimeBackupComplete, writeTimerState, RUNTIME_INCOMPLETE_MARKER } from '../updater'
+import { backupRuntimeFiles, markRuntimeBackupComplete, writeDisplayState, writeTimerState, RUNTIME_INCOMPLETE_MARKER } from '../updater'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -265,6 +265,8 @@ describe('update command', () => {
     expect(state.runtimeBackup).toBe(path.join(h.updateRoot, 'runtime-backup', '0.9.0'))
     expect(fs.existsSync(path.join(state.runtimeBackup, RUNTIME_INCOMPLETE_MARKER))).toBe(false)
     expect(fs.existsSync(path.join(state.runtimeBackup, 'timers.json'))).toBe(true)
+    expect(fs.existsSync(path.join(state.runtimeBackup, 'display.json'))).toBe(true)
+    expect(fs.readFileSync(h.logPath, 'utf8')).toContain('--finalize-runtime')
 
     const rollback = await runCli(['update', 'rollback', '--yes'])
     expect(rollback.exitCode).toBe(0)
@@ -550,6 +552,30 @@ describe('update command', () => {
     expect(log).toContain('systemctl disable --now kiosk-update.timer')
     expect(log).toContain('systemctl enable kiosk-standby-on.timer')
     expect(log).toContain('systemctl start kiosk-standby-on.timer')
+  })
+
+  it('replays recorded display state when a rollback restores the runtime', async () => {
+    h = setupHarness()
+    const snapshot = path.join(h.updateRoot, 'runtime-backup', '0.9.0')
+    expect(backupRuntimeFiles([runtimeKiosk(h)], snapshot)).toEqual({ ok: true })
+    expect(writeDisplayState(snapshot, [
+      { unit: 'getty@tty1', enabled: 'disabled', active: 'inactive' },
+      { unit: 'lightdm', enabled: 'enabled', active: 'active' },
+    ])).toEqual({ ok: true })
+    fs.writeFileSync(runtimeKiosk(h), 'mixed runtime\n')
+    fs.mkdirSync(path.dirname(h.statePath), { recursive: true })
+    fs.writeFileSync(h.statePath, JSON.stringify({
+      lastBackup: null,
+      runtimeBackup: snapshot,
+      installedVersion: '0.8.0',
+    }))
+
+    const result = await runCli(['update', 'rollback', '--yes'])
+    expect(result.exitCode).toBe(0)
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).toContain('systemctl disable --now getty@tty1')
+    expect(log).toContain('systemctl enable lightdm')
+    expect(log).toContain('systemctl start lightdm')
   })
 
   it('keeps the runtime snapshot when finishing recovery fails', async () => {

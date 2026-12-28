@@ -65,7 +65,7 @@ export function applyBobOverlay(store: FrameStore, overlay: FrameNotification[])
  * route calls tick(frameId) without awaiting. The tick is throttled and
  * single-flight per frame so display_history is written at roughly the cadence
  * the engine was designed for, and exposes bob.speech as an ephemeral frame
- * notification when a new decision wins — re-published each time the card
+ * notification when a new decision wins: re-published each time the card
  * expires (client replaces it by identical eventKey, so nothing stacks).
  * Bob cards are never written to frame_documents, so they do not bump sync
  * revisions or enqueue changes.

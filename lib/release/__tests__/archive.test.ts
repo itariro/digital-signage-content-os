@@ -48,6 +48,31 @@ describe('release archive', () => {
     expect(() => verifyReleaseArchive({ path: archive.path, version: '0.9.0' })).not.toThrow()
   })
 
+  it('bundles the management CLI with project aliases resolved', () => {
+    const root = makeRepo()
+    fs.writeFileSync(
+      path.join(root, 'tsconfig.json'),
+      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
+    )
+    fs.writeFileSync(path.join(root, 'lib/kiosk/helper.ts'), 'export const helper = () => "alias-ok"\n')
+    fs.writeFileSync(
+      path.join(root, 'lib/kiosk/cli.ts'),
+      'import { helper } from "@/lib/kiosk/helper"\nexport const value = helper()\n',
+    )
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-qm', 'alias fixture'])
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
+
+    const extract = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-extract-'))
+    execFileSync('tar', ['-xzf', archive.path, '-C', extract], { stdio: 'pipe' })
+    const cli = path.join(extract, 'lib/kiosk/cli-build/kiosk/cli.js')
+    expect(fs.existsSync(cli)).toBe(true)
+    const source = fs.readFileSync(cli, 'utf8')
+    expect(source).toContain('alias-ok')
+    expect(source).not.toContain('require("@/')
+  })
+
   it('rejects a version mismatch', () => {
     const root = makeRepo('0.9.0')
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))

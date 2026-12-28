@@ -296,35 +296,48 @@ export function createReleaseArchive(opts: {
   }
 }
 
+function findEsbuild(root: string): string | null {
+  for (const base of [root, process.cwd()]) {
+    const bin = path.join(base, 'node_modules', '.bin', 'esbuild')
+    if (fs.existsSync(bin)) return bin
+    const pnpm = path.join(base, 'node_modules', '.pnpm')
+    try {
+      for (const entry of fs.readdirSync(pnpm).sort().reverse()) {
+        if (!entry.startsWith('esbuild@')) continue
+        const candidate = path.join(pnpm, entry, 'node_modules', 'esbuild', 'bin', 'esbuild')
+        if (fs.existsSync(candidate)) return candidate
+      }
+    } catch {
+      // no pnpm store here
+    }
+  }
+  return null
+}
+
 // Compile the management CLI into the release tree so an updated frame can
 // refresh `kiosk` without keeping TypeScript and other build dependencies.
+// Bundle with esbuild so @/ path aliases and local imports resolve into a
+// single file; npm packages stay external and load from the app's node_modules.
 function buildPrebuiltCli(root: string, sourceDir: string): void {
-  const tsc = path.join(root, 'node_modules', '.bin', 'tsc')
+  const esbuild = findEsbuild(root)
   const entry = path.join(root, 'lib', 'kiosk', 'cli.ts')
-  if (!fs.existsSync(tsc) || !fs.existsSync(entry)) return
+  if (!esbuild || !fs.existsSync(entry)) return
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-cli-'))
   try {
-    execFileSync(
-      tsc,
-      [
-        entry,
-        '--outDir',
-        out,
-        '--module',
-        'commonjs',
-        '--target',
-        'es2022',
-        '--moduleResolution',
-        'node',
-        '--esModuleInterop',
-        '--skipLibCheck',
-        '--declaration',
-        'false',
-        '--sourceMap',
-        'false',
-      ],
-      { cwd: root, stdio: 'pipe' },
-    )
+    fs.mkdirSync(path.join(out, 'kiosk'), { recursive: true })
+    const args = [
+      entry,
+      '--bundle',
+      '--platform=node',
+      '--target=node24',
+      '--format=cjs',
+      `--outfile=${path.join(out, 'kiosk', 'cli.js')}`,
+      '--packages=external',
+      `--alias:@=${root}`,
+    ]
+    const tsconfig = path.join(root, 'tsconfig.json')
+    if (fs.existsSync(tsconfig)) args.push(`--tsconfig=${tsconfig}`)
+    execFileSync(esbuild, args, { cwd: root, stdio: 'pipe' })
     if (fs.existsSync(path.join(out, 'kiosk', 'cli.js'))) {
       const dest = path.join(sourceDir, 'lib', 'kiosk', 'cli-build')
       fs.rmSync(dest, { recursive: true, force: true })

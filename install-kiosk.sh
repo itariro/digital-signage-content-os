@@ -31,6 +31,7 @@
 #       --plain            no colours, spinners or screen clearing (auto in pipes)
 #       --fast             no pacing delays between steps
 #       --update-runtime   ensure Node >=24, refresh installed helpers and unit files only
+#       --finalize-runtime finish legacy display cleanup after an update commits
 #       --runtime-files    print the files that --update-runtime replaces
 #       --build-cli        rebuild only the compiled management CLI
 #   -h, --help             show this help
@@ -139,6 +140,7 @@ REBOOT=0
 DRY=0
 PLAIN=0
 UPDATE_RUNTIME=0
+FINALIZE_RUNTIME=0
 PRINT_RUNTIME_FILES=0
 BUILD_CLI=0
 
@@ -160,6 +162,7 @@ while (($#)); do
         --plain)            PLAIN=1; shift ;;
         --fast)             PACE_MS=0; shift ;;
         --update-runtime)   UPDATE_RUNTIME=1; shift ;;
+        --finalize-runtime) FINALIZE_RUNTIME=1; shift ;;
         --runtime-files)    PRINT_RUNTIME_FILES=1; shift ;;
         --build-cli)        BUILD_CLI=1; shift ;;
         -h|--help)          usage; exit 0 ;;
@@ -1173,6 +1176,26 @@ t_install_node() {
 # into place only after success, so a power loss or compiler failure
 # never leaves `kiosk` pointing at a half-written build. The previous
 # build stays untouched when compilation fails.
+# pnpm keeps esbuild under its virtual store instead of linking a .bin entry
+# at the root unless it is a direct dependency. Check both places.
+find_esbuild() {
+    local app_dir=$1 base entry candidate=""
+    for base in "$app_dir" "$PWD"; do
+        if [[ -x "${base}/node_modules/.bin/esbuild" ]]; then
+            printf '%s\n' "${base}/node_modules/.bin/esbuild"
+            return 0
+        fi
+        for entry in "${base}"/node_modules/.pnpm/esbuild@*/node_modules/esbuild/bin/esbuild; do
+            [[ -x "$entry" ]] && candidate=$entry
+        done
+        if [[ -n $candidate ]]; then
+            printf '%s\n' "$candidate"
+            return 0
+        fi
+    done
+    return 1
+}
+
 build_kiosk_cli() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
     local tsc="${app_dir}/node_modules/.bin/tsc"
@@ -1192,12 +1215,43 @@ build_kiosk_cli() {
         fi
         return 0
     fi
+    # Bundle with esbuild so @/ imports resolve and the CLI is one file. The
+    # plain tsc entry path cannot follow tsconfig path aliases and leaves
+    # require("@/lib/...") calls that fail at runtime.
+    local esbuild tmp
+    esbuild=$(find_esbuild "$app_dir" || true)
+    if [[ -n $esbuild && -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
+        tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
+        mkdir -p "${tmp}/kiosk"
+        local -a esbuild_args=(
+            lib/kiosk/cli.ts
+            --bundle
+            --platform=node
+            --target=node24
+            --format=cjs
+            "--outfile=${tmp}/kiosk/cli.js"
+            --packages=external
+            "--alias:@=${app_dir}"
+        )
+        if [[ -f "${app_dir}/tsconfig.json" ]]; then
+            esbuild_args+=("--tsconfig=${app_dir}/tsconfig.json")
+        fi
+        if ! ( cd "$app_dir" && "$esbuild" "${esbuild_args[@]}" ); then
+            rm -rf "$tmp"
+            return 0
+        fi
+        rm -rf /usr/local/lib/kiosk/.build.prev
+        [[ -d /usr/local/lib/kiosk/build ]] && mv /usr/local/lib/kiosk/build /usr/local/lib/kiosk/.build.prev
+        chmod 0755 "$tmp"
+        mv "$tmp" /usr/local/lib/kiosk/build
+        rm -rf /usr/local/lib/kiosk/.build.prev
+        return 0
+    fi
     if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
         # No build possible from this tree. Keep any existing compiled CLI
         # instead of deleting the working management command.
         return 0
     fi
-    local tmp
     tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
     if ! ( cd "$app_dir" && "$tsc" lib/kiosk/cli.ts \
         --outDir "$tmp" \
@@ -1262,8 +1316,85 @@ stage_app_source() {
         -cf - . | tar -C "$dest" -xf -
 }
 
+# Where the service stores frame data when FRAME_DATA_DIR overrides the
+# default /var/lib/dscos/data. Read only the single key so a malformed file
+# cannot execute shell code.
+configured_data_dir() {
+    local file=${FRAME_ENV_PATH:-/etc/dscos/frame.env} line
+    if [[ -f $file ]]; then
+        while IFS= read -r line || [[ -n $line ]]; do
+            line=${line%$'\r'}
+            case "$line" in
+                FRAME_DATA_DIR=*) printf '%s\n' "${line#FRAME_DATA_DIR=}"; return 0 ;;
+            esac
+        done <"$file"
+    fi
+    if [[ -n "${FRAME_DATA_DIR:-}" ]]; then
+        printf '%s\n' "$FRAME_DATA_DIR"
+    fi
+}
+
+# Copy a configured data directory that lives inside the logical app tree from
+# a source tree (current app dir or a legacy backup) into the replacement.
+preserve_device_data() {
+    local source_root=$1 target_root=$2 logical_root=$3
+    local data rel
+    logical_root=${logical_root%/}
+    data=$(configured_data_dir)
+    data=${data%/}
+    [[ -n $data && $data == "$logical_root"/* ]] || return 0
+    rel=${data#"$logical_root"/}
+    if [[ -e "$target_root/$rel" || ! -e "$source_root/$rel" ]]; then return 0; fi
+    install -d "$(dirname "$target_root/$rel")"
+    cp -a "$source_root/$rel" "$target_root/$rel"
+}
+
+# Swap a staged checkout into place. The previous tree stays as
+# ${app_dir}.old until t_build_app has built and validated the replacement.
+activate_staged_app() {
+    local app_dir=$1 stage=$2
+    local old="${app_dir}.old"
+    if [[ -d "$app_dir" ]]; then
+        if ! preserve_device_data "$app_dir" "$stage" "$app_dir"; then
+            rm -rf "$stage"
+            return 1
+        fi
+        mv "$app_dir" "$old" || return 1
+    fi
+    if ! mv "$stage" "$app_dir"; then
+        if [[ -d "$old" ]]; then mv "$old" "$app_dir"; fi
+        rm -rf "$stage"
+        return 1
+    fi
+}
+
+restore_previous_app() {
+    local app_dir=$1
+    local old="${app_dir}.old"
+    [[ -d $old ]] || return 0
+    rm -rf "$app_dir"
+    mv "$old" "$app_dir"
+}
+
+commit_previous_app() {
+    local app_dir=$1
+    rm -rf "${app_dir}.old"
+}
+
 t_deploy_app() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
+    local legacy_backup="" stage=""
+    # An interrupted earlier run may have left the previous runtime in
+    # ${app_dir}.old before the replacement was built. Put the last working
+    # tree back before deploying again.
+    if [[ -d "${app_dir}.old" ]]; then
+        if [[ ! -f "$app_dir/.next/standalone/server.js" ]]; then
+            rm -rf "$app_dir"
+            mv "${app_dir}.old" "$app_dir"
+        else
+            rm -rf "${app_dir}.old"
+        fi
+    fi
     # Back up legacy or unrecognised directories instead of silently reusing
     # stale source (for example an old my-project checkout in /opt/dscos).
     if [[ -d "$app_dir" ]] && ! is_dscos_source "$app_dir"; then
@@ -1271,6 +1402,7 @@ t_deploy_app() {
             local backup="${app_dir}.legacy-$(date +%Y%m%d%H%M%S)"
             echo "existing ${app_dir} is not a Digital Signage Content OS source tree; moving it to ${backup}"
             mv "$app_dir" "$backup"
+            legacy_backup=$backup
         fi
     fi
     local app_real="" src_real=""
@@ -1283,42 +1415,33 @@ t_deploy_app() {
         # copy and swap it into place so stale code is never reused.
         echo "deploying application source from ${src_real} to ${app_dir}"
         mkdir -p "$(dirname "$app_dir")"
-        local stage
         stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
         stage_app_source "$src_real" "$stage"
-        if [[ -d "$app_dir" ]]; then
-            local old="${app_dir}.old.$$"
-            mv "$app_dir" "$old"
-            if mv "$stage" "$app_dir"; then
-                rm -rf "$old"
-            else
-                mv "$old" "$app_dir"
-                rm -rf "$stage"
-                return 1
-            fi
-        else
-            mv "$stage" "$app_dir"
+        if [[ -n $legacy_backup ]] && ! preserve_device_data "$legacy_backup" "$stage" "$app_dir"; then
+            rm -rf "$stage"
+            return 1
         fi
+        activate_staged_app "$app_dir" "$stage" || return 1
     elif [[ ! -d "$app_dir" || ( ! -f "$app_dir/package.json" && ! -d "$app_dir/.git" ) ]]; then
         if [[ -n "${DSCOS_REPO:-}" ]]; then
             mkdir -p "$(dirname "$app_dir")"
-            local stage
             stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
             rmdir "$stage"
             git clone "$DSCOS_REPO" "$stage"
-            mv "$stage" "$app_dir"
+            if [[ -n $legacy_backup ]] && ! preserve_device_data "$legacy_backup" "$stage" "$app_dir"; then
+                rm -rf "$stage"
+                return 1
+            fi
+            activate_staged_app "$app_dir" "$stage" || return 1
         elif [[ -f ./package.json ]]; then
             mkdir -p "$(dirname "$app_dir")"
-            local stage
             stage=$(mktemp -d "${app_dir}.stage.XXXXXX")
             stage_app_source "$PWD" "$stage"
-            if [[ -d "$app_dir" ]]; then
-                local old="${app_dir}.old.$$"
-                mv "$app_dir" "$old"
-                if mv "$stage" "$app_dir"; then rm -rf "$old"; else mv "$old" "$app_dir"; rm -rf "$stage"; return 1; fi
-            else
-                mv "$stage" "$app_dir"
+            if [[ -n $legacy_backup ]] && ! preserve_device_data "$legacy_backup" "$stage" "$app_dir"; then
+                rm -rf "$stage"
+                return 1
             fi
+            activate_staged_app "$app_dir" "$stage" || return 1
         else
             echo "application source not found; set DSCOS_APP_DIR or DSCOS_REPO" >&2
             return 1
@@ -1333,15 +1456,25 @@ t_deploy_app() {
         # packageManager in package.json. On Debian 12 (node 18) pnpm 12 and
         # Next 16 both refuse to run - fails loudly.
         if ! command -v pnpm >/dev/null 2>&1; then
-            PNPM_VER=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json)
-            npm install -g "pnpm@${PNPM_VER:-12}"
+            local pnpm_ver
+            pnpm_ver=$(sed -n 's/.*"packageManager"[[:space:]]*:[[:space:]]*"pnpm@\([^"]*\)".*/\1/p' package.json)
+            if ! npm install -g "pnpm@${pnpm_ver:-12}"; then
+                restore_previous_app "$app_dir"
+                return 1
+            fi
         fi
-        pnpm install --frozen-lockfile
+        if ! pnpm install --frozen-lockfile; then
+            restore_previous_app "$app_dir"
+            return 1
+        fi
     fi
     # t_install_cli runs before this task, so build the compiled CLI now
-    # that node_modules (and therefore tsc) exist. Without it the kiosk
-    # wrapper transparently falls back to running through tsx.
-    build_kiosk_cli
+    # that node_modules exist. Without it the kiosk wrapper transparently
+    # falls back to running through tsx.
+    if ! build_kiosk_cli; then
+        restore_previous_app "$app_dir"
+        return 1
+    fi
 }
 
 t_enroll_frame() {
@@ -1365,12 +1498,24 @@ t_build_app() {
         source lib/kiosk/build-env.sh
         load_frame_build_env /etc/dscos/frame.env
     fi
-    pnpm run build
+    if ! pnpm run build; then
+        restore_previous_app "$app_dir"
+        return 1
+    fi
     # Compile the CLI while the build dependencies (tsc) still exist; the
     # standalone preparation below replaces node_modules with the traced
     # runtime dependencies and removes TypeScript from the frame.
-    build_kiosk_cli
-    t_prepare_standalone
+    if ! build_kiosk_cli; then
+        restore_previous_app "$app_dir"
+        return 1
+    fi
+    # t_prepare_standalone validates the standalone tree. Only once it passes
+    # is the replacement committed and the previous tree removed.
+    if ! t_prepare_standalone; then
+        restore_previous_app "$app_dir"
+        return 1
+    fi
+    commit_previous_app "$app_dir"
 }
 
 # Prepare .next/standalone as the self-contained runtime: static assets,
@@ -1619,6 +1764,14 @@ EOF
 }
 
 t_purge_legacy() {
+    # --update-runtime runs before the update commits, and a later failure
+    # restores only the runtime files. Purging packages or deleting their
+    # configuration here would leave that restored runtime without a display
+    # stack. The updater runs --finalize-runtime after commit instead.
+    if (( UPDATE_RUNTIME )); then
+        echo "legacy display cleanup deferred until the update commits"
+        return 0
+    fi
     # Older frames installed lightdm + Chromium. Remove both so nothing can
     # race getty@tty1 for the display or keep booting to a graphical target.
     systemctl stop lightdm 2>/dev/null || true
@@ -1648,6 +1801,22 @@ ExecStart=
 ExecStart=-/sbin/agetty --autologin root --noclear %I $TERM
 EOF
     systemctl daemon-reload
+}
+
+# Hand the display over from legacy lightdm to getty@tty1 after its override
+# and launcher are in place. During a runtime update a failure aborts before
+# the updater commits, so its snapshot can restore the previous display state.
+t_activate_getty() {
+    systemctl stop lightdm 2>/dev/null || true
+    systemctl disable lightdm 2>/dev/null || true
+    enable_runtime_unit getty@tty1.service enable getty@tty1.service
+    if ! systemctl start getty@tty1.service 2>/dev/null; then
+        if (( UPDATE_RUNTIME )); then
+            echo "error: could not start getty@tty1" >&2
+            return 1
+        fi
+        echo "warning: could not start getty@tty1" >&2
+    fi
 }
 
 t_xinit() {
@@ -1840,6 +2009,17 @@ if (( BUILD_CLI )); then
     exit 0
 fi
 
+if (( FINALIZE_RUNTIME )); then
+    # Runs after the updater has committed and health-checked the new app.
+    # Now the irreversible legacy display cleanup is safe.
+    t_purge_legacy
+    systemctl set-default multi-user.target 2>/dev/null || echo "warning: could not set multi-user default target" >&2
+    enable_runtime_unit getty@tty1.service enable getty@tty1.service || true
+    systemctl start getty@tty1.service 2>/dev/null || echo "warning: could not start getty@tty1" >&2
+    echo "kiosk legacy display cleanup complete"
+    exit 0
+fi
+
 if (( UPDATE_RUNTIME )); then
     # Reinstall only the generated runtime files. Settings in
     # /etc/kiosk/kiosk.conf and /etc/dscos/frame.env stay untouched.
@@ -1858,6 +2038,9 @@ if (( UPDATE_RUNTIME )); then
     t_write_standby_scripts
     t_write_standby_timers
     systemctl daemon-reload
+    # Only after every fallible helper step succeeded: stop lightdm and start
+    # getty so the replacement session is actually showing on this boot.
+    t_activate_getty
     echo "kiosk runtime updated to ${INSTALLER_VERSION}"
     exit 0
 fi

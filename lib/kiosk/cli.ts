@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { defaultConfig, configFromJson, configToJson, validateConfig, setConfigValue, redactConfig, validateUrl, DEFAULT_FRAME_URL } from './config'
 import { isInStandbyWindow, nextTransition, validateSchedule } from './schedule'
 import { evaluateHealth } from './health'
@@ -26,10 +27,13 @@ import {
   MANAGED_TIMERS,
   readTimerState,
   writeTimerState,
+  DISPLAY_UNITS,
+  readDisplayState,
+  writeDisplayState,
 } from './updater'
 import { parseOsRelease, isSupportedDebian, checkPrerequisites, formatBytes } from './device'
 import { normalizeBuildSymlinks } from '../release/archive'
-import { prepareStandalone, linkRuntimeNodeModules, cleanPackageCaches } from './standalone'
+import { prepareStandalone, linkRuntimeNodeModules, ensureStandaloneCache, cleanPackageCaches } from './standalone'
 import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
@@ -639,8 +643,10 @@ function timerCommandError(r: { status: number; stderr: string }, unit: string, 
   return `${verb} ${unit}: ${r.stderr.trim() || r.status}`
 }
 
-function restoreTimerState(dest: string): string | null {
-  const entries = readTimerState(dest)
+function restoreUnitState(
+  entries: Array<{ unit: string; enabled: string; active: string }>,
+  tolerateMissing = false,
+): string | null {
   if (!entries.length) return null
   const errors: string[] = []
   const add = (message: string | null) => { if (message) errors.push(message) }
@@ -648,19 +654,19 @@ function restoreTimerState(dest: string): string | null {
     switch (entry.enabled) {
       case 'enabled':
       case 'enabled-runtime': {
-        add(timerCommandError(execCmd('systemctl', ['enable', entry.unit]), entry.unit, 'enable'))
+        add(timerCommandError(execCmd('systemctl', ['enable', entry.unit]), entry.unit, 'enable', tolerateMissing))
         if (entry.active === 'active') {
-          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start'))
+          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start', tolerateMissing))
         } else if (entry.active === 'inactive') {
-          // enable --now in the installer may have started a timer that was
+          // enable --now in the installer may have started a unit that was
           // stopped before the update; put it back to stopped.
-          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop'))
+          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop', tolerateMissing))
         }
         break
       }
       case 'masked':
       case 'masked-runtime':
-        add(timerCommandError(execCmd('systemctl', ['mask', '--now', entry.unit]), entry.unit, 'mask'))
+        add(timerCommandError(execCmd('systemctl', ['mask', '--now', entry.unit]), entry.unit, 'mask', tolerateMissing))
         break
       case 'disabled':
         add(timerCommandError(execCmd('systemctl', ['disable', '--now', entry.unit]), entry.unit, 'disable', true))
@@ -670,13 +676,58 @@ function restoreTimerState(dest: string): string | null {
         // may have created.
         add(timerCommandError(execCmd('systemctl', ['disable', entry.unit]), entry.unit, 'disable', true))
         break
+      case 'static':
+        // A static unit has no enablement symlink, but its activation still
+        // changes during the update; replay active/stopped.
+        if (entry.active === 'active') {
+          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start', tolerateMissing))
+        } else if (entry.active === 'inactive') {
+          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop', tolerateMissing))
+        }
+        break
       default:
-        // static/indirect/alias timers get their state from the restored unit
-        // files; there is nothing to replay.
+        // indirect/alias units get their state from the restored unit files;
+        // there is nothing to replay.
         break
     }
   }
   return errors.length ? errors.join('; ') : null
+}
+
+function restoreTimerState(dest: string): string | null {
+  return restoreUnitState(readTimerState(dest))
+}
+
+function restoreDisplayState(dest: string): string | null {
+  // The legacy display packages may have been purged after a successful
+  // update. Missing units are expected when a later rollback replays state.
+  return restoreUnitState(readDisplayState(dest), true)
+}
+
+function unitFileExists(unit: string): boolean {
+  const names = [`${unit}.service`]
+  const at = unit.indexOf('@')
+  if (at >= 0) names.push(`${unit.slice(0, at + 1)}.service`)
+  return names.some((name) => timerUnitFile(name))
+}
+
+function captureDisplayState(dest: string): string | null {
+  try {
+    const entries = DISPLAY_UNITS.map((unit) => {
+      const enabled = execCmd('systemctl', ['is-enabled', unit])
+      const state = enabled.stdout.trim()
+      if (!state) {
+        if (!unitFileExists(unit)) return { unit, enabled: 'absent', active: 'inactive' }
+        throw new Error(`could not read the enablement state of ${unit} (${enabled.stderr.trim() || `exit ${enabled.status}`})`)
+      }
+      const active = execCmd('systemctl', ['is-active', unit]).stdout.trim() || 'unknown'
+      return { unit, enabled: state, active }
+    })
+    const saved = writeDisplayState(dest, entries)
+    return saved.ok ? null : saved.error ?? 'could not write display state'
+  } catch (e: unknown) {
+    return e instanceof Error ? e.message : String(e)
+  }
 }
 
 function restoreRuntimeSnapshot(snapshot: string | null): string | null {
@@ -685,7 +736,9 @@ function restoreRuntimeSnapshot(snapshot: string | null): string | null {
   if (!result.ok) return result.error ?? 'runtime restore failed'
   const reload = execCmd('systemctl', ['daemon-reload'])
   if (reload.status !== 0) return `daemon-reload failed: ${reload.stderr || reload.status}`
-  return restoreTimerState(snapshot)
+  const timerError = restoreTimerState(snapshot)
+  const displayError = restoreDisplayState(snapshot)
+  return displayError || timerError || null
 }
 
 function discardRuntimeSnapshot(snapshot: string | null): void {
@@ -705,6 +758,28 @@ function refreshCompiledCli(ctx: Ctx, appDir: string): void {
     env: { ...process.env, DSCOS_APP_DIR: appDir },
   })
   if (r.status !== 0) err(ctx, 'warning: compiled CLI refresh failed; kiosk falls back to tsx')
+}
+
+// The legacy lightdm/chromium purge runs only after the update has committed
+// and passed its health check. A failed update restores the previous runtime
+// files and display activation instead of leaving them without a display stack.
+function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string | null): void {
+  const path = require('node:path')
+  const script = path.join(appDir, 'install-kiosk.sh')
+  const r = execCmdLong('bash', [script, '--finalize-runtime', '--yes'], {
+    timeoutMs: 300000,
+    env: { ...process.env, DSCOS_APP_DIR: appDir },
+  })
+  if (r.status !== 0) {
+    err(ctx, `warning: legacy display cleanup failed: ${r.stderr || r.status}; run: bash ${script} --finalize-runtime --yes`)
+    return
+  }
+  // The purge removed the legacy display stack, so the rollback snapshot can
+  // no longer ask for it back. Record the committed display state instead.
+  if (runtimeSnapshot) {
+    const refreshed = captureDisplayState(runtimeSnapshot)
+    if (refreshed) err(ctx, `warning: could not refresh saved display state: ${refreshed}`)
+  }
 }
 
 // Put the previous app and runtime back after a post-switch failure. The
@@ -739,6 +814,19 @@ function restorePreviousCheckout(opts: {
   discardRuntimeSnapshot(opts.runtimeSnapshot)
   if (!health.ok) return { ok: false, error: 'rolled back but restored app failed its health check' }
   return { ok: true }
+}
+
+function kioskUserIds(): { uid: number; gid: number } | null {
+  try {
+    const entry = fs.readFileSync('/etc/passwd', 'utf8').split('\n').find((line) => line.startsWith('kiosk:'))
+    if (!entry) return null
+    const [, , uid, gid] = entry.split(':')
+    const parsed = { uid: Number(uid), gid: Number(gid) }
+    if (!Number.isInteger(parsed.uid) || !Number.isInteger(parsed.gid)) return null
+    return parsed
+  } catch {
+    return null
+  }
 }
 
 async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<number> {
@@ -828,6 +916,22 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
     err(ctx, `could not link runtime node_modules: ${linked.error}`)
     return 1
   }
+  // The dscos service runs as kiosk and writes into .next/cache. Prepare the
+  // staged cache with that user's ownership before switchRelease so the live
+  // app never starts with a root-owned cache directory.
+  const kioskIds = kioskUserIds()
+  if (kioskIds) {
+    const cache = ensureStandaloneCache(staging, kioskIds)
+    if (!cache.ok) {
+      err(ctx, `could not prepare staged cache: ${cache.error}`)
+      return 1
+    }
+    const stat = fs.statSync(path.join(staging, '.next', 'standalone', '.next', 'cache'))
+    if (stat.uid !== kioskIds.uid || stat.gid !== kioskIds.gid) {
+      err(ctx, `staged .next/cache is owned by ${stat.uid}:${stat.gid}, expected ${kioskIds.uid}:${kioskIds.gid}`)
+      return 1
+    }
+  }
   if (!validateStaging(staging, version)) {
     err(ctx, 'staging validation failed (missing package.json/.next/standalone runtime/lib or version mismatch)')
     return 1
@@ -875,6 +979,11 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   const savedTimers = captureTimerState(runtimeSnapshot)
   if (savedTimers) {
     err(ctx, `could not save timer state: ${savedTimers}`)
+    return 1
+  }
+  const savedDisplay = captureDisplayState(runtimeSnapshot)
+  if (savedDisplay) {
+    err(ctx, `could not save display state: ${savedDisplay}`)
     return 1
   }
 
@@ -963,6 +1072,7 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   if (!finalized.ok) {
     err(ctx, `warning: could not finalize runtime backup: ${finalized.error}`)
   }
+  finalizeLegacyRuntime(ctx, appDir, runtimeSnapshot)
   // Reclaim apt/npm/pnpm caches left by the installer and dependency installs.
   try {
     cleanPackageCaches({ root: process.env.KIOSK_RUNTIME_ROOT || '/' })

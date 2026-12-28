@@ -38,6 +38,9 @@ describe('reconcileSyncState', () => {
     await getDb().insert(t.syncCheckpoints).values([
       { id: 'old-inst', scope: 'pull', cursor: 'old', updatedAt: new Date() },
       { id: 'new-inst', scope: 'pull', cursor: 'new', updatedAt: new Date() },
+      { id: 'canvas-rev:old-inst', scope: 'canvas-revision', cursor: '7', updatedAt: new Date() },
+      { id: 'canvas-rev:new-inst', scope: 'canvas-revision', cursor: '9', updatedAt: new Date() },
+      { id: 'canvas-deploy-rev:layout-1', scope: 'canvas-deploy-revision', cursor: '4', updatedAt: new Date() },
     ])
 
     const { reconcileSyncState } = await import('@/lib/sync/reconcile')
@@ -49,7 +52,12 @@ describe('reconcileSyncState', () => {
     const conflicts = await getDb().select().from(t.syncConflicts)
     expect(conflicts.map((r) => r.instanceId)).toEqual(['new-inst'])
     const checkpoints = await getDb().select().from(t.syncCheckpoints)
-    expect(checkpoints.map((r) => r.id)).toEqual(['new-inst'])
+    expect(checkpoints.map((r) => r.id).sort()).toEqual([
+      'canvas-deploy-rev:layout-1',
+      'canvas-rev:new-inst',
+      'canvas-rev:old-inst',
+      'new-inst',
+    ])
   })
 })
 
@@ -62,10 +70,14 @@ describe('reconcileAfterEnroll', () => {
     db.exec(`
       CREATE TABLE sync_queue (id TEXT PRIMARY KEY, entity_id TEXT NOT NULL);
       CREATE TABLE sync_conflicts (id TEXT PRIMARY KEY, instance_id TEXT NOT NULL);
-      CREATE TABLE sync_checkpoints (id TEXT PRIMARY KEY, cursor TEXT NOT NULL);
+      CREATE TABLE sync_checkpoints (id TEXT PRIMARY KEY, scope TEXT NOT NULL, cursor TEXT NOT NULL);
       INSERT INTO sync_queue (id, entity_id) VALUES ('q1', 'home'), ('q2', 'old-inst'), ('q3', 'new-inst');
       INSERT INTO sync_conflicts (id, instance_id) VALUES ('c1', 'old-inst'), ('c2', 'new-inst');
-      INSERT INTO sync_checkpoints (id, cursor) VALUES ('old-inst', 'a'), ('new-inst', 'b');
+      INSERT INTO sync_checkpoints (id, scope, cursor) VALUES
+        ('old-inst', 'pull', 'a'),
+        ('new-inst', 'pull', 'b'),
+        ('canvas-rev:old-inst', 'canvas-revision', '5'),
+        ('canvas-deploy-rev:layout-1', 'canvas-deploy-revision', '2');
     `)
     db.close()
     const envFile = path.join(dir, 'frame.env')
@@ -78,7 +90,9 @@ describe('reconcileAfterEnroll', () => {
     const check = new Database(dbPath, { readonly: true })
     expect((check.prepare('SELECT entity_id FROM sync_queue').all() as Array<{ entity_id: string }>).map((r) => r.entity_id)).toEqual(['new-inst'])
     expect((check.prepare('SELECT instance_id FROM sync_conflicts').all() as Array<{ instance_id: string }>).map((r) => r.instance_id)).toEqual(['new-inst'])
-    expect((check.prepare('SELECT id FROM sync_checkpoints').all() as Array<{ id: string }>).map((r) => r.id)).toEqual(['new-inst'])
+    expect(
+      (check.prepare('SELECT id FROM sync_checkpoints').all() as Array<{ id: string }>).map((r) => r.id).sort(),
+    ).toEqual(['canvas-deploy-rev:layout-1', 'canvas-rev:old-inst', 'new-inst'])
     check.close()
   })
 

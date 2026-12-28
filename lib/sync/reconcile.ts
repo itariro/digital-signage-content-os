@@ -2,7 +2,7 @@ import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
 import { drizzle as sqliteDrizzle } from 'drizzle-orm/better-sqlite3'
-import { ne } from 'drizzle-orm'
+import { and, eq, ne } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getDatabaseMode } from '@/lib/db/mode'
 import { getTables } from '@/lib/db/tables'
@@ -20,8 +20,10 @@ type SqliteDb = ReturnType<typeof sqliteDrizzle>
 
 /**
  * Retire sync state that belongs to a previous frame identity. Queue rows,
- * conflicts, and checkpoints keyed by another instance can never be accepted
- * by the current console, so they would sit in conflict forever.
+ * conflicts, and pull checkpoints keyed by another instance can never be
+ * accepted by the current console, so they would sit in conflict forever.
+ * Canvas revision floors live in the same table under other keys and must
+ * stay: they keep revisions climbing after canvas state rows are deleted.
  */
 export async function reconcileSyncState(instanceId: string): Promise<ReconcileResult> {
   if (getDatabaseMode() !== 'sqlite') return { ...EMPTY }
@@ -30,7 +32,10 @@ export async function reconcileSyncState(instanceId: string): Promise<ReconcileR
   const t = getTables()
   const queue = db.delete(t.syncQueue).where(ne(t.syncQueue.entityId, instanceId)).run()
   const conflicts = db.delete(t.syncConflicts).where(ne(t.syncConflicts.instanceId, instanceId)).run()
-  const checkpoints = db.delete(t.syncCheckpoints).where(ne(t.syncCheckpoints.id, instanceId)).run()
+  const checkpoints = db
+    .delete(t.syncCheckpoints)
+    .where(and(eq(t.syncCheckpoints.scope, 'pull'), ne(t.syncCheckpoints.id, instanceId)))
+    .run()
   return {
     removedQueue: Number(queue.changes ?? 0),
     removedConflicts: Number(conflicts.changes ?? 0),
@@ -76,7 +81,9 @@ export function reconcileAfterEnroll(
       result.removedConflicts = Number(db.prepare('DELETE FROM sync_conflicts WHERE instance_id != ?').run(instanceId).changes ?? 0)
     }
     if (tableExists(db, 'sync_checkpoints')) {
-      result.removedCheckpoints = Number(db.prepare('DELETE FROM sync_checkpoints WHERE id != ?').run(instanceId).changes ?? 0)
+      result.removedCheckpoints = Number(
+        db.prepare("DELETE FROM sync_checkpoints WHERE scope = 'pull' AND id != ?").run(instanceId).changes ?? 0,
+      )
     }
     return result
   } finally {

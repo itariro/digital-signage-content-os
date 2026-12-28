@@ -47,6 +47,23 @@ describe('resolver-gated enqueue', () => {
     delete env.INSTANCE_ID
   })
 
+  it('retains paired edits in the queue while automatic sync is paused', async () => {
+    await freshDb()
+    delete env.FRAME_MODE
+    env.SYNC_ENDPOINT = 'https://console.test'
+    env.SYNC_TOKEN = 'tok'
+    env.INSTANCE_ID = 'inst-1'
+    env.SYNC_ENABLED = 'false'
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => { s.customFonts.push('paused-1') }, 'home')
+    const { getPending } = await import('@/lib/sync/queue')
+    expect((await getPending()).length).toBe(1)
+    delete env.SYNC_ENDPOINT
+    delete env.SYNC_TOKEN
+    delete env.INSTANCE_ID
+    delete env.SYNC_ENABLED
+  })
+
   it('does not enqueue unpaired sqlite mutations', async () => {
     await freshDb()
     delete env.FRAME_MODE
