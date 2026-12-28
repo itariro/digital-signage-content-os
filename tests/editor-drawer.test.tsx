@@ -198,6 +198,91 @@ describe('EditorDrawer component', () => {
     expect(document.body.style.cursor).toBe('')
   })
 
+  it('releases the drag selection lock when the drawer closes mid-drag', () => {
+    const { rerender } = render(
+      <EditorDrawer
+        id="close-drag-drawer"
+        title="Frame administration"
+        open
+        onClose={vi.fn()}
+        config={{ size: 'large', minWidth: 420, maxWidth: 900, resizable: true }}
+      >
+        <p>Body</p>
+      </EditorDrawer>,
+    )
+    const handle = screen.getByRole('separator', { name: 'Resize Frame administration panel' })
+    const pointerEvent = (type: string, init: Record<string, unknown>) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.assign(event, { pointerId: 1, button: 0, pointerType: 'mouse', ...init })
+      return event
+    }
+
+    fireEvent(handle, pointerEvent('pointerdown', { clientX: 500 }))
+    expect(document.body.style.userSelect).toBe('none')
+    expect(document.body.style.cursor).toBe('col-resize')
+
+    rerender(
+      <EditorDrawer
+        id="close-drag-drawer"
+        title="Frame administration"
+        open={false}
+        onClose={vi.fn()}
+        config={{ size: 'large', minWidth: 420, maxWidth: 900, resizable: true }}
+      >
+        <p>Body</p>
+      </EditorDrawer>,
+    )
+    expect(document.body.style.userSelect).toBe('')
+    expect(document.body.style.cursor).toBe('')
+  })
+
+  it('does not persist a desktop width when resizing is attempted on a compact viewport', () => {
+    const originalMatchMedia = window.matchMedia
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === '(max-width: 639px)',
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+
+    try {
+      render(
+        <EditorDrawer
+          id="compact-drawer"
+          title="Frame administration"
+          open
+          onClose={vi.fn()}
+          config={{ size: 'large', minWidth: 240, maxWidth: '100%', resizable: true }}
+        >
+          <p>Body</p>
+        </EditorDrawer>,
+      )
+      const dialog = document.getElementById('compact-drawer') as HTMLElement
+      const handle = screen.getByRole('separator', { name: 'Resize Frame administration panel' })
+      expect(dialog.style.getPropertyValue('--drawer-width')).toBe('720px')
+
+      fireEvent.keyDown(handle, { key: 'Home' })
+      fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+      expect(dialog.style.getPropertyValue('--drawer-width')).toBe('720px')
+
+      const pointerEvent = (type: string, init: Record<string, unknown>) => {
+        const event = new Event(type, { bubbles: true, cancelable: true })
+        Object.assign(event, { pointerId: 1, button: 0, pointerType: 'touch', ...init })
+        return event
+      }
+      fireEvent(handle, pointerEvent('pointerdown', { clientX: 500 }))
+      expect(document.body.style.userSelect).toBe('')
+      fireEvent(handle, pointerEvent('pointermove', { clientX: 300 }))
+      expect(dialog.style.getPropertyValue('--drawer-width')).toBe('720px')
+    } finally {
+      window.matchMedia = originalMatchMedia
+    }
+  })
+
   it('renders a dismissible overlay only when configured', () => {
     const onClose = vi.fn()
     const { container, rerender } = render(

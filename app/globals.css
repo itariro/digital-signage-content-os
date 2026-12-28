@@ -46,7 +46,7 @@
   --card-foreground: #20252b;
   --popover: #ffffff;
   --popover-foreground: #20252b;
-  --primary: #2678ed;
+  --primary: #1f66cc;
   --primary-foreground: #ffffff;
   --secondary: #f4f5f7;
   --secondary-foreground: #252a31;
@@ -54,11 +54,11 @@
   --muted-foreground: #69717d;
   --accent: #edf4ff;
   --accent-foreground: #20252b;
-  --destructive: #dc3d4b;
+  --destructive: #bb323e;
   --border: #e5e8ec;
   --input: #dfe3e8;
   --ring: #80b4ff;
-  --chart-1: #2678ed;
+  --chart-1: #1f66cc;
   --chart-2: #69717d;
   --chart-3: #8d96a3;
   --chart-4: #b1b8c2;
@@ -66,14 +66,14 @@
   --radius: 0.375rem;
   --sidebar: #fbfbfc;
   --sidebar-foreground: #20252b;
-  --sidebar-primary: #2678ed;
+  --sidebar-primary: #1f66cc;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #edf4ff;
   --sidebar-accent-foreground: #20252b;
   --sidebar-border: #e5e8ec;
   --sidebar-ring: #80b4ff;
-  --success: #1c8f5f;
-  --warning: #b26a00;
+  --success: #157a50;
+  --warning: #995c00;
 }
 
 .dark {

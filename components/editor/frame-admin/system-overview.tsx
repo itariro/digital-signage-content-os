@@ -84,7 +84,7 @@ export function SyncIssueBanner({
   onClearErrors?: () => void
   clearingErrors?: boolean
 }) {
-  const hasConflicts = conflictCount > 0 || telemetry?.syncStatus === 'conflicts'
+  const hasConflicts = conflictCount > 0
   const syncError = telemetry?.syncError ?? null
   if (!hasConflicts && !syncError) return null
 

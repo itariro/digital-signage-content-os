@@ -257,7 +257,7 @@ export function FrameFleetSidebar({
         ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 lg:overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col lg:overflow-hidden">
         {state.status === 'loading' ? (
           <div role="status" aria-label="Loading enrolled frames" className="flex gap-2 overflow-hidden px-3 py-3 lg:flex-col">
             {[0, 1, 2].map((index) => (
@@ -288,7 +288,7 @@ export function FrameFleetSidebar({
             </button>
           </div>
         ) : (
-          <ul className="flex gap-2 overflow-x-auto px-3 py-3 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-contain">
+          <ul className="flex gap-2 overflow-x-auto px-3 py-3 lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:overscroll-contain">
             {visibleFrames.map((frame) => (
               <li key={frame.id} className="w-[15.5rem] shrink-0 lg:w-auto">
                 <FrameCard

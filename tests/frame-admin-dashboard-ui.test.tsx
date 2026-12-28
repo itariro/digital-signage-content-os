@@ -85,6 +85,7 @@ describe('DashboardTab', () => {
   it('shows installed dependency versions without duplicating next and flags conflicts in the sync card', async () => {
     const data: InstanceDashboardData = {
       ...baseData,
+      openConflictsCount: 3,
       telemetry: {
         reportedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
@@ -118,6 +119,106 @@ describe('DashboardTab', () => {
     fireEvent.click(metadataToggle)
     await act(async () => { await Promise.resolve() })
     expect(metadataToggle.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('clears conflict actions once the server reports no open conflicts, even when telemetry lags', async () => {
+    const data: InstanceDashboardData = {
+      ...baseData,
+      openConflictsCount: 0,
+      telemetry: {
+        reportedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        uptimeSeconds: 600,
+        appUptimeSeconds: 300,
+        appStatus: 'healthy',
+        systemStatus: 'healthy',
+        syncStatus: 'conflicts',
+        syncConflictCount: 3,
+        lastSyncAt: new Date().toISOString(),
+      },
+    }
+    globalThis.fetch = vi.fn(async () => Response.json(data)) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} onResolveConflicts={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    expect(screen.getByText('conflicts')).toBeTruthy()
+    expect(screen.queryByText('3 conflicts')).toBeNull()
+    expect(screen.queryByText(/sync conflicts detected/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Resolve Conflicts' })).toBeNull()
+  })
+
+  it('only offers cancel for commands the cancel endpoint accepts', async () => {
+    const acknowledged: InstanceCommandRecord = {
+      ...pendingCommand,
+      id: 'cmd-ack',
+      status: 'running',
+      dispatchedAt: new Date().toISOString(),
+      deliveredAt: new Date().toISOString(),
+    }
+    const unacknowledged: InstanceCommandRecord = {
+      ...pendingCommand,
+      id: 'cmd-claimed',
+      status: 'running',
+      dispatchedAt: new Date().toISOString(),
+      deliveredAt: null,
+    }
+    const renderWith = async (command: InstanceCommandRecord) => {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).includes('/status')) {
+          return Response.json({ ...baseData, recentCommands: [command] })
+        }
+        return Response.json({ ok: true })
+      }) as typeof fetch
+      render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+      await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+      fireEvent.click(screen.getByRole('button', { name: 'Actions for Sync Now command' }))
+      await act(async () => { await Promise.resolve() })
+    }
+
+    await renderWith(acknowledged)
+    expect(screen.getByRole('menuitem', { name: 'View details' })).toBeTruthy()
+    expect(screen.queryByRole('menuitem', { name: 'Cancel command' })).toBeNull()
+    cleanup()
+
+    await renderWith(unacknowledged)
+    expect(screen.getByRole('menuitem', { name: 'Cancel command' })).toBeTruthy()
+  })
+
+  it('keeps one history point per telemetry report across repeated status polls', async () => {
+    let reportedAt = '2026-12-29T10:00:00.000Z'
+    let updatedAt = '2026-12-29T10:00:00.000Z'
+    const telemetry = () => ({
+      reportedAt,
+      updatedAt,
+      uptimeSeconds: 600,
+      appUptimeSeconds: 300,
+      appStatus: 'healthy' as const,
+      systemStatus: 'healthy' as const,
+      cpuUsagePct: 20,
+      memoryUsedBytes: 1024,
+      memoryTotalBytes: 2048,
+      storageUsedBytes: 1024,
+      storageTotalBytes: 2048,
+    })
+    globalThis.fetch = vi.fn(async () => Response.json({ ...baseData, telemetry: telemetry() })) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByRole('img', { name: /CPU trend/ })).toBeNull()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.queryByRole('img', { name: /CPU trend/ })).toBeNull()
+
+    reportedAt = '2026-12-29T10:15:00.000Z'
+    updatedAt = '2026-12-29T10:15:00.000Z'
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.getByRole('img', { name: /CPU trend from 2 readings/ })).toBeTruthy()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.getByRole('img', { name: /CPU trend from 2 readings/ })).toBeTruthy()
   })
 
   it('asks for confirmation before applying or rolling back an update', async () => {

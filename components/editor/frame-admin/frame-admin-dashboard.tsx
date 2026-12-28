@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { KeyRound, RefreshCw, Server } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -85,6 +85,7 @@ export function FrameAdminDashboard({
   const { state, retry } = useFleetFrames()
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null)
   const [samples, setSamples] = useState<Record<string, MetricHistory>>({})
+  const sampleStampsRef = useRef<Record<string, string>>({})
   const controlledSelection = selectedIdProp !== undefined && onSelectFrame !== undefined
   const selectedId = controlledSelection ? selectedIdProp : internalSelectedId
   const selectFrame = controlledSelection ? onSelectFrame : setInternalSelectedId
@@ -93,10 +94,19 @@ export function FrameAdminDashboard({
 
   useEffect(() => {
     if (state.status !== 'loaded') return
+    // /fleet returns the stored telemetry reading, so repeated polls keep
+    // returning the same values. lastSeenAt advances only when the frame sends
+    // a new report, so it marks when a reading is fresh enough to sample.
+    const fresh = state.frames.filter((frame) => {
+      const stamp = frame.lastSeenAt ?? 'never'
+      return sampleStampsRef.current[frame.id] !== stamp
+    })
+    if (fresh.length === 0) return
+    for (const frame of fresh) sampleStampsRef.current[frame.id] = frame.lastSeenAt ?? 'never'
     setSamples((prev) => {
       let changed = false
       const next = { ...prev }
-      for (const frame of state.frames) {
+      for (const frame of fresh) {
         const current = prev[frame.id] ?? emptyMetricHistory()
         const updated = appendSample(current, {
           cpu: frame.cpuUsagePct,

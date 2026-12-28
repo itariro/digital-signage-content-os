@@ -69,6 +69,11 @@ export function isCommandActive(status: InstanceCommandStatus): boolean {
   return status === 'pending' || status === 'running'
 }
 
+/** Matches cancelInstanceCommand: pending commands, or running ones not yet acknowledged. */
+export function isCommandCancellable(command: Pick<InstanceCommandRecord, 'status' | 'deliveredAt'>): boolean {
+  return command.status === 'pending' || (command.status === 'running' && command.deliveredAt === null)
+}
+
 export function formatUptime(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds)) return '—'
   const total = Math.max(0, Math.floor(seconds))

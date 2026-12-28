@@ -43,27 +43,31 @@ export function FrameAdminPanel() {
   const meta = SUB_VIEWS[view]
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-8 shrink-0 gap-1 px-2 text-xs"
-          onClick={() => setView('dashboard')}
-        >
-          <ArrowLeft className="size-3.5" aria-hidden />
-          Back to fleet
-        </Button>
-        <div className="min-w-0">
-          <h2 className="truncate text-sm font-semibold text-foreground">{meta.title}</h2>
-          <p className="truncate text-[11px] text-muted-foreground">{meta.description}</p>
+    <div className="@container flex h-full min-h-0 flex-col bg-background text-foreground">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div className="flex flex-col gap-4 p-4 lg:p-5">
+          <header className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 items-start gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-8 shrink-0 gap-1 px-2 text-xs"
+                onClick={() => setView('dashboard')}
+              >
+                <ArrowLeft className="size-3.5" aria-hidden />
+                Back to fleet
+              </Button>
+              <div className="min-w-0">
+                <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">{meta.title}</h2>
+                <p className="mt-1 font-mono text-[11px] leading-snug text-muted-foreground">{meta.description}</p>
+              </div>
+            </div>
+          </header>
+          {view === 'frames' && <FramesTab />}
+          {view === 'conflicts' && <ConflictsTab />}
+          {view === 'audit' && <AuditTab />}
         </div>
-      </header>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
-        {view === 'frames' && <FramesTab />}
-        {view === 'conflicts' && <ConflictsTab />}
-        {view === 'audit' && <AuditTab />}
       </div>
     </div>
   )

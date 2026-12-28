@@ -229,6 +229,32 @@ describe('FrameAdminDashboard', () => {
     expect(onOpenView).toHaveBeenCalledWith('audit')
   })
 
+  it('records sidebar sparkline points only when a frame sends a new report', async () => {
+    const firstSeenAt = '2026-12-29T10:00:00.000Z'
+    const nextSeenAt = '2026-12-29T10:15:00.000Z'
+    const status = dashboardData()
+    let frames = [fleetFrame({ id: 'frame-a', name: 'oculus-01', lastSeenAt: firstSeenAt, cpuUsagePct: 12.5 })]
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/instances/fleet')) return Response.json({ frames })
+      return Response.json(status)
+    }) as typeof fetch
+
+    render(<FrameAdminDashboard onOpenView={vi.fn()} />)
+    await flush()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.queryByRole('img', { name: /CPU trend/ })).toBeNull()
+
+    frames = [fleetFrame({ id: 'frame-a', name: 'oculus-01', lastSeenAt: nextSeenAt, cpuUsagePct: 30 })]
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByRole('img', { name: /CPU trend from 2 readings/ })).toBeTruthy()
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000) })
+    expect(screen.getByRole('img', { name: /CPU trend from 2 readings/ })).toBeTruthy()
+  })
+
   it('surfaces fleet errors and retries through the existing fleet endpoint', async () => {
     let calls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {

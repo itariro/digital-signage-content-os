@@ -39,6 +39,13 @@ const DEFAULT_DRAWER_MIN_WIDTH = '320px'
 const DEFAULT_DRAWER_MAX_WIDTH = '100%'
 const KEYBOARD_RESIZE_STEP = 16
 const KEYBOARD_RESIZE_LARGE_STEP = 64
+const COMPACT_DRAWER_QUERY = '(max-width: 639px)'
+
+/** Below 640px the stylesheet forces full width, so resizing must not persist a width. */
+function isCompactDrawerViewport(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia(COMPACT_DRAWER_QUERY).matches
+}
 
 export function cssLength(value: number | string | undefined, fallback: string): string {
   if (value == null) return fallback
@@ -140,6 +147,12 @@ export function EditorDrawer({
   // Reset body styles if the drawer unmounts mid-drag.
   useEffect(() => endDrag, [endDrag])
 
+  // Closing the drawer unmounts the resize handle before pointerup fires, so
+  // release the drag lock here instead of waiting for the handle's cleanup.
+  useEffect(() => {
+    if (!open) endDrag()
+  }, [open, endDrag])
+
   useEffect(() => {
     setMounted(true)
   }, [])
@@ -177,6 +190,7 @@ export function EditorDrawer({
   }, [open, resizable, width, minWidth, maxWidth])
 
   function onPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (isCompactDrawerViewport()) return
     if (event.pointerType === 'mouse' && event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
@@ -215,6 +229,7 @@ export function EditorDrawer({
 
   function onResizeKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
     if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    if (isCompactDrawerViewport()) return
     event.preventDefault()
     event.stopPropagation()
     const available = availableDrawerWidth(rootRef.current) || 1024
@@ -279,7 +294,7 @@ export function EditorDrawer({
             onPointerCancel={onPointerUp}
             onKeyDown={onResizeKeyDown}
             className={cn(
-              'group absolute inset-y-0 left-0 z-30 flex w-2.5 touch-none cursor-col-resize items-center justify-center outline-none focus-visible:bg-primary/25',
+              'group absolute inset-y-0 left-0 z-30 hidden w-2.5 touch-none cursor-col-resize items-center justify-center outline-none focus-visible:bg-primary/25 sm:flex',
               dragging ? 'bg-primary/25' : 'hover:bg-primary/10',
             )}
           >

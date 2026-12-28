@@ -20,12 +20,13 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import type { InstanceCommandRecord, InstanceCommandStatus } from '@/lib/console/telemetry-types'
+import { ConsolePanel } from './console-panel'
 import {
   ACTION_LABELS,
   commandDetailText,
   formatDateTime,
   formatRelative,
-  isCommandActive,
+  isCommandCancellable,
   type StatusTone,
 } from './format'
 import { StatusBadge } from './status-badge'
@@ -145,24 +146,16 @@ export function RecentCommands({
   }
 
   return (
-    <section
-      aria-labelledby="recent-commands-heading"
-      className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
-    >
-      <header className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-4 py-3">
-        <div className="min-w-0">
-          <h3 id="recent-commands-heading" className="text-sm font-semibold text-foreground">
-            Recent Commands
-          </h3>
-          <p className="mt-0.5 text-[11px] text-muted-foreground">
-            History of executed actions and system updates
-          </p>
-        </div>
+    <ConsolePanel
+      title="Recent Commands"
+      subtitle="History of executed actions and system updates"
+      headingId="recent-commands-heading"
+      meta={
         <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
           {commands.length} {commands.length === 1 ? 'command' : 'commands'}
         </span>
-      </header>
-
+      }
+    >
       {commands.length === 0 ? (
         <p className="px-4 py-6 text-xs text-muted-foreground">No commands dispatched yet.</p>
       ) : (
@@ -192,7 +185,7 @@ export function RecentCommands({
               const detail = commandDetailText(cmd)
               const expanded = expandedId === cmd.id
               const hasLogs = cmd.action === 'fetch_logs' && cmd.status === 'completed' && Boolean(cmd.result?.stdout)
-              const active = isCommandActive(cmd.status)
+              const cancellable = isCommandCancellable(cmd)
               return (
                 <Fragment key={cmd.id}>
                   <TableRow className="border-border/70 hover:bg-muted/30">
@@ -248,7 +241,7 @@ export function RecentCommands({
                               {copiedId === cmd.id ? 'Copied logs' : 'Copy logs'}
                             </DropdownMenuItem>
                           ) : null}
-                          {active ? (
+                          {cancellable ? (
                             <>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem
@@ -276,6 +269,6 @@ export function RecentCommands({
           </TableBody>
         </Table>
       )}
-    </section>
+    </ConsolePanel>
   )
 }

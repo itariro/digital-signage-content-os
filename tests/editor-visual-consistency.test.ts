@@ -28,6 +28,9 @@ const adminSources = {
   frames: readFileSync(path.join(root, 'components/editor/frame-admin/frames-tab.tsx'), 'utf8'),
   conflicts: readFileSync(path.join(root, 'components/editor/frame-admin/conflicts-tab.tsx'), 'utf8'),
   audit: readFileSync(path.join(root, 'components/editor/frame-admin/audit-tab.tsx'), 'utf8'),
+  consolePanel: readFileSync(path.join(root, 'components/editor/frame-admin/console-panel.tsx'), 'utf8'),
+  recentCommands: readFileSync(path.join(root, 'components/editor/frame-admin/recent-commands.tsx'), 'utf8'),
+  dashboard: readFileSync(path.join(root, 'components/editor/frame-admin/dashboard-tab.tsx'), 'utf8'),
 }
 
 describe('editor visual system', () => {
@@ -173,8 +176,8 @@ describe('editor visual system', () => {
     expect(notifications).toContain('onClick={sendToLiveFrame}')
   })
 
-  it('uses shared editor sections, controls, actions, and semantic feedback in administration views', () => {
-    const { panel, frames, conflicts, audit } = adminSources
+  it('uses the shared console panel, controls, actions, and semantic feedback in administration views', () => {
+    const { panel, frames, conflicts, audit, consolePanel, recentCommands, dashboard } = adminSources
 
     expect(panel).not.toContain('<Tabs')
     expect(panel).toContain('<FrameAdminDashboard')
@@ -183,13 +186,26 @@ describe('editor visual system', () => {
     expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")
     expect(panel).toContain("view === 'audit' && <AuditTab />")
 
+    // The fleet dashboard and the administration sub-views share one panel shell and header scale.
+    expect(consolePanel).toContain('rounded-lg border border-border bg-card')
+    expect(consolePanel).toContain('border-b border-border px-4 py-3')
+    expect(consolePanel).toContain('text-sm font-semibold text-foreground')
+    expect(recentCommands).toContain('<ConsolePanel')
+    expect(dashboard).toContain('p-4 lg:p-5')
+    expect(panel).toContain('p-4 lg:p-5')
+    expect(panel).toContain('text-lg font-semibold tracking-tight')
+    expect(panel).toContain('font-mono text-[11px]')
+
     for (const source of [frames, conflicts, audit]) {
-      expect(source).toMatch(/<Section\s+title=/)
+      expect(source).toContain('<ConsolePanel')
+      expect(source).toContain("from './console-panel'")
       expect(source).toContain('role="status"')
       expect(source).toContain('text-muted-foreground')
       expect(source).toContain('<Alert')
-      expect(source).toContain('border-border')
-      expect(source).toContain('bg-card')
+      expect(source).toContain('<Skeleton')
+      expect(source).not.toContain('rounded-xl')
+      expect(source).not.toContain('<Card')
+      expect(source).not.toMatch(/emerald-|amber-/)
     }
 
     expect(frames).toContain('<EditorButton')

@@ -70,9 +70,11 @@ export function DashboardTab({
   const [cancellingId, setCancellingId] = useState<string | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pollNowRef = useRef<() => void>(() => {})
+  const lastTelemetryStampRef = useRef<string | null>(null)
 
   useEffect(() => {
     setHistory(emptyMetricHistory())
+    lastTelemetryStampRef.current = null
   }, [instanceId])
 
   const hasActiveCmds = useCallback(
@@ -107,13 +109,19 @@ export function DashboardTab({
         }
         setState({ status: 'loaded', data: body })
         const telemetry = body.telemetry
-        setHistory((prev) =>
-          appendSample(prev, {
-            cpu: telemetry?.cpuUsagePct ?? null,
-            memory: telemetry ? computeUsagePct(telemetry.memoryUsedBytes, telemetry.memoryTotalBytes) : null,
-            storage: telemetry ? computeUsagePct(telemetry.storageUsedBytes, telemetry.storageTotalBytes) : null,
-          }),
-        )
+        if (telemetry) {
+          const stamp = `${telemetry.reportedAt}|${telemetry.updatedAt}`
+          if (lastTelemetryStampRef.current !== stamp) {
+            lastTelemetryStampRef.current = stamp
+            setHistory((prev) =>
+              appendSample(prev, {
+                cpu: telemetry.cpuUsagePct ?? null,
+                memory: computeUsagePct(telemetry.memoryUsedBytes, telemetry.memoryTotalBytes),
+                storage: computeUsagePct(telemetry.storageUsedBytes, telemetry.storageTotalBytes),
+              }),
+            )
+          }
+        }
         return body
       } catch (err) {
         if ((err as Error).name === 'AbortError') return undefined
@@ -281,7 +289,9 @@ export function DashboardTab({
 
   const { data } = state
   const { instance, frame, telemetry, recentCommands } = data
-  const conflictCount = Math.max(data.openConflictsCount ?? 0, telemetry?.syncConflictCount ?? 0)
+  // The server's open conflict rows are authoritative; the last synced
+  // syncConflictCount can lag behind after conflicts are resolved.
+  const conflictCount = data.openConflictsCount ?? 0
   const activeActions = new Set<InstanceAction>(
     recentCommands.filter((command) => isCommandActive(command.status)).map((command) => command.action),
   )
