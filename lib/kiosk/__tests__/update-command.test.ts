@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { runCli } from '../cli'
-import { backupRuntimeFiles, markRuntimeBackupComplete, writeTimerState, RUNTIME_INCOMPLETE_MARKER } from '../updater'
+import { backupRuntimeFiles, markRuntimeBackupComplete, writeDisplayState, writeTimerState, RUNTIME_INCOMPLETE_MARKER } from '../updater'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
@@ -17,6 +17,7 @@ const originalEnv = {
   FAKE_LOG: process.env.FAKE_LOG,
   FAKE_RESTART_FAIL: process.env.FAKE_RESTART_FAIL,
   FAKE_BASH_FAIL: process.env.FAKE_BASH_FAIL,
+  FAKE_WRITE_DISPLAY: process.env.FAKE_WRITE_DISPLAY,
   FAKE_NODE_VERSION: process.env.FAKE_NODE_VERSION,
   FAKE_HEALTH_FAIL: process.env.FAKE_HEALTH_FAIL,
   FAKE_HEALTH_CODE: process.env.FAKE_HEALTH_CODE,
@@ -47,8 +48,22 @@ function writeExecutable(file: string, body: string): void {
 function makeReleaseTar(root: string, version: string, installerVersion: string): string {
   const src = path.join(root, 'release')
   fs.mkdirSync(path.join(src, 'lib', 'kiosk'), { recursive: true })
-  fs.mkdirSync(path.join(src, '.next'))
-  fs.mkdirSync(path.join(src, 'node_modules'))
+  fs.mkdirSync(path.join(src, '.next', 'standalone', '.next'), { recursive: true })
+  fs.mkdirSync(path.join(src, '.next', 'standalone', 'node_modules', '.pnpm', 'better-sqlite3@13.0.3', 'node_modules', 'better-sqlite3'), { recursive: true })
+  fs.writeFileSync(
+    path.join(src, '.next', 'standalone', 'node_modules', '.pnpm', 'better-sqlite3@13.0.3', 'node_modules', 'better-sqlite3', 'package.json'),
+    JSON.stringify({ name: 'better-sqlite3', version: '13.0.3' }),
+  )
+  fs.mkdirSync(path.join(src, '.next', 'standalone', 'node_modules', 'drizzle-orm'), { recursive: true })
+  fs.writeFileSync(path.join(src, '.next', 'standalone', 'node_modules', 'drizzle-orm', 'index.cjs'), 'module.exports = {}\n')
+  fs.writeFileSync(path.join(src, '.next', 'standalone', 'server.js'), '// standalone server\n')
+  fs.writeFileSync(path.join(src, '.next', 'standalone', '.next', 'BUILD_ID'), 'build\n')
+  fs.mkdirSync(path.join(src, '.next', 'static', 'chunks'), { recursive: true })
+  fs.writeFileSync(path.join(src, '.next', 'static', 'chunks', 'app.js'), 'chunk\n')
+  fs.mkdirSync(path.join(src, 'public'), { recursive: true })
+  fs.writeFileSync(path.join(src, 'public', 'logo.svg'), '<svg/>')
+  fs.mkdirSync(path.join(src, 'drizzle', 'sqlite'), { recursive: true })
+  fs.writeFileSync(path.join(src, 'drizzle', 'sqlite', '0000_init.sql'), 'CREATE TABLE t (id TEXT);')
   fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ version }))
   fs.writeFileSync(path.join(src, 'lib', 'kiosk', 'cli.ts'), '// new cli')
   fs.writeFileSync(
@@ -114,7 +129,7 @@ echo "fake node $*" >&2; exit 1
 
   writeExecutable(path.join(binDir, 'systemctl'), `
 echo "systemctl $*" >> "$FAKE_LOG"
-if [ "$1" = "restart" ] && [ "\${FAKE_RESTART_FAIL:-0}" = "1" ]; then
+if [ "$1" = "restart" ] && [ "$2" = "dscos" ] && [ "\${FAKE_RESTART_FAIL:-0}" = "1" ]; then
   echo "restart failed" >&2
   exit 1
 fi
@@ -129,6 +144,10 @@ exit 0
   writeExecutable(path.join(binDir, 'pkill'), `
 echo "pkill $*" >> "$FAKE_LOG"
 exit 0
+`)
+  writeExecutable(path.join(binDir, 'pnpm'), `
+echo "pnpm $*" >> "$FAKE_LOG"
+exit 1
 `)
   writeExecutable(path.join(binDir, 'curl'), `
 echo "curl $*" >> "$FAKE_LOG"
@@ -153,6 +172,12 @@ if [ "$2" = "--runtime-files" ]; then
 fi
 if [ "$2" = "--update-runtime" ]; then
   echo "new runtime" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk"
+  if [ "\${FAKE_WRITE_DISPLAY:-0}" = "1" ]; then
+    mkdir -p "$KIOSK_RUNTIME_ROOT/usr/local/bin" "$KIOSK_RUNTIME_ROOT/usr/local/lib/kiosk" "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d"
+    echo "xinit" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk-xinit"
+    echo "surf session" > "$KIOSK_RUNTIME_ROOT/usr/local/lib/kiosk/session.sh"
+    echo "autologin" > "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d/override.conf"
+  fi
   if [ "\${FAKE_BASH_FAIL:-0}" = "1" ]; then echo "runtime boom" >&2; exit 1; fi
 fi
 if [ "$2" = "--build-cli" ]; then
@@ -174,6 +199,7 @@ fi
   process.env.PATH = `${binDir}:${originalPath}`
   delete process.env.FAKE_RESTART_FAIL
   delete process.env.FAKE_BASH_FAIL
+  delete process.env.FAKE_WRITE_DISPLAY
   delete process.env.FAKE_NODE_VERSION
   delete process.env.FAKE_HEALTH_FAIL
   delete process.env.FAKE_HEALTH_CODE
@@ -247,6 +273,8 @@ describe('update command', () => {
     expect(state.runtimeBackup).toBe(path.join(h.updateRoot, 'runtime-backup', '0.9.0'))
     expect(fs.existsSync(path.join(state.runtimeBackup, RUNTIME_INCOMPLETE_MARKER))).toBe(false)
     expect(fs.existsSync(path.join(state.runtimeBackup, 'timers.json'))).toBe(true)
+    expect(fs.existsSync(path.join(state.runtimeBackup, 'display.json'))).toBe(true)
+    expect(fs.readFileSync(h.logPath, 'utf8')).toContain('--finalize-runtime')
 
     const rollback = await runCli(['update', 'rollback', '--yes'])
     expect(rollback.exitCode).toBe(0)
@@ -262,6 +290,56 @@ describe('update command', () => {
     expect(JSON.parse(fs.readFileSync(h.statePath, 'utf8')).lastBackup).toBeNull()
   })
 
+  it('blocks rollback to a Chromium-era app after the legacy display purge', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    process.env.FAKE_WRITE_DISPLAY = '1'
+    const xinit = path.join(h.runtimeRoot, 'usr', 'local', 'bin', 'kiosk-xinit')
+    const session = path.join(h.runtimeRoot, 'usr', 'local', 'lib', 'kiosk', 'session.sh')
+    const override = path.join(h.runtimeRoot, 'etc', 'systemd', 'system', 'getty@tty1.service.d', 'override.conf')
+    fs.mkdirSync(path.dirname(session), { recursive: true })
+    fs.writeFileSync(session, '#!/bin/bash\nchromium-browser --kiosk http://localhost:3000\n', { mode: 0o755 })
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    expect(fs.readFileSync(session, 'utf8')).toContain('surf session')
+    expect(fs.existsSync(xinit)).toBe(true)
+    expect(fs.existsSync(override)).toBe(true)
+    expect(apply.stderr).toContain('rollback to the previous Chromium-era app is unavailable')
+
+    const rollback = await runCli(['update', 'rollback', '--yes'])
+    expect(rollback.exitCode).toBe(1)
+    expect(rollback.stderr).toContain('rollback unavailable')
+    expect(rollback.stderr).toContain('kiosk update apply --yes')
+    // The new app stays installed with the Surf session and launcher.
+    expect(appVersion(h)).toBe('0.9.0')
+    expect(fs.readFileSync(session, 'utf8')).toContain('surf session')
+    expect(fs.existsSync(xinit)).toBe(true)
+    expect(fs.existsSync(override)).toBe(true)
+    // The Chromium-era backup is gone instead of lingering as a dead target.
+    expect(fs.existsSync(path.join(h.updateRoot, 'backup', '0.9.0'))).toBe(false)
+    expect(fs.existsSync(path.join(h.updateRoot, 'runtime-backup', '0.9.0'))).toBe(false)
+    const state = JSON.parse(fs.readFileSync(h.statePath, 'utf8'))
+    expect(state.lastBackup).toBeUndefined()
+    expect(state.rollbackUnavailable).toBe('legacy-display-purged')
+  })
+
+  it('still rolls back a failed update on a Chromium-era frame before finalization', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    process.env.FAKE_RESTART_FAIL = '1'
+    const session = path.join(h.runtimeRoot, 'usr', 'local', 'lib', 'kiosk', 'session.sh')
+    fs.mkdirSync(path.dirname(session), { recursive: true })
+    fs.writeFileSync(session, '#!/bin/bash\nchromium-browser --kiosk http://localhost:3000\n', { mode: 0o755 })
+
+    const result = await runCli(['update', 'apply', '--yes'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toMatch(/rollback|rolled back/)
+    expect(appVersion(h)).toBe('0.8.0')
+    expect(fs.readFileSync(session, 'utf8')).toContain('chromium-browser')
+    expect(fs.readFileSync(h.logPath, 'utf8')).not.toContain('--finalize-runtime')
+  })
+
   it('rewrites CI-absolute external shims in the staged release before switching', async () => {
     h = setupHarness()
     mockRelease(h)
@@ -273,6 +351,43 @@ describe('update command', () => {
     expect(
       fs.readlinkSync(path.join(h.appDir, '.next/node_modules/better-sqlite3-bfc5648742806807')),
     ).toBe('../../node_modules/.pnpm/better-sqlite3@13.0.3/node_modules/better-sqlite3')
+  })
+
+  it('prepares the standalone runtime and links root node_modules to it', async () => {
+    h = setupHarness()
+    mockRelease(h)
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    const standalone = path.join(h.appDir, '.next', 'standalone')
+    expect(fs.existsSync(path.join(standalone, '.next', 'static', 'chunks', 'app.js'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, 'public', 'logo.svg'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, 'drizzle', 'sqlite', '0000_init.sql'))).toBe(true)
+    expect(fs.existsSync(path.join(standalone, '.next', 'cache'))).toBe(true)
+    expect(fs.readFileSync(path.join(standalone, 'node_modules', 'drizzle-orm', 'index.cjs'), 'utf8')).toContain('module.exports')
+    expect(fs.lstatSync(path.join(standalone, 'node_modules', 'better-sqlite3')).isSymbolicLink()).toBe(true)
+    expect(fs.lstatSync(path.join(h.appDir, 'node_modules')).isSymbolicLink()).toBe(true)
+    expect(fs.readlinkSync(path.join(h.appDir, 'node_modules'))).toBe('.next/standalone/node_modules')
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).not.toContain('pnpm install')
+  })
+
+  it('cleans package caches after a successful update', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    const npmCache = path.join(h.runtimeRoot, 'root', '.npm', '_cacache', 'data')
+    const pnpmStore = path.join(h.runtimeRoot, 'root', '.local', 'share', 'pnpm', 'store', 'data')
+    const aptList = path.join(h.runtimeRoot, 'var', 'lib', 'apt', 'lists', 'example')
+    for (const file of [npmCache, pnpmStore, aptList]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, 'x')
+    }
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    expect(fs.existsSync(path.join(h.runtimeRoot, 'root', '.npm'))).toBe(false)
+    expect(fs.existsSync(path.join(h.runtimeRoot, 'root', '.local', 'share', 'pnpm'))).toBe(false)
+    expect(fs.readdirSync(path.join(h.runtimeRoot, 'var', 'lib', 'apt', 'lists'))).toEqual([])
   })
 
   it('fails fast before the app switch when Node is below 24', async () => {
@@ -494,7 +609,54 @@ describe('update command', () => {
     const log = fs.readFileSync(h.logPath, 'utf8')
     expect(log).toContain('systemctl disable --now kiosk-update.timer')
     expect(log).toContain('systemctl enable kiosk-standby-on.timer')
-    expect(log).toContain('systemctl start kiosk-standby-on.timer')
+    expect(log).toContain('systemctl restart kiosk-standby-on.timer')
+  })
+
+  it('replays recorded display state when a rollback restores the runtime', async () => {
+    h = setupHarness()
+    const snapshot = path.join(h.updateRoot, 'runtime-backup', '0.9.0')
+    expect(backupRuntimeFiles([runtimeKiosk(h)], snapshot)).toEqual({ ok: true })
+    expect(writeDisplayState(snapshot, [
+      { unit: 'getty@tty1', enabled: 'disabled', active: 'inactive' },
+      { unit: 'lightdm', enabled: 'enabled', active: 'active' },
+    ])).toEqual({ ok: true })
+    fs.writeFileSync(runtimeKiosk(h), 'mixed runtime\n')
+    fs.mkdirSync(path.dirname(h.statePath), { recursive: true })
+    fs.writeFileSync(h.statePath, JSON.stringify({
+      lastBackup: null,
+      runtimeBackup: snapshot,
+      installedVersion: '0.8.0',
+    }))
+
+    const result = await runCli(['update', 'rollback', '--yes'])
+    expect(result.exitCode).toBe(0)
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).toContain('systemctl disable --now getty@tty1')
+    expect(log).toContain('systemctl enable lightdm')
+    expect(log).toContain('systemctl restart lightdm')
+  })
+
+  it('restarts a disabled but active unit without stopping it during rollback', async () => {
+    h = setupHarness()
+    const snapshot = path.join(h.updateRoot, 'runtime-backup', '0.9.0')
+    expect(backupRuntimeFiles([runtimeKiosk(h)], snapshot)).toEqual({ ok: true })
+    expect(writeDisplayState(snapshot, [
+      { unit: 'getty@tty1', enabled: 'disabled', active: 'active' },
+    ])).toEqual({ ok: true })
+    fs.writeFileSync(runtimeKiosk(h), 'mixed runtime\n')
+    fs.mkdirSync(path.dirname(h.statePath), { recursive: true })
+    fs.writeFileSync(h.statePath, JSON.stringify({
+      lastBackup: null,
+      runtimeBackup: snapshot,
+      installedVersion: '0.8.0',
+    }))
+
+    const result = await runCli(['update', 'rollback', '--yes'])
+    expect(result.exitCode).toBe(0)
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).toContain('systemctl disable getty@tty1')
+    expect(log).toContain('systemctl restart getty@tty1')
+    expect(log).not.toContain('systemctl disable --now getty@tty1')
   })
 
   it('keeps the runtime snapshot when finishing recovery fails', async () => {

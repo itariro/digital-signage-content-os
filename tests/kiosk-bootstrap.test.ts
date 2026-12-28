@@ -15,6 +15,8 @@ beforeAll(() => {
   env.FRAME_DB_PATH = ':memory:'
   env.FRAME_DATA_DIR = '/tmp/scratchpad/kb-adata'
   env.INSTANCE_ID = INSTANCE
+  env.SYNC_TOKEN = TOKEN
+  env.SYNC_ENDPOINT = 'http://console.test'
 })
 
 afterEach(() => {

@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import { defaultConfig, configFromJson, configToJson, validateConfig, setConfigValue, redactConfig, validateUrl, DEFAULT_FRAME_URL } from './config'
 import { isInStandbyWindow, nextTransition, validateSchedule } from './schedule'
 import { evaluateHealth } from './health'
@@ -21,14 +22,19 @@ import {
   runtimeFiles,
   backupRuntimeFiles,
   restoreRuntimeFiles,
+  usesLegacyChromiumSession,
   isRuntimeBackupIncomplete,
   markRuntimeBackupComplete,
   MANAGED_TIMERS,
   readTimerState,
   writeTimerState,
+  DISPLAY_UNITS,
+  readDisplayState,
+  writeDisplayState,
 } from './updater'
 import { parseOsRelease, isSupportedDebian, checkPrerequisites, formatBytes } from './device'
 import { normalizeBuildSymlinks } from '../release/archive'
+import { prepareStandalone, linkRuntimeNodeModules, cleanPackageCaches } from './standalone'
 import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
@@ -38,7 +44,7 @@ import { targetFreeBytes } from '../storage/policy'
 
 export function configPath(): string { return process.env.KIOSK_CONFIG_PATH || '/etc/kiosk/kiosk.conf' }
 export const APP_SERVICE = 'dscos'
-export const KIOSK_SERVICE = 'lightdm'
+export const KIOSK_SERVICE = 'getty@tty1'
 
 export interface RunResult { exitCode: number; stdout: string; stderr: string }
 
@@ -593,12 +599,18 @@ function writeUpdateState(state: Record<string, unknown>): void {
   fs.writeFileSync(p, JSON.stringify(state, null, 2))
 }
 
-// Snapshot systemd's enabled/active view of the managed timers. The files are
-// saved separately; this records the state that only systemd holds so rollback
-// can put it back. An absent unit is a known state; a unit that exists but
-// answers nothing means systemd could not be asked, so the update aborts
-// rather than guessing "disabled" and stopping a timer on rollback.
+// Snapshot systemd's enabled/active view of the units an update touches. The
+// files are saved separately; this records the state that only systemd holds
+// so rollback can put it back. An absent unit is a known state; a unit that
+// exists but answers nothing means systemd could not be asked, so the update
+// aborts rather than guessing a state and stopping a unit on rollback.
 const TIMER_UNIT_DIRS = ['/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system', '/lib/systemd/system']
+
+interface UnitStateEntry {
+  unit: string
+  enabled: string
+  active: string
+}
 
 function timerUnitFile(unit: string): string | null {
   const fs = require('node:fs')
@@ -611,23 +623,32 @@ function timerUnitFile(unit: string): string | null {
   return null
 }
 
-function captureTimerState(dest: string): string | null {
+function captureUnitState(
+  dest: string,
+  units: string[],
+  unitExists: (unit: string) => boolean,
+  write: (dest: string, entries: UnitStateEntry[]) => { ok: boolean; error?: string },
+): string | null {
   try {
-    const entries = MANAGED_TIMERS.map((unit) => {
+    const entries = units.map((unit) => {
       const enabled = execCmd('systemctl', ['is-enabled', unit])
       const state = enabled.stdout.trim()
       if (!state) {
-        if (!timerUnitFile(unit)) return { unit, enabled: 'absent', active: 'inactive' }
+        if (!unitExists(unit)) return { unit, enabled: 'absent', active: 'inactive' }
         throw new Error(`could not read the enablement state of ${unit} (${enabled.stderr.trim() || `exit ${enabled.status}`})`)
       }
       const active = execCmd('systemctl', ['is-active', unit]).stdout.trim() || 'unknown'
       return { unit, enabled: state, active }
     })
-    const saved = writeTimerState(dest, entries)
-    return saved.ok ? null : saved.error ?? 'could not write timer state'
+    const saved = write(dest, entries)
+    return saved.ok ? null : saved.error ?? 'could not write unit state'
   } catch (e: unknown) {
     return e instanceof Error ? e.message : String(e)
   }
+}
+
+function captureTimerState(dest: string): string | null {
+  return captureUnitState(dest, MANAGED_TIMERS, (unit) => timerUnitFile(unit) !== null, writeTimerState)
 }
 
 // "not loaded"/"not found" answers are expected while restoring a unit that was
@@ -638,8 +659,10 @@ function timerCommandError(r: { status: number; stderr: string }, unit: string, 
   return `${verb} ${unit}: ${r.stderr.trim() || r.status}`
 }
 
-function restoreTimerState(dest: string): string | null {
-  const entries = readTimerState(dest)
+function restoreUnitState(
+  entries: Array<{ unit: string; enabled: string; active: string }>,
+  tolerateMissing = false,
+): string | null {
   if (!entries.length) return null
   const errors: string[] = []
   const add = (message: string | null) => { if (message) errors.push(message) }
@@ -647,35 +670,72 @@ function restoreTimerState(dest: string): string | null {
     switch (entry.enabled) {
       case 'enabled':
       case 'enabled-runtime': {
-        add(timerCommandError(execCmd('systemctl', ['enable', entry.unit]), entry.unit, 'enable'))
+        add(timerCommandError(execCmd('systemctl', ['enable', entry.unit]), entry.unit, 'enable', tolerateMissing))
         if (entry.active === 'active') {
-          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start'))
+          // restart picks up restored unit-file/override changes for already-running units (e.g. getty@tty1).
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
         } else if (entry.active === 'inactive') {
-          // enable --now in the installer may have started a timer that was
+          // enable --now in the installer may have started a unit that was
           // stopped before the update; put it back to stopped.
-          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop'))
+          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop', tolerateMissing))
         }
         break
       }
       case 'masked':
       case 'masked-runtime':
-        add(timerCommandError(execCmd('systemctl', ['mask', '--now', entry.unit]), entry.unit, 'mask'))
+        add(timerCommandError(execCmd('systemctl', ['mask', '--now', entry.unit]), entry.unit, 'mask', tolerateMissing))
         break
       case 'disabled':
-        add(timerCommandError(execCmd('systemctl', ['disable', '--now', entry.unit]), entry.unit, 'disable', true))
+        if (entry.active === 'active') {
+          // Keep the saved activation but leave the unit disabled.
+          add(timerCommandError(execCmd('systemctl', ['disable', entry.unit]), entry.unit, 'disable', true))
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
+        } else {
+          add(timerCommandError(execCmd('systemctl', ['disable', '--now', entry.unit]), entry.unit, 'disable', true))
+        }
         break
       case 'absent':
         // The file is gone again; just drop the enablement symlink an update
         // may have created.
         add(timerCommandError(execCmd('systemctl', ['disable', entry.unit]), entry.unit, 'disable', true))
         break
+      case 'static':
+        // A static unit has no enablement symlink, but its activation still
+        // changes during the update; replay active/stopped.
+        if (entry.active === 'active') {
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
+        } else if (entry.active === 'inactive') {
+          add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop', tolerateMissing))
+        }
+        break
       default:
-        // static/indirect/alias timers get their state from the restored unit
-        // files; there is nothing to replay.
+        // indirect/alias units get their state from the restored unit files;
+        // there is nothing to replay.
         break
     }
   }
   return errors.length ? errors.join('; ') : null
+}
+
+function restoreTimerState(dest: string): string | null {
+  return restoreUnitState(readTimerState(dest))
+}
+
+function restoreDisplayState(dest: string): string | null {
+  // The legacy display packages may have been purged after a successful
+  // update. Missing units are expected when a later rollback replays state.
+  return restoreUnitState(readDisplayState(dest), true)
+}
+
+function unitFileExists(unit: string): boolean {
+  const names = [`${unit}.service`]
+  const at = unit.indexOf('@')
+  if (at >= 0) names.push(`${unit.slice(0, at + 1)}.service`)
+  return names.some((name) => timerUnitFile(name))
+}
+
+function captureDisplayState(dest: string): string | null {
+  return captureUnitState(dest, DISPLAY_UNITS, unitFileExists, writeDisplayState)
 }
 
 function restoreRuntimeSnapshot(snapshot: string | null): string | null {
@@ -684,7 +744,9 @@ function restoreRuntimeSnapshot(snapshot: string | null): string | null {
   if (!result.ok) return result.error ?? 'runtime restore failed'
   const reload = execCmd('systemctl', ['daemon-reload'])
   if (reload.status !== 0) return `daemon-reload failed: ${reload.stderr || reload.status}`
-  return restoreTimerState(snapshot)
+  const timerError = restoreTimerState(snapshot)
+  const displayError = restoreDisplayState(snapshot)
+  return displayError || timerError || null
 }
 
 function discardRuntimeSnapshot(snapshot: string | null): void {
@@ -704,6 +766,45 @@ function refreshCompiledCli(ctx: Ctx, appDir: string): void {
     env: { ...process.env, DSCOS_APP_DIR: appDir },
   })
   if (r.status !== 0) err(ctx, 'warning: compiled CLI refresh failed; kiosk falls back to tsx')
+}
+
+// Remove the backup and snapshot of a Chromium-era runtime so a later rollback
+// cannot restore a session script for a browser that finalization purged.
+function blockChromiumRollback(ctx: Ctx, runtimeSnapshot: string | null): void {
+  const fs = require('node:fs')
+  const state = readUpdateState()
+  const backup = typeof state?.lastBackup === 'string' ? state.lastBackup : null
+  try {
+    writeUpdateState({
+      installedVersion: state?.installedVersion,
+      installerVersion: state?.installerVersion,
+      rollbackUnavailable: 'legacy-display-purged',
+    })
+  } catch (e: unknown) {
+    err(ctx, `warning: could not record blocked rollback: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (backup) {
+    try { fs.rmSync(backup, { recursive: true, force: true }) } catch {}
+  }
+  discardRuntimeSnapshot(runtimeSnapshot)
+  err(ctx, 'warning: rollback to the previous Chromium-era app is unavailable; run `kiosk update apply --yes` to install the latest release')
+}
+
+// The legacy lightdm/chromium purge runs only after the update has committed
+// and passed its health check. A failed update restores the previous runtime
+// files and display activation instead of leaving them without a display stack.
+function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string | null, legacyChromiumRollback: boolean): void {
+  const path = require('node:path')
+  const script = path.join(appDir, 'install-kiosk.sh')
+  const r = execCmdLong('bash', [script, '--finalize-runtime', '--yes'], {
+    timeoutMs: 300000,
+    env: { ...process.env, DSCOS_APP_DIR: appDir },
+  })
+  if (r.status !== 0) {
+    err(ctx, `warning: legacy display cleanup failed: ${r.stderr || r.status}; run: bash ${script} --finalize-runtime --yes`)
+    return
+  }
+  if (legacyChromiumRollback) blockChromiumRollback(ctx, runtimeSnapshot)
 }
 
 // Put the previous app and runtime back after a post-switch failure. The
@@ -810,21 +911,36 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   }
   fs.rmSync(tarPath, { force: true })
 
-  // Releases exclude node_modules; install them before touching the live app.
-  if (!fs.existsSync(path.join(staging, 'node_modules'))) {
-    const r = execCmdLong('pnpm', ['install', '--frozen-lockfile', '--prod', '--dir', staging])
-    if (r.status !== 0) {
-      err(ctx, `dependency install failed: ${r.stderr}`)
+  // Releases ship a prepared standalone runtime with traced dependencies;
+  // no full pnpm install is needed on the frame. Prepare/verify the staged
+  // tree before touching the live app, and defend against build artifacts
+  // whose external-module shims carry targets from the packaging machine
+  // (v0.9.3 shipped /home/runner/... links that 500ed every request).
+  normalizeBuildSymlinks(path.join(staging, '.next'))
+  normalizeBuildSymlinks(path.join(staging, '.next', 'standalone', '.next'))
+  const prepared = prepareStandalone(staging)
+  if (!prepared.ok) {
+    err(ctx, `standalone runtime preparation failed: ${prepared.error}`)
+    return 1
+  }
+  const linked = linkRuntimeNodeModules(staging)
+  if (!linked.ok) {
+    err(ctx, `could not link runtime node_modules: ${linked.error}`)
+    return 1
+  }
+  // The dscos service runs as kiosk and writes into .next/cache. prepareStandalone
+  // already applied that ownership; verify it before switchRelease so the live
+  // app never starts with a root-owned cache directory.
+  const kioskIds = prepared.cacheOwner
+  if (kioskIds) {
+    const stat = fs.statSync(path.join(staging, '.next', 'standalone', '.next', 'cache'))
+    if (stat.uid !== kioskIds.uid || stat.gid !== kioskIds.gid) {
+      err(ctx, `staged .next/cache is owned by ${stat.uid}:${stat.gid}, expected ${kioskIds.uid}:${kioskIds.gid}`)
       return 1
     }
   }
-  // Defend against build artifacts whose external-module shims carry targets
-  // from the packaging machine (v0.9.3 shipped /home/runner/... links that
-  // 500ed every request on the frame). Whatever the archive contains, the
-  // staged tree must resolve its own .next/node_modules aliases.
-  normalizeBuildSymlinks(path.join(staging, '.next'))
   if (!validateStaging(staging, version)) {
-    err(ctx, 'staging validation failed (missing package.json/.next/node_modules/lib or version mismatch)')
+    err(ctx, 'staging validation failed (missing package.json/.next/standalone runtime/lib or version mismatch)')
     return 1
   }
 
@@ -872,6 +988,12 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
     err(ctx, `could not save timer state: ${savedTimers}`)
     return 1
   }
+  const savedDisplay = captureDisplayState(runtimeSnapshot)
+  if (savedDisplay) {
+    err(ctx, `could not save display state: ${savedDisplay}`)
+    return 1
+  }
+  const legacyChromiumRollback = usesLegacyChromiumSession()
 
   // --update-runtime can install Surf (or Node) with apt before it writes the
   // session, so a fixed 2-minute window is too tight on a slow link. Give it
@@ -958,6 +1080,13 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   if (!finalized.ok) {
     err(ctx, `warning: could not finalize runtime backup: ${finalized.error}`)
   }
+  finalizeLegacyRuntime(ctx, appDir, runtimeSnapshot, legacyChromiumRollback)
+  // Reclaim apt/npm/pnpm caches left by the installer and dependency installs.
+  try {
+    cleanPackageCaches({ root: process.env.KIOSK_RUNTIME_ROOT || '/' })
+  } catch {
+    // cache cleanup is best effort; the update itself succeeded
+  }
   refreshCompiledCli(ctx, appDir)
   out(ctx, `updated to ${version}`)
   return 0
@@ -966,6 +1095,10 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
 async function rollbackUpdate(ctx: Ctx, config: any): Promise<number> {
   const appDir = process.env.DSCOS_APP_DIR || '/opt/dscos'
   const state = readUpdateState()
+  if (state?.rollbackUnavailable === 'legacy-display-purged') {
+    err(ctx, 'rollback unavailable: the previous Chromium-era runtime was removed; run `kiosk update apply --yes` to install the latest release')
+    return 1
+  }
   const backup = state?.lastBackup
   const runtimeSnapshot = typeof state?.runtimeBackup === 'string' ? state.runtimeBackup : null
   const previousVersion = state?.previousVersion ?? 'unknown'
@@ -1146,6 +1279,17 @@ async function cmdEnroll(ctx: Ctx, url: string | undefined, code: string | undef
   if (!res.ok) { err(ctx, res.message ?? 'enroll failed'); return 1 }
   out(ctx, `enrolled: wrote ${res.written}`)
   if (res.warning) err(ctx, res.warning)
+  try {
+    if (res.written) {
+      const { reconcileAfterEnroll } = await import('../sync/reconcile')
+      const reconciled = reconcileAfterEnroll(res.written)
+      if (reconciled.removedQueue || reconciled.removedConflicts || reconciled.removedCheckpoints) {
+        out(ctx, `sync state reconciled: ${reconciled.removedQueue} queued, ${reconciled.removedConflicts} conflicts, ${reconciled.removedCheckpoints} checkpoints retired`)
+      }
+    }
+  } catch (e: unknown) {
+    err(ctx, `warning: could not reconcile previous sync state: ${e instanceof Error ? e.message : String(e)}`)
+  }
   // systemctl only exists on the Linux frame image; dev/test machines skip the
   // restart gracefully so install-time calls are safe before the unit exists.
   if (process.platform === 'linux' && !process.env.VITEST) {
@@ -1268,8 +1412,28 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
   run('systemctl', ['stop', 'kiosk-update.service'])
   run('systemctl', ['stop', APP_SERVICE])
   run('systemctl', ['disable', APP_SERVICE])
+  // Stop the autologin session so the kiosk user can be removed, but keep
+  // getty@tty1 enabled: it is the normal primary-console login service.
   run('systemctl', ['stop', KIOSK_SERVICE])
-  run('systemctl', ['disable', KIOSK_SERVICE])
+  const cleanProfileHook = (profile: string) => {
+    try {
+      if (!fs.existsSync(profile)) return
+      const text = fs.readFileSync(profile, 'utf8')
+      const next = text
+        .split('\n')
+        .filter((line: string) => {
+          const trimmed = line.trim()
+          return trimmed !== '# Kiosk: start X + Surf on tty1'
+            && trimmed !== 'if [ "$(tty)" = /dev/tty1 ]; then exec /usr/local/bin/kiosk-xinit; fi'
+        })
+        .join('\n')
+      if (next !== text) fs.writeFileSync(profile, next)
+    } catch (e: unknown) {
+      failures.push(`clean ${profile}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  cleanProfileHook('/root/.profile')
+  cleanProfileHook('/root/.bash_profile')
   const files = [
     '/etc/systemd/system/dscos.service',
     '/etc/systemd/system/kiosk-update.service',
@@ -1281,11 +1445,17 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
     '/etc/lightdm/lightdm.conf.d/50-kiosk.conf',
     '/usr/share/xsessions/kiosk.desktop',
     '/etc/chromium/policies/managed/kiosk.json',
+    '/etc/systemd/system/getty@tty1.service.d/override.conf',
+    '/usr/local/bin/kiosk-xinit',
   ]
   for (const f of files) {
     try { fs.rmSync(f, { force: true }) } catch (e: unknown) { failures.push(`rm ${f}: ${e instanceof Error ? e.message : String(e)}`) }
   }
   run('systemctl', ['daemon-reload'])
+  // The autologin override is gone, so restarting getty brings back the
+  // regular tty1 login prompt.
+  run('systemctl', ['enable', KIOSK_SERVICE])
+  run('systemctl', ['restart', KIOSK_SERVICE])
   try { fs.rmSync('/etc/kiosk', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/etc/kiosk: ${e instanceof Error ? e.message : String(e)}`) }
   try { fs.rmSync('/usr/local/lib/kiosk', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/usr/local/lib/kiosk: ${e instanceof Error ? e.message : String(e)}`) }
   try { fs.rmSync('/var/lib/dscos-updates', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/var/lib/dscos-updates: ${e instanceof Error ? e.message : String(e)}`) }

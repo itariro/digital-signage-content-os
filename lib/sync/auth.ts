@@ -1,5 +1,6 @@
 import crypto from 'node:crypto'
 import { getDb } from '@/lib/db'
+import { getDatabaseMode } from '@/lib/db/mode'
 import { getTables } from '@/lib/db/tables'
 import { eq } from 'drizzle-orm'
 
@@ -23,6 +24,18 @@ export async function authenticateInstance(request: Request): Promise<string | n
   const secret = process.env.SYNC_SECRET
   if (secret && process.env.NODE_ENV !== 'production' && constantTimeEqual(token, secret)) {
     return 'dev-instance'
+  }
+  // Frame instance mode: the device has no local instances table. Accept its
+  // own enrolled SYNC_TOKEN when INSTANCE_ID is configured.
+  const frameToken = process.env.SYNC_TOKEN
+  const frameInstanceId = process.env.INSTANCE_ID
+  if (
+    getDatabaseMode() === 'sqlite' &&
+    frameToken &&
+    frameInstanceId &&
+    constantTimeEqual(token, frameToken)
+  ) {
+    return frameInstanceId
   }
   const db = getDb()
   const { instances } = getTables()

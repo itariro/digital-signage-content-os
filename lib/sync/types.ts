@@ -7,6 +7,7 @@ export interface SyncChange {
   operation: 'upsert' | 'delete'
   payload: unknown
   baseRevision?: number
+  queuedAt?: string
 }
 
 export interface EnqueueInput {
