@@ -308,7 +308,7 @@ export function EditorDrawer({
           </div>
         ) : null}
         <header className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-border px-3">
-          <h2 id={titleId} className="truncate text-base font-semibold tracking-tight">
+          <h2 id={titleId} className="truncate text-sm font-semibold tracking-tight">
             {title}
           </h2>
           <IconButton label={`Close ${title} panel`} onClick={onClose}>

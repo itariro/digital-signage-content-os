@@ -31,11 +31,15 @@ export function CanvasAdminPanel() {
       className="flex min-h-full flex-col gap-0 bg-background text-foreground"
     >
       <div className="sticky top-0 z-10 shrink-0 bg-background/95 backdrop-blur">
-        <TabsList variant="line" aria-label="Canvas administration sections" className="flex group-data-horizontal/tabs:h-auto w-full shrink-0 rounded-none border-b border-border">
+        <TabsList variant="line" aria-label="Canvas administration sections" className="flex h-10 w-full shrink-0 items-stretch rounded-none border-b border-border p-0 group-data-horizontal/tabs:h-10">
           {TABS.map((tab) => {
             const Icon = TAB_ICONS[tab.id]
             return (
-              <TabsTrigger key={tab.id} value={tab.id} className="min-h-12 flex-1 rounded-none">
+              <TabsTrigger
+                key={tab.id}
+                value={tab.id}
+                className="h-full flex-1 rounded-none group-data-horizontal/tabs:after:bottom-[-1px]"
+              >
                 <Icon className="size-3.5" aria-hidden />
                 {tab.label}
               </TabsTrigger>
