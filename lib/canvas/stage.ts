@@ -16,6 +16,8 @@ export function quantizeSceneTimeMs(tSinceEpochMs: number, maxFps: number): numb
   return (Math.floor((tSinceEpochMs * fps) / 1000) * 1000) / fps
 }
 
+const MAX_TIMER_DELAY_MS = 2_147_483_647
+
 export type CanvasDeadlineOptions<T> = {
   deadline: number
   syncedNow: () => number
@@ -33,6 +35,7 @@ export function scheduleCanvasDeadline<T>(options: CanvasDeadlineOptions<T>): ()
   let handle: T | null = null
   let cancelled = false
   const schedule = (delayMs: number) => {
+    const clamped = Math.min(Math.max(0, delayMs), MAX_TIMER_DELAY_MS)
     handle = options.setTimer(() => {
       if (cancelled) return
       const remaining = options.deadline - options.syncedNow()
@@ -41,7 +44,7 @@ export function scheduleCanvasDeadline<T>(options: CanvasDeadlineOptions<T>): ()
         return
       }
       options.onDue()
-    }, delayMs)
+    }, clamped)
   }
   schedule(Math.max(0, options.deadline - options.syncedNow()))
   return () => {

@@ -51,6 +51,34 @@ describe('scheduleCanvasDeadline', () => {
     vi.useRealTimers()
   })
 
+  it('clamps deadlines beyond the browser timer limit and re-arms the remainder', () => {
+    const scheduled: number[] = []
+    let callback: (() => void) | null = null
+    let now = 0
+    const deadline = 2_147_483_647 + 1_000
+    let due = 0
+    const cancel = scheduleCanvasDeadline({
+      deadline,
+      syncedNow: () => now,
+      setTimer: (cb, delayMs) => {
+        callback = cb
+        scheduled.push(delayMs)
+        return scheduled.length
+      },
+      clearTimer: () => {},
+      onDue: () => { due++ },
+    })
+
+    expect(scheduled).toEqual([2_147_483_647])
+    now = 2_147_483_647
+    callback!()
+    expect(scheduled).toEqual([2_147_483_647, 1_000])
+    now = deadline
+    callback!()
+    expect(due).toBe(1)
+    cancel()
+  })
+
   it('waits for the remaining time when the synced clock drops before the timer fires', () => {
     vi.useFakeTimers()
     let skew = 0

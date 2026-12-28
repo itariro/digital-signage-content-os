@@ -79,19 +79,18 @@ export function CanvasStage({
     sceneRef.current = initialModel.plan?.scene ?? null
     setScene(initialModel.plan?.scene ?? null)
     let handle = 0
-    let last = 0
     let frames = 0
     let windowStart = Date.now()
-    const interval = 1000 / Math.max(1, deployment.config.maxFps)
+    let lastGridTime = Number.NaN
 
-    const tick = (timestamp: number) => {
+    const tick = () => {
       handle = requestAnimationFrame(tick)
-      if (timestamp - last < interval) return
-      last = timestamp
-      frames += 1
-
       const rawT = syncedNowRef.current() - deployment.effectiveAt
       const t = rawT >= 0 ? quantizeSceneTimeMs(rawT, deployment.config.maxFps) : -1
+      if (t === lastGridTime) return
+      lastGridTime = t
+      frames += 1
+
       const plan = album && t >= 0 ? sceneAt(album, seed, t, album.crossfadeMs) : null
       const plans = album && t >= 0 ? layerRendersAt(album, seed, Math.max(0, t), geometry, slot) : []
       const key = layerChangeKey(plans)

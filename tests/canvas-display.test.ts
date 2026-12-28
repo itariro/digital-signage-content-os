@@ -65,6 +65,9 @@ describe('frame display canvas takeover', () => {
   it('drives every frame from the shared frame grid', () => {
     expect(stage).toContain('quantizeSceneTimeMs(')
     expect(stage).toContain('syncedNowRef.current()')
+    expect(stage).toContain('lastGridTime')
+    expect(stage).toContain('if (t === lastGridTime) return')
+    expect(stage).not.toContain('timestamp - last')
     expect(stage).not.toContain('clockRef')
     expect(overlay).toContain('syncedNow')
   })
