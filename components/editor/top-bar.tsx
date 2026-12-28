@@ -1,13 +1,13 @@
 'use client'
 
 import { Download, Frame, Loader2, Moon, Play, Redo2, Sun, Undo2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
 import type { EditorApi } from '@/hooks/use-editor'
+import { useEditorTheme } from '@/hooks/use-editor-theme'
 import { EditorButton, IconButton } from './controls'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { APP_VERSION } from '@/lib/version'
-import { resolveEditorTheme, saveEditorThemePreference } from '@/lib/editor-theme'
+import { saveEditorThemePreference } from '@/lib/editor-theme'
 import { FrameSwitcher } from './frame-switcher'
 import { Show, SignInButton, SignUpButton, UserButton } from '@clerk/nextjs'
 import { toast } from 'sonner'
@@ -24,35 +24,12 @@ type TopBarProps = {
 }
 
 export function ThemeToggle() {
-  const [isDark, setIsDark] = useState(false)
-  const hasExplicitPreference = useRef(false)
-
-  useEffect(() => {
-    const root = document.documentElement
-    const systemPreference = window.matchMedia('(prefers-color-scheme: dark)')
-    const savedPreference = root.classList.contains('light')
-      ? 'light'
-      : root.classList.contains('dark')
-        ? 'dark'
-        : null
-
-    hasExplicitPreference.current = savedPreference !== null
-    setIsDark(resolveEditorTheme(savedPreference, systemPreference.matches) === 'dark')
-
-    function handleSystemPreferenceChange(event: MediaQueryListEvent) {
-      if (!hasExplicitPreference.current) setIsDark(event.matches)
-    }
-
-    systemPreference.addEventListener('change', handleSystemPreferenceChange)
-    return () => systemPreference.removeEventListener('change', handleSystemPreferenceChange)
-  }, [])
+  const isDark = useEditorTheme() === 'dark'
 
   function toggleTheme() {
     const nextIsDark = !isDark
-    hasExplicitPreference.current = true
     document.documentElement.classList.toggle('dark', nextIsDark)
     document.documentElement.classList.toggle('light', !nextIsDark)
-    setIsDark(nextIsDark)
 
     const result = saveEditorThemePreference(() => window.localStorage, nextIsDark ? 'dark' : 'light')
     if (!result.ok) toast.error('Could not save theme preference')

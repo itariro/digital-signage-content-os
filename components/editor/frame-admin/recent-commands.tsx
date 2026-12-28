@@ -231,7 +231,7 @@ export function RecentCommands({
                             </Button>
                           )}
                         />
-                        <DropdownMenuContent align="end" className="frame-console w-48">
+                        <DropdownMenuContent align="end" className="w-48">
                           <div className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                             {label}
                           </div>

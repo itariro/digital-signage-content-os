@@ -43,7 +43,7 @@ export function FrameAdminPanel() {
   const meta = SUB_VIEWS[view]
 
   return (
-    <div className="frame-console flex h-full min-h-0 flex-col bg-background text-foreground">
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
       <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
         <Button
           type="button"

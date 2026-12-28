@@ -173,7 +173,7 @@ export function FrameFleetSidebar({
   return (
     <aside
       aria-label="Enrolled frames"
-      className="flex w-full shrink-0 flex-col border-b border-border bg-console-sidebar lg:h-full lg:min-h-0 lg:w-72 lg:border-b-0 lg:border-r xl:w-80"
+      className="flex w-full shrink-0 flex-col border-b border-border bg-sidebar lg:h-full lg:min-h-0 lg:w-72 lg:border-b-0 lg:border-r xl:w-80"
     >
       <div className="shrink-0 space-y-2.5 border-b border-border px-3 py-3">
         <div className="flex items-center justify-between gap-2">
@@ -200,7 +200,7 @@ export function FrameFleetSidebar({
                 </Button>
               )}
             />
-            <DropdownMenuContent align="end" className="frame-console w-56">
+            <DropdownMenuContent align="end" className="w-56">
               <div className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
                 Administration
               </div>

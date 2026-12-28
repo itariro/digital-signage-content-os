@@ -126,7 +126,7 @@ export function FrameAdminDashboard({
   }, [state, selectedId, selectFrame])
 
   return (
-    <div className="frame-console flex h-full min-h-0 flex-col bg-background text-foreground lg:flex-row">
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground lg:flex-row">
       <FrameFleetSidebar
         state={state}
         selectedId={selectedId}

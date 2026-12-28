@@ -115,7 +115,7 @@ export function FrameCommandToolbar({
             </Button>
           )}
         />
-        <DropdownMenuContent align="start" className="frame-console w-52">
+        <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuItem
             disabled={busy('app_diagnostics')}
             onClick={() => trigger('app_diagnostics', { fix: false })}
@@ -202,7 +202,7 @@ export function FrameCommandToolbar({
             </Button>
           )}
         />
-        <DropdownMenuContent align="start" className="frame-console w-52">
+        <DropdownMenuContent align="start" className="w-52">
           <DropdownMenuItem
             disabled={!updateAvailable || busy('app_update_apply')}
             onClick={() => trigger('app_update_apply')}
@@ -251,7 +251,7 @@ export function FrameCommandToolbar({
       </div>
 
       <AlertDialog open={confirming !== null} onOpenChange={(open) => { if (!open) setConfirming(null) }}>
-        <AlertDialogContent className="frame-console">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{confirmation?.title ?? 'Confirm action'}</AlertDialogTitle>
             <AlertDialogDescription>{confirmation?.description}</AlertDialogDescription>

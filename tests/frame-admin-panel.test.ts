@@ -18,6 +18,7 @@ const useFleetSource = read('components/editor/frame-admin/use-fleet.ts')
 const framesSource = read('components/editor/frame-admin/frames-tab.tsx')
 const conflictsSource = read('components/editor/frame-admin/conflicts-tab.tsx')
 const auditSource = read('components/editor/frame-admin/audit-tab.tsx')
+const styles = read('app/globals.css')
 
 describe('frame administration panel', () => {
   it('replaces the tab interface with the unified fleet dashboard and keeps admin views reachable', () => {
@@ -36,8 +37,20 @@ describe('frame administration panel', () => {
 
   it('mounts the panel only while the authorized drawer is active and gives it a wide resizable drawer', () => {
     expect(editorSource).toContain("{canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}")
-    expect(editorSource).toContain("className={activeDrawer === 'frames' ? 'frame-console' : undefined}")
+    expect(editorSource).not.toContain('frame-console')
     expect(editorSource).toMatch(/frames: \{ size: 'full', minWidth: 720, maxWidth: '100%', resizable: true \}/)
+  })
+
+  it('follows the console light/dark display mode instead of forcing a dark palette', () => {
+    expect(styles).not.toContain('.frame-console')
+    expect(styles).not.toContain('--console-')
+    expect(styles).toContain('--color-sidebar: var(--sidebar)')
+    expect(styles).toMatch(/\.dark\s*\{[^}]*--background:/)
+    for (const source of [panelSource, dashboardSource, sidebarSource, toolbarSource, commandsSource]) {
+      expect(source).not.toContain('frame-console')
+    }
+    expect(sidebarSource).toContain('bg-sidebar')
+    expect(sidebarSource).not.toContain('bg-console-sidebar')
   })
 
   it('builds the enrolled-frame sidebar from real fleet data with filters and selection', () => {

@@ -16,6 +16,7 @@ import { googleFontHref } from '@/lib/fonts'
 import { BUILTIN_COMBOS, createWidget, getDefinition, instantiateGroup, normalizeGroup } from '@/lib/widgets'
 import { BUILTIN_STICKERS, createStickerWidget } from '@/lib/text-stickers'
 import { useEditor } from '@/hooks/use-editor'
+import { useEditorTheme } from '@/hooks/use-editor-theme'
 import { useFrameStore, useWeather } from '@/hooks/use-frame-store'
 import { useNow } from '@/hooks/use-now'
 import { Canvas, type DropPayload, type Overlay } from './canvas'
@@ -89,6 +90,7 @@ export function Editor({
 }) {
   const { store, call } = useFrameStore(initialStore, frameId)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
+  const theme = useEditorTheme()
   const { state, dirty } = editor
   const now = useNow()
   const weather = useWeather(state.settings)
@@ -576,7 +578,6 @@ export function Editor({
               onClose={closeDrawer}
               config={activeDrawer ? DRAWER_CONFIGS[activeDrawer] : undefined}
               drawerKey={activeDrawer ?? undefined}
-              className={activeDrawer === 'frames' ? 'frame-console' : undefined}
             >
                 {canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}
                 {canManageFrames && !singleFrame && activeDrawer === 'canvas' && <CanvasAdminPanel />}
@@ -644,7 +645,7 @@ export function Editor({
           onClose={() => setPreviewOpen(false)}
         />
       )}
-      <Toaster theme="dark" position="bottom-center" toastOptions={{ className: 'font-sans' }} />
+      <Toaster theme={theme} position="bottom-center" toastOptions={{ className: 'font-sans' }} />
       </NotificationProvider>
     </LiveDataContext>
   )
