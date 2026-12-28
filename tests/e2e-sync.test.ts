@@ -69,6 +69,39 @@ describe('e2e sync ownership', () => {
     expect(a.data.v).toBe(1)
   })
 
+  it('preserves queuedAt through push validation so same-base conflicts keep the newer edit', async () => {
+    const { db, tables } = await freshDb()
+    await db.update(tables.frameDocuments)
+      .set({ data: { v: 'console' }, revision: 3, updatedAt: new Date() })
+      .where(eq(tables.frameDocuments.identifier, 'inst-a'))
+    const { POST } = await import('@/app/api/sync/push/route')
+    const push = async (key: string, payload: unknown, queuedAt: string) => {
+      const res = await POST(await pushRequest('a', {
+        apiVersion: API_VERSION,
+        changes: [{
+          idempotencyKey: key,
+          entityType: 'frame_document',
+          entityId: 'inst-a',
+          operation: 'upsert',
+          payload,
+          baseRevision: 1,
+          queuedAt,
+        }],
+      }))
+      expect(res.status).toBe(200)
+      return res.json()
+    }
+
+    const older = await push('k-old', { v: 'older' }, '2026-12-28T00:00:01.000Z')
+    expect(older.conflicts.length).toBe(1)
+    const newer = await push('k-new', { v: 'newer' }, '2026-12-28T00:00:02.000Z')
+    expect(newer.conflicts.length).toBe(1)
+
+    const rows = await db.select().from(tables.syncConflicts)
+    expect(rows.length).toBe(1)
+    expect(rows[0].localPayload).toEqual({ v: 'newer' })
+  })
+
   it('instance B cannot push to A frame document — rejected and doc untouched', async () => {
     const { db, tables } = await freshDb()
     const { POST } = await import('@/app/api/sync/push/route')
