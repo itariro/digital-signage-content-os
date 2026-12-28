@@ -1,4 +1,5 @@
 import { runSyncCycle, type SyncConfig } from '@/lib/sync/client'
+import type { CanvasState } from '@/lib/types'
 import { getCanvasState } from './state-store'
 
 export type CanvasPollEnv = {
@@ -55,10 +56,14 @@ function backoffMs(failures: number, random: () => number): number {
   return withJitter(BACKOFF_MS[Math.min(failures, BACKOFF_MS.length) - 1], random)
 }
 
+export function canvasStateNeedsActivePoll(state: CanvasState | null | undefined): boolean {
+  return Boolean(state && (state.active || state.pending || state.identify))
+}
+
 async function stateIsActive(instanceId: string): Promise<boolean> {
   try {
     const row = await getCanvasState(instanceId)
-    return Boolean(row?.data?.active || row?.data?.identify)
+    return canvasStateNeedsActivePoll(row?.data)
   } catch {
     return false
   }
