@@ -4,6 +4,7 @@ import useSWR from 'swr'
 import {
   STATUS_POLL_MS,
   canvasProblems,
+  isSlotReporting,
   type CanvasStatusRow,
 } from '@/lib/canvas/problems'
 import { Alert, AlertDescription } from '@/components/ui/alert'
@@ -113,6 +114,7 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
     )
   }
 
+  const reportingCount = data.rows.filter((row) => isSlotReporting(row, now, STATUS_POLL_MS)).length
   const problemCount = data.rows.filter((row) => canvasProblems(row, now, STATUS_POLL_MS).length > 0).length
   const pollSeconds = Math.max(1, Math.round(STATUS_POLL_MS / 1000))
 
@@ -125,7 +127,7 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
         </div>
         <div className={SUMMARY_CLASS}>
           <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Slots reporting</dt>
-          <dd className="mt-1 font-mono text-lg font-semibold leading-none tabular-nums text-foreground">{data.rows.length}</dd>
+          <dd className="mt-1 font-mono text-lg font-semibold leading-none tabular-nums text-foreground">{reportingCount}</dd>
         </div>
         <div className={SUMMARY_CLASS}>
           <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">With problems</dt>

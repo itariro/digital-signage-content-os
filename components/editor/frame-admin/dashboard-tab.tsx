@@ -110,7 +110,9 @@ export function DashboardTab({
         setState({ status: 'loaded', data: body })
         const telemetry = body.telemetry
         if (telemetry) {
-          const stamp = `${telemetry.reportedAt}|${telemetry.updatedAt}`
+          // Hardware readings only change with a frame report; updatedAt also
+          // moves when a command mirrors metadata, which is not a new reading.
+          const stamp = telemetry.reportedAt
           if (lastTelemetryStampRef.current !== stamp) {
             lastTelemetryStampRef.current = stamp
             setHistory((prev) =>

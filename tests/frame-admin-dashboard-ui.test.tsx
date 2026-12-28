@@ -221,6 +221,37 @@ describe('DashboardTab', () => {
     expect(screen.getByRole('img', { name: /CPU trend from 2 readings/ })).toBeTruthy()
   })
 
+  it('ignores updatedAt-only telemetry changes after an update check mirrors metadata', async () => {
+    const reportedAt = '2026-12-29T10:00:00.000Z'
+    let updatedAt = '2026-12-29T10:00:00.000Z'
+    const telemetry = () => ({
+      reportedAt,
+      updatedAt,
+      uptimeSeconds: 600,
+      appUptimeSeconds: 300,
+      appStatus: 'healthy' as const,
+      systemStatus: 'healthy' as const,
+      cpuUsagePct: 20,
+      memoryUsedBytes: 1024,
+      memoryTotalBytes: 2048,
+      storageUsedBytes: 1024,
+      storageTotalBytes: 2048,
+      updateAvailable: true,
+      latestVersion: '0.11.0',
+    })
+    globalThis.fetch = vi.fn(async () => Response.json({ ...baseData, telemetry: telemetry() })) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(screen.queryByRole('img', { name: /CPU trend/ })).toBeNull()
+
+    updatedAt = '2026-12-29T10:01:00.000Z'
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    updatedAt = '2026-12-29T10:02:00.000Z'
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000) })
+    expect(screen.queryByRole('img', { name: /CPU trend/ })).toBeNull()
+  })
+
   it('asks for confirmation before applying or rolling back an update', async () => {
     const data: InstanceDashboardData = {
       ...baseData,

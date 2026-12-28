@@ -46,6 +46,11 @@ export type CanvasStatusRow = {
 const TARGET_RATIO = 9 / 16
 const RATIO_TOLERANCE = TARGET_RATIO * 0.01
 const CLOCK_UNCERTAINTY_LIMIT_MS = 50
+const STALE_REPORT_POLLS = 3
+
+export function isSlotReporting(row: CanvasStatusRow, nowMs: number, pollMs: number): boolean {
+  return row.reportedAtMs !== null && nowMs - row.reportedAtMs <= STALE_REPORT_POLLS * pollMs
+}
 
 export function canvasProblems(row: CanvasStatusRow, nowMs: number, pollMs: number): CanvasProblem[] {
   const problems: CanvasProblem[] = []
@@ -54,7 +59,7 @@ export function canvasProblems(row: CanvasStatusRow, nowMs: number, pollMs: numb
 
   if (row.reportedAtMs === null) {
     problems.push('No report yet')
-  } else if (nowMs - row.reportedAtMs > 3 * pollMs) {
+  } else if (!isSlotReporting(row, nowMs, pollMs)) {
     problems.push('Offline')
   }
 
