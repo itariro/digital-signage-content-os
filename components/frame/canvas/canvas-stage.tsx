@@ -95,9 +95,14 @@ export function CanvasStage({
       const plans = album && t >= 0 ? layerRendersAt(album, seed, Math.max(0, t), geometry, slot) : []
       const key = layerChangeKey(plans)
 
-      if (plan && plan.scene.id !== sceneRef.current?.id) {
-        sceneRef.current = plan.scene
-        setScene(plan.scene)
+      if (plan) {
+        if (plan.scene.id !== sceneRef.current?.id) {
+          sceneRef.current = plan.scene
+          setScene(plan.scene)
+        }
+      } else if (sceneRef.current !== null) {
+        sceneRef.current = null
+        setScene(null)
       }
       if (key !== layerKeyRef.current) {
         layerKeyRef.current = key

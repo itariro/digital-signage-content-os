@@ -75,6 +75,19 @@ describe('GET /api/sync/time', () => {
     expect(bad.status).toBe(401)
   })
 
+  it('rate limits rejected credentials before repeating registry lookups', async () => {
+    const { __resetLimits } = await import('@/lib/rate-limit')
+    __resetLimits()
+    const { GET } = await import('@/app/api/sync/time/route')
+    const request = () => new NextRequest('http://localhost/api/sync/time', {
+      headers: { Authorization: 'Bearer wrong-token' },
+    })
+    for (let i = 0; i < 600; i++) {
+      expect((await GET(request())).status).toBe(401)
+    }
+    expect((await GET(request())).status).toBe(429)
+  })
+
   it('keeps probe rate-limit buckets separate per instance', async () => {
     const { __resetLimits } = await import('@/lib/rate-limit')
     __resetLimits()

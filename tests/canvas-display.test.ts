@@ -72,6 +72,11 @@ describe('frame display canvas takeover', () => {
     expect(overlay).toContain('syncedNow')
   })
 
+  it('clears the scene when playback returns to pre-roll', () => {
+    expect(stage).toContain('sceneRef.current = null')
+    expect(stage).toContain('setScene(null)')
+  })
+
   it('uses the shared deadline scheduler for identify expiry', () => {
     expect(overlay).toContain('scheduleCanvasDeadline(')
     expect(overlay).not.toContain('setInterval')

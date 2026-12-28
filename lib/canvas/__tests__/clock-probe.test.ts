@@ -43,21 +43,19 @@ describe('probeConsoleClock', () => {
     expect(sample).toEqual({ at: 500, rttMs: 200, offsetMs: 500 })
   })
 
-  it('falls back to the public time route when an older console lacks the sync route', async () => {
+  it('does not fall back to public time when an older console lacks the sync route', async () => {
     const calls: string[] = []
     const fetchImpl = (async (input: RequestInfo | URL) => {
       calls.push(String(input))
-      if (calls.length === 1) return new Response('', { status: 404 })
-      return new Response(JSON.stringify({ t: 1_000 }), { status: 200 })
+      return new Response('', { status: 404 })
     }) as typeof fetch
-    const ticks = [0, 100, 600]
     const sample = await probeConsoleClock('http://console.test', {
       token: 'device-token',
       fetchImpl,
-      now: () => ticks.shift()!,
+      now: () => 0,
     })
-    expect(calls).toEqual(['http://console.test/api/sync/time', 'http://console.test/api/time'])
-    expect(sample).toEqual({ at: 600, rttMs: 500, offsetMs: 650 })
+    expect(calls).toEqual(['http://console.test/api/sync/time'])
+    expect(sample).toBeNull()
   })
 
   it('falls back to the legacy time field and returns null on failure', async () => {

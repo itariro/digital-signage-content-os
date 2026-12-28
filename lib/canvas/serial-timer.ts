@@ -38,20 +38,22 @@ export function createSerialTimer(): SerialTimer {
       if (token !== generation) return
       timer = null
       runningToken = token
+      const finish = () => {
+        if (runningToken === token) runningToken = null
+      }
       let nextDelay: number | null = null
       try {
         nextDelay = await run()
+        if (token !== generation) return finish()
         failures = 0
       } catch (error: unknown) {
+        if (token !== generation) return finish()
         failures += 1
         options.onError?.(error)
         nextDelay = options.errorDelayMs ? options.errorDelayMs(failures) : null
       }
-      if (token !== generation) {
-        if (runningToken === token) runningToken = null
-        return
-      }
-      if (runningToken === token) runningToken = null
+      if (token !== generation) return finish()
+      finish()
       if (nextDelay === null) return
       timer = setTimeout(tick, nextDelay)
     }

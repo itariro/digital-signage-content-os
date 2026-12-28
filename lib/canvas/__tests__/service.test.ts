@@ -547,6 +547,46 @@ describe('releaseCanvas and identifyCanvas', () => {
     }
   })
 
+  it('keeps a departing member cutoff from shortening the delivery lead for retained members', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => {
+      const layout = s.layouts.find((entry) => entry.id === layoutId)
+      if (layout?.canvas) layout.canvas.slots = layout.canvas.slots.filter((slot) => slot.frameId !== 'fc')
+    }, 'canvas-library')
+    const second = await deployCanvas({ layoutId, actor: 'op', leadMs: 15_000 })
+    if (!second.ok) throw new Error(second.error)
+
+    const departingCutoff = Date.now() + 5_000
+    const removed = await getCanvasState('fc')
+    if (!removed?.data.active) throw new Error('missing departing active deployment')
+    await putCanvasState('fc', {
+      ...removed.data,
+      active: { ...removed.data.active, releaseAt: departingCutoff },
+    })
+
+    const releaseStarted = Date.now()
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBeGreaterThanOrEqual(releaseStarted + 14_000)
+    for (const id of ['fa', 'fb']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
+      expect(row?.data.pending).toBeNull()
+    }
+    const departing = await getCanvasState('fc')
+    expect(departing?.data.active?.releaseAt).toBe(departingCutoff)
+  })
+
   it('identifies a draft canvas and clears identification with zero seconds', async () => {
     const { layoutId } = await seed()
     const started = await identifyCanvas({ layoutId, seconds: 10, actor: 'op' })

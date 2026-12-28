@@ -363,8 +363,9 @@ async function releaseCanvasNow(input: {
   )
   const chosenLead = leadMs(input.leadMs, affected.map(() => true))
   let releaseAt = now + chosenLead
+  const assignedFrames = new Set(loaded.config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
   for (const row of affected) {
-    if (!enrolled.has(row.instanceId)) continue
+    if (!enrolled.has(row.instanceId) || !assignedFrames.has(row.instanceId)) continue
     const pendingLive = row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now
       ? row.data.pending
       : null
