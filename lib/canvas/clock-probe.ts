@@ -1,5 +1,6 @@
 import { sampleFrom, sampleFromExchange, type ClockSample } from './clock'
 import { recordClockSample } from './clock-service'
+import { createSerialTimer } from './serial-timer'
 
 export const CLOCK_PROBE_INTERVAL_MS = 2_000
 export const CLOCK_PROBE_TIMEOUT_MS = 3_000
@@ -60,13 +61,9 @@ export async function probeConsoleClock(endpoint: string, options: ClockProbeOpt
   return (await probe('/api/time')).sample
 }
 
-let timer: ReturnType<typeof setTimeout> | null = null
-let runningToken: number | null = null
-let generation = 0
+const probeTimer = createSerialTimer()
 
 export function startClockProbe(config: { endpoint: string; token?: string }, options: ClockProbeTimerOptions = {}): void {
-  if (timer !== null || runningToken !== null) return
-  const token = generation
   const intervalMs = Math.max(1, options.intervalMs ?? CLOCK_PROBE_INTERVAL_MS)
   const record = options.record ?? recordClockSample
   const probeOptions: ClockProbeOptions = {
@@ -76,33 +73,18 @@ export function startClockProbe(config: { endpoint: string; token?: string }, op
     token: options.token ?? config.token,
   }
 
-  const tick = async () => {
-    if (token !== generation) return
-    timer = null
-    runningToken = token
+  probeTimer.start(async () => {
     let sample: ClockSample | null = null
     try {
       sample = await probeConsoleClock(config.endpoint, probeOptions)
     } catch {
       sample = null
     }
-    if (token !== generation) {
-      if (runningToken === token) runningToken = null
-      return
-    }
     record(sample)
-    if (runningToken === token) runningToken = null
-    timer = setTimeout(tick, intervalMs)
-  }
-
-  timer = setTimeout(tick, 0)
+    return intervalMs
+  })
 }
 
 export function stopClockProbe(): void {
-  generation += 1
-  if (timer !== null) {
-    clearTimeout(timer)
-    timer = null
-  }
-  runningToken = null
+  probeTimer.stop()
 }
