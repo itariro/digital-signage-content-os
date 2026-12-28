@@ -1196,28 +1196,55 @@ find_esbuild() {
     return 1
 }
 
+# Swap a freshly compiled CLI into place without losing the previous build.
+# Called from conditional contexts where Bash errexit is disabled, so every
+# step has to check its own status. On failure the previous build is put back
+# and a non-zero status aborts the deployment before the old tree is removed.
+publish_kiosk_build() {
+    local tmp=$1
+    local target=/usr/local/lib/kiosk/build
+    local prev=/usr/local/lib/kiosk/.build.prev
+    rm -rf "$prev" || { rm -rf "$tmp"; return 1; }
+    if [[ -d "$target" ]]; then
+        if ! mv "$target" "$prev"; then
+            rm -rf "$tmp"
+            return 1
+        fi
+    fi
+    if ! chmod 0755 "$tmp"; then
+        [[ -d "$prev" ]] && mv "$prev" "$target"
+        rm -rf "$tmp"
+        return 1
+    fi
+    if ! mv "$tmp" "$target"; then
+        [[ -d "$prev" ]] && mv "$prev" "$target"
+        rm -rf "$tmp"
+        return 1
+    fi
+    rm -rf "$prev" || true
+    return 0
+}
+
 build_kiosk_cli() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
     local tsc="${app_dir}/node_modules/.bin/tsc"
     local prebuilt="${app_dir}/lib/kiosk/cli-build"
-    install -d -m 0755 /usr/local/lib/kiosk
+    install -d -m 0755 /usr/local/lib/kiosk || return 1
     if [[ -f "${prebuilt}/kiosk/cli.js" ]]; then
         local tmp
-        tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
-        if cp -a "${prebuilt}/." "$tmp/"; then
-            rm -rf /usr/local/lib/kiosk/.build.prev
-            [[ -d /usr/local/lib/kiosk/build ]] && mv /usr/local/lib/kiosk/build /usr/local/lib/kiosk/.build.prev
-            chmod 0755 "$tmp"
-            mv "$tmp" /usr/local/lib/kiosk/build
-            rm -rf /usr/local/lib/kiosk/.build.prev
-        else
+        tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 1
+        if ! cp -a "${prebuilt}/." "$tmp/"; then
             rm -rf "$tmp"
+            return 1
         fi
+        publish_kiosk_build "$tmp" || return 1
         return 0
     fi
     # Bundle with esbuild so @/ imports resolve and the CLI is one file. The
     # plain tsc entry path cannot follow tsconfig path aliases and leaves
-    # require("@/lib/...") calls that fail at runtime.
+    # require("@/lib/...") calls that fail at runtime. Bundle zod as well:
+    # standalone node_modules does not expose a top-level zod package, so an
+    # external require("zod") breaks `kiosk enroll` on a frame.
     local esbuild tmp
     esbuild=$(find_esbuild "$app_dir" || true)
     if [[ -n $esbuild && -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
@@ -1230,7 +1257,10 @@ build_kiosk_cli() {
             --target=node24
             --format=cjs
             "--outfile=${tmp}/kiosk/cli.js"
-            --packages=external
+            --external:better-sqlite3
+            --external:drizzle-orm
+            "--external:drizzle-orm/*"
+            --external:pg
             "--alias:@=${app_dir}"
         )
         if [[ -f "${app_dir}/tsconfig.json" ]]; then
@@ -1240,11 +1270,7 @@ build_kiosk_cli() {
             rm -rf "$tmp"
             return 0
         fi
-        rm -rf /usr/local/lib/kiosk/.build.prev
-        [[ -d /usr/local/lib/kiosk/build ]] && mv /usr/local/lib/kiosk/build /usr/local/lib/kiosk/.build.prev
-        chmod 0755 "$tmp"
-        mv "$tmp" /usr/local/lib/kiosk/build
-        rm -rf /usr/local/lib/kiosk/.build.prev
+        publish_kiosk_build "$tmp" || return 1
         return 0
     fi
     if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
@@ -1252,7 +1278,7 @@ build_kiosk_cli() {
         # instead of deleting the working management command.
         return 0
     fi
-    tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
+    tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 1
     if ! ( cd "$app_dir" && "$tsc" lib/kiosk/cli.ts \
         --outDir "$tmp" \
         --module commonjs --target es2022 \
@@ -1263,11 +1289,7 @@ build_kiosk_cli() {
         rm -rf "$tmp"
         return 0
     fi
-    rm -rf /usr/local/lib/kiosk/.build.prev
-    [[ -d /usr/local/lib/kiosk/build ]] && mv /usr/local/lib/kiosk/build /usr/local/lib/kiosk/.build.prev
-    chmod 0755 "$tmp"
-    mv "$tmp" /usr/local/lib/kiosk/build
-    rm -rf /usr/local/lib/kiosk/.build.prev
+    publish_kiosk_build "$tmp" || return 1
 }
 
 t_install_cli() {
@@ -1531,28 +1553,40 @@ t_prepare_standalone() {
         return 1
     fi
     if [[ -d "${app_dir}/.next/static" ]]; then
-        rm -rf "${standalone}/.next/static"
-        mkdir -p "${standalone}/.next"
-        cp -a "${app_dir}/.next/static" "${standalone}/.next/static"
+        rm -rf "${standalone}/.next/static" || return 1
+        mkdir -p "${standalone}/.next" || return 1
+        cp -a "${app_dir}/.next/static" "${standalone}/.next/static" || {
+            echo "could not copy .next/static into standalone runtime" >&2
+            return 1
+        }
     fi
     if [[ -d "${app_dir}/public" ]]; then
-        rm -rf "${standalone}/public"
-        cp -a "${app_dir}/public" "${standalone}/public"
+        rm -rf "${standalone}/public" || return 1
+        cp -a "${app_dir}/public" "${standalone}/public" || {
+            echo "could not copy public into standalone runtime" >&2
+            return 1
+        }
     fi
     if [[ -d "${app_dir}/drizzle" ]]; then
-        rm -rf "${standalone}/drizzle"
-        cp -a "${app_dir}/drizzle" "${standalone}/drizzle"
+        rm -rf "${standalone}/drizzle" || return 1
+        cp -a "${app_dir}/drizzle" "${standalone}/drizzle" || {
+            echo "could not copy drizzle into standalone runtime" >&2
+            return 1
+        }
     fi
     [[ -f "${standalone}/drizzle/sqlite/0000_init.sql" ]] || {
         echo "standalone runtime is missing drizzle/sqlite/0000_init.sql" >&2
         return 1
     }
-    mkdir -p "${standalone}/.next/cache"
+    mkdir -p "${standalone}/.next/cache" || return 1
     local nm="${standalone}/node_modules"
-    mkdir -p "$nm"
+    mkdir -p "$nm" || return 1
     if [[ ! -d "${nm}/drizzle-orm" ]]; then
         if [[ -e "${app_dir}/node_modules/drizzle-orm" ]]; then
-            cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm"
+            cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm" || {
+                echo "could not copy drizzle-orm into standalone node_modules" >&2
+                return 1
+            }
         else
             echo "drizzle-orm missing from app node_modules" >&2
             return 1
@@ -1564,15 +1598,15 @@ t_prepare_standalone() {
         if [[ -n "$candidate" ]]; then
             rel=${candidate%/package.json}
             rel=${rel#"${nm}/"}
-            ln -sfn "$rel" "${nm}/better-sqlite3"
+            ln -sfn "$rel" "${nm}/better-sqlite3" || return 1
         else
             echo "better-sqlite3 missing from standalone node_modules" >&2
             return 1
         fi
     fi
     chown -R kiosk:kiosk "${standalone}/.next/cache" 2>/dev/null || true
-    rm -rf "${app_dir}/node_modules"
-    ln -s .next/standalone/node_modules "${app_dir}/node_modules"
+    rm -rf "${app_dir}/node_modules" || return 1
+    ln -s .next/standalone/node_modules "${app_dir}/node_modules" || return 1
 }
 
 # A chromium-born frame that updates to the surf runtime has no surf
@@ -1810,12 +1844,14 @@ t_activate_getty() {
     systemctl stop lightdm 2>/dev/null || true
     systemctl disable lightdm 2>/dev/null || true
     enable_runtime_unit getty@tty1.service enable getty@tty1.service
-    if ! systemctl start getty@tty1.service 2>/dev/null; then
+    # Restart, not start: an existing tty1 getty prompt keeps running after
+    # daemon-reload and would never pick up the new autologin override.
+    if ! systemctl restart getty@tty1.service 2>/dev/null; then
         if (( UPDATE_RUNTIME )); then
-            echo "error: could not start getty@tty1" >&2
+            echo "error: could not restart getty@tty1" >&2
             return 1
         fi
-        echo "warning: could not start getty@tty1" >&2
+        echo "warning: could not restart getty@tty1" >&2
     fi
 }
 
@@ -2005,7 +2041,7 @@ if (( BUILD_CLI )); then
     # Rebuild only the compiled CLI. The update flow calls this after an
     # app switch (and on rollback) so `kiosk` runs the CLI that matches
     # the active app.
-    build_kiosk_cli
+    build_kiosk_cli || exit 1
     exit 0
 fi
 

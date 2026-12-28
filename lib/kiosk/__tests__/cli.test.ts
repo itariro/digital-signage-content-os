@@ -97,6 +97,19 @@ describe('cli', () => {
     }
   })
 
+  it('uninstall restores the standard tty1 login prompt without disabling getty', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'cli.ts'), 'utf8')
+    const start = source.indexOf('async function cmdUninstall')
+    const end = source.indexOf('function formatStorageReport')
+    expect(start).toBeGreaterThan(-1)
+    const body = source.slice(start, end)
+    expect(body).not.toContain("['disable', KIOSK_SERVICE]")
+    expect(body).toContain("run('systemctl', ['stop', KIOSK_SERVICE])")
+    expect(body).toContain("run('systemctl', ['enable', KIOSK_SERVICE])")
+    expect(body).toContain("run('systemctl', ['restart', KIOSK_SERVICE])")
+    expect(body.indexOf("['restart', KIOSK_SERVICE]")).toBeGreaterThan(body.indexOf("['daemon-reload']"))
+  })
+
   it('reset requires --yes', async () => {
     const r = await runCli(['reset'])
     expect(r.exitCode).toBe(2)

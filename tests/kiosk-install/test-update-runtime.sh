@@ -13,7 +13,7 @@ printf '%s\n' "$UPD" | grep -q 't_write_standby_timers' || bad "UPDATE_RUNTIME b
 printf '%s\n' "$UPD" | grep -q 't_activate_getty' || bad "UPDATE_RUNTIME does not activate the replacement getty session"
 ACTIVATE_GETTY=$(sed -n '/^t_activate_getty()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$ACTIVATE_GETTY" | grep -q 'enable_runtime_unit getty@tty1.service' || bad "t_activate_getty does not enable getty@tty1"
-printf '%s\n' "$ACTIVATE_GETTY" | grep -q 'systemctl start getty@tty1.service' || bad "t_activate_getty does not start getty@tty1"
+printf '%s\n' "$ACTIVATE_GETTY" | grep -q 'systemctl restart getty@tty1.service' || bad "t_activate_getty does not restart getty@tty1"
 # Legacy package/config cleanup is deferred until the update commits.
 PURGE_UPDATE=$(sed -n '/^t_purge_legacy()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$PURGE_UPDATE" | grep -q 'if (( UPDATE_RUNTIME )); then' || bad "t_purge_legacy does not defer cleanup during UPDATE_RUNTIME"

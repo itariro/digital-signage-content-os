@@ -1400,8 +1400,9 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
   run('systemctl', ['stop', 'kiosk-update.service'])
   run('systemctl', ['stop', APP_SERVICE])
   run('systemctl', ['disable', APP_SERVICE])
+  // Stop the autologin session so the kiosk user can be removed, but keep
+  // getty@tty1 enabled: it is the normal primary-console login service.
   run('systemctl', ['stop', KIOSK_SERVICE])
-  run('systemctl', ['disable', KIOSK_SERVICE])
   const files = [
     '/etc/systemd/system/dscos.service',
     '/etc/systemd/system/kiosk-update.service',
@@ -1419,6 +1420,10 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
     try { fs.rmSync(f, { force: true }) } catch (e: unknown) { failures.push(`rm ${f}: ${e instanceof Error ? e.message : String(e)}`) }
   }
   run('systemctl', ['daemon-reload'])
+  // The autologin override is gone, so restarting getty brings back the
+  // regular tty1 login prompt.
+  run('systemctl', ['enable', KIOSK_SERVICE])
+  run('systemctl', ['restart', KIOSK_SERVICE])
   try { fs.rmSync('/etc/kiosk', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/etc/kiosk: ${e instanceof Error ? e.message : String(e)}`) }
   try { fs.rmSync('/usr/local/lib/kiosk', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/usr/local/lib/kiosk: ${e instanceof Error ? e.message : String(e)}`) }
   try { fs.rmSync('/var/lib/dscos-updates', { recursive: true, force: true }) } catch (e: unknown) { failures.push(`/var/lib/dscos-updates: ${e instanceof Error ? e.message : String(e)}`) }

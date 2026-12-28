@@ -1,4 +1,5 @@
 import { getDatabaseMode } from '@/lib/db/mode'
+import { isPairedForSync } from '@/lib/sync/ids'
 
 async function checkIntegrity(): Promise<boolean> {
   try {
@@ -56,15 +57,17 @@ export async function initInstance() {
   const { runMigrations } = await import('@/lib/db/migrate')
   await runMigrations()
   // Start sync worker if configured (non-blocking).
-  if (process.env.SYNC_ENABLED !== 'false' && process.env.SYNC_ENDPOINT && process.env.SYNC_TOKEN && process.env.INSTANCE_ID) {
+  if (isPairedForSync()) {
     try {
+      const config = {
+        endpoint: process.env.SYNC_ENDPOINT as string,
+        token: process.env.SYNC_TOKEN as string,
+        instanceId: process.env.INSTANCE_ID as string,
+      }
       const { startSyncWorker } = await import('@/lib/sync/worker')
-      startSyncWorker(
-        { endpoint: process.env.SYNC_ENDPOINT, token: process.env.SYNC_TOKEN, instanceId: process.env.INSTANCE_ID },
-        Number(process.env.SYNC_INTERVAL_MINUTES) || 15,
-      )
+      startSyncWorker(config, Number(process.env.SYNC_INTERVAL_MINUTES) || 15)
       const { startCanvasPoll } = await import('@/lib/canvas/poll')
-      startCanvasPoll({ endpoint: process.env.SYNC_ENDPOINT, token: process.env.SYNC_TOKEN, instanceId: process.env.INSTANCE_ID })
+      startCanvasPoll(config)
     } catch (e: unknown) {
       console.error('sync worker failed to start:', e)
     }

@@ -73,6 +73,34 @@ describe('release archive', () => {
     expect(source).not.toContain('require("@/')
   })
 
+  it('bundles zod into the CLI instead of requiring it from standalone node_modules', () => {
+    const root = makeRepo()
+    fs.mkdirSync(path.join(root, 'node_modules/zod'), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, 'node_modules/zod/package.json'),
+      JSON.stringify({ name: 'zod', version: '4.6.7', main: 'index.js' }),
+    )
+    fs.writeFileSync(
+      path.join(root, 'node_modules/zod/index.js'),
+      'module.exports = { z: { mark: () => "bundled-zod" } }\n',
+    )
+    fs.writeFileSync(
+      path.join(root, 'lib/kiosk/cli.ts'),
+      'import { z } from "zod"\nexport const value = z.mark()\n',
+    )
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-qm', 'zod fixture'])
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
+
+    const extract = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-extract-'))
+    execFileSync('tar', ['-xzf', archive.path, '-C', extract], { stdio: 'pipe' })
+    const cli = path.join(extract, 'lib/kiosk/cli-build/kiosk/cli.js')
+    const source = fs.readFileSync(cli, 'utf8')
+    expect(source).toContain('bundled-zod')
+    expect(source).not.toContain('require("zod")')
+  })
+
   it('rejects a version mismatch', () => {
     const root = makeRepo('0.9.0')
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))

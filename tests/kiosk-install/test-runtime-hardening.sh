@@ -77,10 +77,35 @@ BUILD=$(sed -n '/^t_build_app()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$BUILD" | grep -Fq 'restore_previous_app' || bad "t_build_app does not restore the previous runtime on failure"
 printf '%s\n' "$BUILD" | grep -Fq 'commit_previous_app' || bad "t_build_app does not commit the replacement after validation"
 
-# The compiled CLI resolves @/ aliases by bundling with esbuild.
+# The compiled CLI resolves @/ aliases by bundling with esbuild and bundles
+# zod so standalone node_modules does not need a top-level zod package.
 CLI_BUILD=$(sed -n '/^build_kiosk_cli()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--bundle' || bad "build_kiosk_cli does not bundle the CLI"
 printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--alias:@=' || bad "build_kiosk_cli does not resolve @/ aliases"
+if printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--packages=external'; then
+  bad "build_kiosk_cli still externalizes every package, including zod"
+fi
+printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:better-sqlite3' || bad "build_kiosk_cli does not keep better-sqlite3 external"
+printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:drizzle-orm' || bad "build_kiosk_cli does not keep drizzle-orm external"
+printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:pg' || bad "build_kiosk_cli does not keep pg external"
+PUBLISH=$(sed -n '/^publish_kiosk_build()/,/^}/p' "$SCRIPT")
+[[ -n $PUBLISH ]] || bad "publish_kiosk_build function missing"
+for needle in 'mv "$target" "$prev"' 'mv "$prev" "$target"' 'return 1'; do
+  printf '%s\n' "$PUBLISH" | grep -Fq "$needle" || bad "publish_kiosk_build does not check/restore on failure: $needle"
+done
+[[ $(printf '%s\n' "$CLI_BUILD" | grep -Fc 'publish_kiosk_build "$tmp" || return 1') -ge 3 ]] || bad "build_kiosk_cli does not propagate publication failures on every branch"
+if printf '%s\n' "$CLI_BUILD" | grep -Fq 'rm -rf /usr/local/lib/kiosk/.build.prev'; then
+  bad "build_kiosk_cli deletes the previous build outside publish_kiosk_build"
+fi
+for needle in 'cp -a "${app_dir}/.next/static" "${standalone}/.next/static" ||' \
+    'cp -a "${app_dir}/public" "${standalone}/public" ||' \
+    'cp -a "${app_dir}/drizzle" "${standalone}/drizzle" ||' \
+    'cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm" ||' \
+    'ln -sfn "$rel" "${nm}/better-sqlite3" || return 1' \
+    'rm -rf "${app_dir}/node_modules" || return 1' \
+    'ln -s .next/standalone/node_modules "${app_dir}/node_modules" || return 1'; do
+  printf '%s\n' "$PREP" | grep -Fq "$needle" || bad "t_prepare_standalone does not propagate failure: $needle"
+done
 
 # Deploy probe: swapping source preserves configured device data, keeps the
 # previous tree until commit, restores it, and replaces an empty destination
@@ -141,6 +166,39 @@ if bash "$WORK/probe.sh" "$WORK"; then
   ok "deploy swap preserves data, restores failures, and handles empty dirs"
 else
   bad "deploy swap probe failed"
+fi
+
+# Standalone preparation must stop on a failed copy before swapping the app's
+# node_modules symlink, so t_build_app can restore the previous tree.
+{
+  printf '%s\n' 'set -Eeuo pipefail'
+  sed -n '/^t_prepare_standalone()/,/^}/p' "$SCRIPT"
+  cat <<'PROBE'
+WORK=$1
+app="$WORK/prep-app"
+standalone="$app/.next/standalone"
+mkdir -p "$app/.next/static" "$standalone/.next" "$app/drizzle/sqlite" \
+  "$app/node_modules/drizzle-orm" \
+  "$standalone/node_modules/.pnpm/bs@1/node_modules/better-sqlite3"
+printf 'server\n' > "$standalone/server.js"
+printf 'migration\n' > "$app/drizzle/sqlite/0000_init.sql"
+printf '{}\n' > "$standalone/node_modules/.pnpm/bs@1/node_modules/better-sqlite3/package.json"
+printf 'asset\n' > "$app/.next/static/app.js"
+export DSCOS_APP_DIR="$app"
+cp() {
+  case "$*" in
+    *".next/static"*) return 1 ;;
+  esac
+  command cp "$@"
+}
+if t_prepare_standalone; then exit 10; fi
+[[ -d "$app/node_modules/drizzle-orm" && ! -L "$app/node_modules" ]] || exit 11
+PROBE
+} > "$WORK/standalone-probe.sh"
+if bash "$WORK/standalone-probe.sh" "$WORK"; then
+  ok "standalone preparation propagates copy failures before swapping node_modules"
+else
+  bad "standalone preparation probe failed"
 fi
 
 (( fail == 0 )) && echo "ALL PASS"

@@ -317,7 +317,17 @@ function findEsbuild(root: string): string | null {
 // Compile the management CLI into the release tree so an updated frame can
 // refresh `kiosk` without keeping TypeScript and other build dependencies.
 // Bundle with esbuild so @/ path aliases and local imports resolve into a
-// single file; npm packages stay external and load from the app's node_modules.
+// single file. Zod is bundled too: Next traces it into server chunks without
+// leaving a top-level zod package in standalone node_modules, so an external
+// require("zod") fails on bare frames. Keep only native/heavy runtime packages
+// external, where the prepared standalone tree resolves them.
+const CLI_BUNDLE_EXTERNALS = [
+  '--external:better-sqlite3',
+  '--external:drizzle-orm',
+  '--external:drizzle-orm/*',
+  '--external:pg',
+]
+
 function buildPrebuiltCli(root: string, sourceDir: string): void {
   const esbuild = findEsbuild(root)
   const entry = path.join(root, 'lib', 'kiosk', 'cli.ts')
@@ -332,7 +342,7 @@ function buildPrebuiltCli(root: string, sourceDir: string): void {
       '--target=node24',
       '--format=cjs',
       `--outfile=${path.join(out, 'kiosk', 'cli.js')}`,
-      '--packages=external',
+      ...CLI_BUNDLE_EXTERNALS,
       `--alias:@=${root}`,
     ]
     const tsconfig = path.join(root, 'tsconfig.json')
