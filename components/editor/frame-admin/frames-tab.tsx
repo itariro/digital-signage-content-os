@@ -1,12 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Copy, KeyRound, RotateCw } from 'lucide-react'
 import { EditorButton, Section } from '../controls'
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -49,20 +46,12 @@ function isNullableDate(value: unknown): value is string | null {
 }
 
 function isFrameSummary(value: unknown): value is FrameSummary {
-  if (!isRecord(value)) return false
-  const allowed = ['identifier', 'name', 'updatedAt', 'revision', 'screenWidthMm', 'screenHeightMm']
-  if (!Object.keys(value).every((key) => allowed.includes(key))) return false
-  if (!['identifier', 'name', 'updatedAt', 'revision'].every((key) => Object.hasOwn(value, key))) return false
-  const screenWidthMm = value.screenWidthMm
-  const screenHeightMm = value.screenHeightMm
-  const validDim = (v: unknown) => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v))
+  if (!isRecord(value) || !hasExactKeys(value, ['identifier', 'name', 'updatedAt', 'revision'])) return false
   return (
     typeof value.identifier === 'string' &&
     typeof value.name === 'string' &&
     isNullableDate(value.updatedAt) &&
-    (value.revision === null || (typeof value.revision === 'number' && Number.isFinite(value.revision))) &&
-    validDim(screenWidthMm) &&
-    validDim(screenHeightMm)
+    (value.revision === null || (typeof value.revision === 'number' && Number.isFinite(value.revision)))
   )
 }
 
@@ -76,26 +65,17 @@ function isInstanceCard(value: unknown): value is InstanceCard {
   )
 }
 
-export function isInstanceList(value: unknown): value is { instances: InstanceCard[] } {
-  return (
-    isRecord(value) &&
-    hasExactKeys(value, ['instances']) &&
-    Array.isArray(value.instances) &&
-    value.instances.every(isInstanceCard)
-  )
+function isInstanceList(value: unknown): value is { instances: InstanceCard[] } {
+  return isRecord(value) && hasExactKeys(value, ['instances']) &&
+    Array.isArray(value.instances) && value.instances.every(isInstanceCard)
 }
 
 function isEnrollmentResult(value: unknown): value is EnrollmentResult {
-  return (
-    isRecord(value) &&
+  return isRecord(value) &&
     hasExactKeys(value, ['instanceId', 'enrollmentCode', 'expiresAt']) &&
-    typeof value.instanceId === 'string' &&
-    value.instanceId.length > 0 &&
-    typeof value.enrollmentCode === 'string' &&
-    value.enrollmentCode.length > 0 &&
-    typeof value.expiresAt === 'string' &&
-    Number.isFinite(Date.parse(value.expiresAt))
-  )
+    typeof value.instanceId === 'string' && value.instanceId.length > 0 &&
+    typeof value.enrollmentCode === 'string' && value.enrollmentCode.length > 0 &&
+    typeof value.expiresAt === 'string' && Number.isFinite(Date.parse(value.expiresAt))
 }
 
 function formatDate(value: string | null) {
@@ -107,7 +87,6 @@ export function FramesTab() {
   const [issued, setIssued] = useState<EnrollmentResult | null>(null)
   const [expired, setExpired] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [copied, setCopied] = useState(false)
   const [actionError, setActionError] = useState<{ status: 'unauthorized' | 'error'; message: string } | null>(null)
 
   const loadInstances = useCallback(async (signal?: AbortSignal) => {
@@ -154,13 +133,6 @@ export function FramesTab() {
     return () => window.clearTimeout(timeout)
   }, [issued])
 
-  async function copyEnrollCommand(command: string) {
-    if (typeof navigator === 'undefined' || !navigator.clipboard) return
-    await navigator.clipboard.writeText(command)
-    setCopied(true)
-    window.setTimeout(() => setCopied(false), 1500)
-  }
-
   async function issueCode(instanceId?: string) {
     setBusy(true)
     setActionError(null)
@@ -203,76 +175,50 @@ export function FramesTab() {
     }
   }
 
-  const enrollCommand = issued
-    ? `sudo kiosk-ctl enroll ${typeof window === 'undefined' ? '' : window.location.origin} ${issued.enrollmentCode}`
-    : ''
-
   return (
     <section aria-label="Frames" className="space-y-4">
       <Section
         title="Registered frames"
-        action={
-          state.status !== 'unauthorized' && (
-            <EditorButton
-              type="button"
-              onClick={() => void issueCode()}
-              disabled={busy}
-              variant="primary"
-            >
-              <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-              {busy ? 'Working…' : 'Issue enrollment code'}
-            </EditorButton>
-          )
-        }
+        action={state.status !== 'unauthorized' && (
+          <EditorButton
+            type="button"
+            onClick={() => void issueCode()}
+            disabled={busy}
+            variant="primary"
+          >
+            {busy ? 'Working…' : 'Issue enrollment code'}
+          </EditorButton>
+        )}
       >
-        <div className="space-y-3">
-          {actionError && (
-            <Alert variant="destructive">
-              <AlertDescription>{actionError.message}</AlertDescription>
-            </Alert>
-          )}
-          {issued && (
-            <Card className="border-emerald-500/30 bg-card/80">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-semibold">One-time enrollment code</CardTitle>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 gap-1 text-xs"
-                  onClick={() => void copyEnrollCommand(enrollCommand)}
-                >
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied' : 'Copy command'}
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                <p className="break-all rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-sm">
-                  {issued.enrollmentCode}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Expires {formatDate(issued.expiresAt)}. Single-use credential for instance{' '}
-                  <span className="font-mono text-foreground">{issued.instanceId}</span>.
-                </p>
-                <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/60 p-2.5 font-mono text-xs">
-                  {enrollCommand}
-                </pre>
-              </CardContent>
-            </Card>
-          )}
-          {expired && (
-            <Alert>
-              <AlertTitle>Enrollment code expired</AlertTitle>
-              <AlertDescription>Issue a new code to continue.</AlertDescription>
-            </Alert>
-          )}
-        </div>
+        {actionError && (
+          <Alert variant="destructive">
+            <AlertDescription>{actionError.message}</AlertDescription>
+          </Alert>
+        )}
+        {issued && (
+          <div className="space-y-2 rounded-lg border border-border bg-card p-3">
+            <h4 className="text-sm font-semibold">One-time enrollment code</h4>
+            <p className="break-all font-mono text-sm">{issued.enrollmentCode}</p>
+            <p className="text-xs text-muted-foreground">Expires {formatDate(issued.expiresAt)}. This code can be used once.</p>
+            <pre className="editor-control min-h-0 overflow-x-auto bg-muted/40 p-2 font-mono text-xs">
+              sudo kiosk-ctl enroll {typeof window === 'undefined' ? '' : window.location.origin} {issued.enrollmentCode}
+            </pre>
+            <p className="text-xs">
+              Instance <span className="font-mono">{issued.instanceId}</span>
+            </p>
+          </div>
+        )}
+        {expired && (
+          <Alert>
+            <AlertDescription>This enrollment code has expired. Issue a new code to continue.</AlertDescription>
+          </Alert>
+        )}
       </Section>
 
       {state.status === 'loading' && (
-        <div role="status" className="flex flex-col gap-2.5">
-          <Skeleton className="h-28 w-full rounded-xl" />
-          <Skeleton className="h-28 w-full rounded-xl" />
+        <div role="status" className="flex flex-col gap-2">
+          <Skeleton className="h-20 w-full" />
+          <Skeleton className="h-20 w-full" />
         </div>
       )}
       {state.status === 'unauthorized' && (
@@ -291,49 +237,31 @@ export function FramesTab() {
         </Empty>
       )}
       {state.status === 'loaded' && state.instances.length > 0 && (
-        <ul className="grid grid-cols-1 gap-3">
+        <ul className="space-y-3">
           {state.instances.map((instance) => (
-            <li key={instance.id}>
-              <Card className="border-border/80 bg-card/70">
-                <CardContent className="space-y-3 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="break-all text-sm font-semibold text-foreground">
-                        {instance.frame?.name || 'Unnamed frame'}
-                      </h4>
-                      <p className="break-all font-mono text-xs text-muted-foreground">{instance.id}</p>
-                    </div>
-                    <Badge variant="secondary" className="font-mono tabular-nums">
-                      rev {instance.frame?.revision ?? '—'}
-                    </Badge>
-                  </div>
-                  <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs sm:grid-cols-3">
-                    <div>
-                      <dt className="text-muted-foreground">Created</dt>
-                      <dd className="tabular-nums">{formatDate(instance.createdAt)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Updated</dt>
-                      <dd className="tabular-nums">{formatDate(instance.frame?.updatedAt ?? null)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Last seen</dt>
-                      <dd className="tabular-nums">{formatDate(instance.lastSeenAt)}</dd>
-                    </div>
-                  </dl>
-                  <div className="flex justify-end">
-                    <EditorButton
-                      type="button"
-                      onClick={() => void issueCode(instance.id)}
-                      disabled={busy}
-                      variant="secondary"
-                    >
-                      <RotateCw className="mr-1.5 h-3.5 w-3.5" />
-                      {busy ? 'Working…' : 'Rotate code'}
-                    </EditorButton>
-                  </div>
-                </CardContent>
-              </Card>
+            <li key={instance.id} className="space-y-3 rounded-lg border border-border bg-card p-3">
+              <div>
+                <h4 className="break-all text-sm font-semibold">{instance.frame?.name || 'Unnamed frame'}</h4>
+                <p className="break-all font-mono text-xs text-muted-foreground">{instance.id}</p>
+              </div>
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
+                <dt className="text-muted-foreground">Revision</dt>
+                <dd><Badge variant="secondary" className="font-mono">{instance.frame?.revision ?? 'Not available'}</Badge></dd>
+                <dt className="text-muted-foreground">Created</dt>
+                <dd>{formatDate(instance.createdAt)}</dd>
+                <dt className="text-muted-foreground">Updated</dt>
+                <dd>{formatDate(instance.frame?.updatedAt ?? null)}</dd>
+                <dt className="text-muted-foreground">Last seen</dt>
+                <dd>{formatDate(instance.lastSeenAt)}</dd>
+              </dl>
+              <EditorButton
+                type="button"
+                onClick={() => void issueCode(instance.id)}
+                disabled={busy}
+                variant="secondary"
+              >
+                {busy ? 'Working…' : 'Rotate code'}
+              </EditorButton>
             </li>
           ))}
         </ul>

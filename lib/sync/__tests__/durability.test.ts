@@ -89,9 +89,6 @@ describe('enqueue failure logging (M1)', () => {
   it('logs with context when enqueue fails after a committed write', async () => {
     await freshDb()
     env.FRAME_MODE = 'instance'
-    env.SYNC_ENDPOINT = 'http://fake'
-    env.SYNC_TOKEN = 'durable-token'
-    env.INSTANCE_ID = 'durable-inst'
     const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.doMock('@/lib/sync/queue', () => ({
       enqueueChange: async () => { throw new Error('disk full') },
@@ -111,8 +108,5 @@ describe('enqueue failure logging (M1)', () => {
     expect(logged).toMatch(/enqueue/i)
     errSpy.mockRestore()
     delete env.FRAME_MODE
-    delete env.SYNC_ENDPOINT
-    delete env.SYNC_TOKEN
-    delete env.INSTANCE_ID
   })
 })

@@ -15,11 +15,6 @@ export function remoteEntityId(localFrameId: string): string {
   return localFrameId
 }
 
-export function isPairedForSync(): boolean {
-  return process.env.SYNC_ENABLED !== 'false'
-    && Boolean(process.env.SYNC_ENDPOINT && process.env.SYNC_TOKEN && process.env.INSTANCE_ID)
-}
-
 export function localFrameId(entityId: string): string {
   const instanceId = process.env.INSTANCE_ID
   if (instanceId && entityId === instanceId) return HOME_FRAME

@@ -1,12 +1,10 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, Cpu, HardDrive, MemoryStick, Radio } from 'lucide-react'
 import { Section } from '../controls'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { Progress } from '@/components/ui/progress'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -43,18 +41,9 @@ function isFleetList(value: unknown): value is { frames: FleetFrameSummary[] } {
 function connectionStateBadge(state: InstanceConnectionState) {
   switch (state) {
     case 'online':
-      return (
-        <Badge className="border-emerald-500/30 bg-emerald-500/15 text-emerald-400" variant="outline">
-          <Radio className="mr-1 h-3 w-3" />
-          Online
-        </Badge>
-      )
+      return <Badge variant="default" className="bg-green-500 text-white">Online</Badge>
     case 'stale':
-      return (
-        <Badge className="border-amber-500/30 bg-amber-500/15 text-amber-400" variant="outline">
-          Stale
-        </Badge>
-      )
+      return <Badge variant="secondary" className="bg-amber-400 text-white">Stale</Badge>
     case 'offline':
       return <Badge variant="destructive">Offline</Badge>
     case 'never_seen':
@@ -66,9 +55,9 @@ function connectionStateBadge(state: InstanceConnectionState) {
 function appStatusBadge(status: AppHealthStatus) {
   switch (status) {
     case 'healthy':
-      return <Badge variant="outline" className="border-emerald-500/40 text-emerald-400">App OK</Badge>
+      return <Badge variant="outline" className="border-green-500 text-green-600">App OK</Badge>
     case 'degraded':
-      return <Badge variant="outline" className="border-amber-500/40 text-amber-400">Degraded</Badge>
+      return <Badge variant="outline" className="border-amber-400 text-amber-600">Degraded</Badge>
     case 'failed':
       return <Badge variant="destructive">App Failed</Badge>
     default:
@@ -79,9 +68,9 @@ function appStatusBadge(status: AppHealthStatus) {
 function systemStatusBadge(status: SystemHealthStatus) {
   switch (status) {
     case 'healthy':
-      return <Badge variant="outline" className="border-emerald-500/40 text-emerald-400">System OK</Badge>
+      return <Badge variant="outline" className="border-green-500 text-green-600">System OK</Badge>
     case 'warning':
-      return <Badge variant="outline" className="border-amber-500/40 text-amber-400">Warning</Badge>
+      return <Badge variant="outline" className="border-amber-400 text-amber-600">Warning</Badge>
     case 'critical':
       return <Badge variant="destructive">Critical</Badge>
     default:
@@ -99,24 +88,13 @@ function formatUptime(seconds: number | null): string {
   return `${m}m`
 }
 
-function MiniGauge({
-  label,
-  icon,
-  pct,
-}: {
-  label: string
-  icon: React.ReactNode
-  pct: number | null
-}) {
+function MiniGauge({ label, pct }: { label: string; pct: number | null }) {
   if (pct == null) return null
   return (
-    <div className="min-w-0 rounded-md border border-border/60 bg-muted/20 px-2.5 py-1.5">
-      <div className="mb-1 flex items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
-        <span className="inline-flex items-center gap-1">
-          {icon}
-          {label}
-        </span>
-        <span className="font-mono font-medium text-foreground">{pct}%</span>
+    <div className="min-w-0">
+      <div className="mb-0.5 flex items-center justify-between gap-1 text-xs text-muted-foreground">
+        <span>{label}</span>
+        <span>{pct}%</span>
       </div>
       <Progress value={pct} className="h-1" />
     </div>
@@ -143,10 +121,7 @@ export function FleetTab({ onSelectFrame }: FleetTabProps) {
         }
         if (!res.ok) {
           const body = await res.json().catch(() => ({}))
-          setState({
-            status: 'error',
-            message: (isRecord(body) && typeof body.error === 'string' ? body.error : null) ?? `HTTP ${res.status}`,
-          })
+          setState({ status: 'error', message: (isRecord(body) && typeof body.error === 'string' ? body.error : null) ?? `HTTP ${res.status}` })
           return
         }
         const body = await res.json()
@@ -174,7 +149,7 @@ export function FleetTab({ onSelectFrame }: FleetTabProps) {
     return (
       <div className="flex flex-col gap-3">
         {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-28 w-full rounded-xl" />
+          <Skeleton key={i} className="h-24 w-full rounded-lg" />
         ))}
       </div>
     )
@@ -204,72 +179,62 @@ export function FleetTab({ onSelectFrame }: FleetTabProps) {
     )
   }
 
-  const onlineCount = state.frames.filter((f) => f.connectionState === 'online').length
-
   return (
-    <Section
-      title={`Enrolled frames (${state.frames.length})`}
-      action={
-        <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
-          {onlineCount} online
-        </Badge>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        {state.frames.map((frame) => {
-          const hasGauges =
-            frame.cpuUsagePct != null ||
-            frame.memoryUsagePct != null ||
-            frame.storageUsagePct != null
+    <Section title="Enrolled frames">
+      <div className="flex flex-col gap-2">
+        {state.frames.map((frame) => (
+          <div
+            key={frame.id}
+            className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3 text-sm"
+          >
+            {/* Header row */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <p className="truncate font-medium text-foreground">{frame.name}</p>
+                <p className="truncate font-mono text-xs text-muted-foreground">{frame.id}</p>
+              </div>
+              <div className="shrink-0">
+                {connectionStateBadge(frame.connectionState)}
+              </div>
+            </div>
 
-          return (
-            <Card key={frame.id} className="border-border/80 bg-card/70 transition-colors hover:border-border">
-              <CardContent className="flex flex-col gap-3 p-4 text-sm">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="truncate font-semibold text-foreground">{frame.name}</p>
-                    <p className="truncate font-mono text-xs text-muted-foreground">{frame.id}</p>
-                  </div>
-                  <div className="shrink-0">{connectionStateBadge(frame.connectionState)}</div>
-                </div>
+            {/* Status badges */}
+            <div className="flex flex-wrap gap-1">
+              {appStatusBadge(frame.appStatus)}
+              {systemStatusBadge(frame.systemStatus)}
+              {frame.updateAvailable && (
+                <Badge variant="outline" className="border-blue-400 text-blue-600">
+                  Update → v{frame.latestVersion}
+                </Badge>
+              )}
+            </div>
 
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {appStatusBadge(frame.appStatus)}
-                  {systemStatusBadge(frame.systemStatus)}
-                  {frame.updateAvailable && (
-                    <Badge variant="outline" className="border-sky-500/40 bg-sky-500/10 text-sky-400">
-                      Update → v{frame.latestVersion}
-                    </Badge>
-                  )}
-                </div>
+            {/* Mini gauges */}
+            {(frame.cpuUsagePct != null || frame.memoryUsagePct != null || frame.storageUsagePct != null) && (
+              <div className="flex flex-col gap-1">
+                <MiniGauge label="CPU" pct={frame.cpuUsagePct} />
+                <MiniGauge label="RAM" pct={frame.memoryUsagePct} />
+                <MiniGauge label="Disk" pct={frame.storageUsagePct} />
+              </div>
+            )}
 
-                {hasGauges && (
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                    <MiniGauge label="CPU" icon={<Cpu className="h-3 w-3" />} pct={frame.cpuUsagePct} />
-                    <MiniGauge label="RAM" icon={<MemoryStick className="h-3 w-3" />} pct={frame.memoryUsagePct} />
-                    <MiniGauge label="Disk" icon={<HardDrive className="h-3 w-3" />} pct={frame.storageUsagePct} />
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-2.5">
-                  <div className="text-xs text-muted-foreground tabular-nums">
-                    {frame.appVersion ? `v${frame.appVersion}` : '—'}
-                    {frame.uptimeSeconds != null && ` · up ${formatUptime(frame.uptimeSeconds)}`}
-                  </div>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 gap-1 text-xs"
-                    onClick={() => onSelectFrame(frame.id)}
-                  >
-                    Open Dashboard
-                    <ArrowUpRight className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )
-        })}
+            {/* Footer row */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-muted-foreground">
+                {frame.appVersion ? `v${frame.appVersion}` : '—'}
+                {frame.uptimeSeconds != null && ` · up ${formatUptime(frame.uptimeSeconds)}`}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 text-xs"
+                onClick={() => onSelectFrame(frame.id)}
+              >
+                Open Dashboard
+              </Button>
+            </div>
+          </div>
+        ))}
       </div>
     </Section>
   )

@@ -85,14 +85,16 @@ async function clearFailedSyncItems(): Promise<QueueResetResult> {
     if (getDatabaseMode() !== 'sqlite') {
       return { status: 'skipped', resetCount: 0, detail: 'sync_queue lives in the console database; frame mode is postgres' }
     }
-    const { resetFailed } = await import('@/lib/sync/queue')
-    const resetCount = await resetFailed()
+    const { getSqliteRaw } = await import('@/lib/db/sqlite')
+    const db = getSqliteRaw()
+    const info = db
+      .prepare("UPDATE sync_queue SET status = 'pending', attempts = 0, next_attempt_at = ? WHERE status = 'failed'")
+      .run(Date.now())
+    const resetCount = info.changes ?? 0
     return {
       status: resetCount > 0 ? 'reset' : 'none',
       resetCount,
-      detail: resetCount > 0
-        ? `Reset ${resetCount} failed sync item(s); conflicts stay until resolved on the console`
-        : 'No failed sync items to reset (conflicts resolve on the console)',
+      detail: resetCount > 0 ? `Reset ${resetCount} failed sync item(s)` : 'No failed sync items to reset',
     }
   } catch (e: unknown) {
     return { status: 'error', resetCount: 0, detail: e instanceof Error ? e.message : String(e) }

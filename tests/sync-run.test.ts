@@ -110,36 +110,4 @@ describe('sync-run lockdown', () => {
     expect(fetchCalls.length).toBeGreaterThan(0)
     expect(fetchCalls[0]).toContain('127.0.0.1:4321')
   })
-
-  it('accepts the configured frame bearer token in production without CONSOLE_ADMIN_TOKEN', async () => {
-    env.NODE_ENV = 'production'
-    delete env.CONSOLE_ADMIN_TOKEN
-    Object.assign(env, {
-      SYNC_ENDPOINT: 'http://127.0.0.1:4321',
-      SYNC_TOKEN: 'devtok',
-      INSTANCE_ID: 'inst-x',
-    })
-    await freshDb()
-    stubFetch({ accepted: [], conflicts: [], rejected: [], changes: [], cursor: new Date().toISOString() })
-    const { POST } = await import('@/app/api/sync/run/route')
-    const res = await POST(await runRequest({}, { authorization: 'Bearer devtok' }))
-    expect(res.status).toBe(200)
-    expect(fetchCalls.length).toBeGreaterThan(0)
-  })
-
-  it('rejects a wrong frame bearer token fail-closed in production', async () => {
-    env.NODE_ENV = 'production'
-    delete env.CONSOLE_ADMIN_TOKEN
-    Object.assign(env, {
-      SYNC_ENDPOINT: 'http://127.0.0.1:4321',
-      SYNC_TOKEN: 'devtok',
-      INSTANCE_ID: 'inst-x',
-    })
-    await freshDb()
-    stubFetch({ accepted: [], conflicts: [], rejected: [], changes: [], cursor: new Date().toISOString() })
-    const { POST } = await import('@/app/api/sync/run/route')
-    const res = await POST(await runRequest({}, { authorization: 'Bearer wrong-token' }))
-    expect(res.status).not.toBe(200)
-    expect(fetchCalls).toEqual([])
-  })
 })

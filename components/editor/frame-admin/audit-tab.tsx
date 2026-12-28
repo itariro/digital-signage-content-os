@@ -1,12 +1,9 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { History } from 'lucide-react'
 import type { AdminAuditEntry } from '@/lib/console/admin-types'
 import { Section } from '../controls'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
 import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
 
@@ -25,8 +22,7 @@ function hasExactKeys(value: Record<string, unknown>, keys: string[]) {
 }
 
 function isAuditEntry(value: unknown): value is AdminAuditEntry {
-  if (!isRecord(value) || !hasExactKeys(value, ['id', 'actor', 'action', 'targetType', 'targetId', 'createdAt']))
-    return false
+  if (!isRecord(value) || !hasExactKeys(value, ['id', 'actor', 'action', 'targetType', 'targetId', 'createdAt'])) return false
   return (
     typeof value.id === 'string' &&
     typeof value.actor === 'string' &&
@@ -38,13 +34,8 @@ function isAuditEntry(value: unknown): value is AdminAuditEntry {
 }
 
 function isAuditList(value: unknown): value is { entries: AdminAuditEntry[] } {
-  return (
-    isRecord(value) &&
-    hasExactKeys(value, ['entries']) &&
-    Array.isArray(value.entries) &&
-    value.entries.length <= 20 &&
-    value.entries.every(isAuditEntry)
-  )
+  return isRecord(value) && hasExactKeys(value, ['entries']) &&
+    Array.isArray(value.entries) && value.entries.length <= 20 && value.entries.every(isAuditEntry)
 }
 
 function formatDate(value: string | null) {
@@ -89,23 +80,11 @@ export function AuditTab() {
 
   return (
     <section aria-label="Audit" className="space-y-3">
-      <Section
-        title="Recent activity"
-        action={
-          state.status === 'loaded' && (
-            <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
-              {state.entries.length}
-            </Badge>
-          )
-        }
-      >
-        {null}
-      </Section>
-
+      <Section title="Recent activity">{null}</Section>
       {state.status === 'loading' && (
         <div role="status" className="flex flex-col gap-2">
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <Skeleton className="h-20 w-full rounded-xl" />
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-16 w-full" />
         </div>
       )}
       {state.status === 'unauthorized' && (
@@ -124,29 +103,16 @@ export function AuditTab() {
         </Empty>
       )}
       {state.status === 'loaded' && state.entries.length > 0 && (
-        <ol className="space-y-2.5">
+        <ol className="space-y-3">
           {state.entries.map((entry) => (
-            <li key={entry.id}>
-              <Card className="border-border/80 bg-card/70">
-                <CardContent className="flex flex-col gap-1.5 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                      <History className="h-3.5 w-3.5 text-muted-foreground" />
-                      {entry.action}
-                    </span>
-                    <time
-                      dateTime={entry.createdAt ?? undefined}
-                      className="text-xs text-muted-foreground tabular-nums"
-                    >
-                      {formatDate(entry.createdAt)}
-                    </time>
-                  </div>
-                  <p className="break-all text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">{entry.actor}</span> · {entry.targetType}:{' '}
-                    <span className="font-mono text-foreground">{entry.targetId}</span>
-                  </p>
-                </CardContent>
-              </Card>
+            <li key={entry.id} className="space-y-2 rounded-lg border border-border bg-card p-3">
+              <p className="text-sm font-semibold">{entry.action}</p>
+              <p className="break-all text-xs">
+                {entry.actor} · {entry.targetType}: <span className="font-mono">{entry.targetId}</span>
+              </p>
+              <time dateTime={entry.createdAt ?? undefined} className="block text-xs text-muted-foreground">
+                {formatDate(entry.createdAt)}
+              </time>
             </li>
           ))}
         </ol>

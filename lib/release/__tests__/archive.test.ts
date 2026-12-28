@@ -48,77 +48,6 @@ describe('release archive', () => {
     expect(() => verifyReleaseArchive({ path: archive.path, version: '0.9.0' })).not.toThrow()
   })
 
-  it('bundles the management CLI with project aliases resolved', () => {
-    const root = makeRepo()
-    fs.writeFileSync(
-      path.join(root, 'tsconfig.json'),
-      JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./*'] } } }),
-    )
-    fs.writeFileSync(path.join(root, 'lib/kiosk/helper.ts'), 'export const helper = () => "alias-ok"\n')
-    fs.writeFileSync(
-      path.join(root, 'lib/kiosk/cli.ts'),
-      'import { helper } from "@/lib/kiosk/helper"\nexport const value = helper()\n',
-    )
-    git(root, ['add', '-A'])
-    git(root, ['commit', '-qm', 'alias fixture'])
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
-
-    const extract = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-extract-'))
-    execFileSync('tar', ['-xzf', archive.path, '-C', extract], { stdio: 'pipe' })
-    const cli = path.join(extract, 'lib/kiosk/cli-build/kiosk/cli.js')
-    expect(fs.existsSync(cli)).toBe(true)
-    const source = fs.readFileSync(cli, 'utf8')
-    expect(source).toContain('alias-ok')
-    expect(source).not.toContain('require("@/')
-  })
-
-  it('aborts packaging when CLI bundling fails', () => {
-    const root = makeRepo()
-    fs.writeFileSync(path.join(root, 'lib/kiosk/cli.ts'), 'import { missing } from "./missing"\nexport const x = missing\n')
-    git(root, ['add', '-A'])
-    git(root, ['commit', '-qm', 'broken cli fixture'])
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    expect(() => createReleaseArchive({ root, version: '0.9.0', outDir: out })).toThrow(/could not bundle CLI/i)
-  })
-
-  it('excludes AppleDouble metadata from copied build output', () => {
-    const root = makeRepo()
-    fs.writeFileSync(path.join(root, '.next', '._BUILD_ID'), 'x')
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
-    expect(archive.entries.some((entry) => entry.includes('._'))).toBe(false)
-    expect(() => verifyReleaseArchive({ path: archive.path, version: '0.9.0' })).not.toThrow()
-  })
-
-  it('bundles zod into the CLI instead of requiring it from standalone node_modules', () => {
-    const root = makeRepo()
-    fs.mkdirSync(path.join(root, 'node_modules/zod'), { recursive: true })
-    fs.writeFileSync(
-      path.join(root, 'node_modules/zod/package.json'),
-      JSON.stringify({ name: 'zod', version: '4.6.7', main: 'index.js' }),
-    )
-    fs.writeFileSync(
-      path.join(root, 'node_modules/zod/index.js'),
-      'module.exports = { z: { mark: () => "bundled-zod" } }\n',
-    )
-    fs.writeFileSync(
-      path.join(root, 'lib/kiosk/cli.ts'),
-      'import { z } from "zod"\nexport const value = z.mark()\n',
-    )
-    git(root, ['add', '-A'])
-    git(root, ['commit', '-qm', 'zod fixture'])
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
-
-    const extract = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-extract-'))
-    execFileSync('tar', ['-xzf', archive.path, '-C', extract], { stdio: 'pipe' })
-    const cli = path.join(extract, 'lib/kiosk/cli-build/kiosk/cli.js')
-    const source = fs.readFileSync(cli, 'utf8')
-    expect(source).toContain('bundled-zod')
-    expect(source).not.toContain('require("zod")')
-  })
-
   it('rejects a version mismatch', () => {
     const root = makeRepo('0.9.0')
     const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
@@ -299,38 +228,6 @@ describe('build output symlink shims', () => {
     expect(() => verifyReleaseArchive({ path: handBuilt, version: '0.9.0' })).toThrow(
       /escaping the release tree/,
     )
-  })
-
-  it('rejects AppleDouble metadata entries', () => {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    const handBuilt = path.join(out, 'appledouble.tar.gz')
-    // bsdtar filters AppleDouble entries while creating archives, so build
-    // this fixture with Python's tarfile to exercise the verifier.
-    execFileSync(
-      'python3',
-      [
-        '-c',
-        "import io,sys,tarfile\nout=sys.argv[1]\nwith tarfile.open(out,'w:gz') as t:\n  for name,data in [('package.json','{\"version\":\"0.9.0\"}'),('pnpm-lock.yaml','lockfileVersion: \"9.0\"\\n'),('next.config.mjs',''),('install-kiosk.sh',''),('lib/kiosk/cli.ts','// cli\\n'),('.next/BUILD_ID','build'),('._package.json','x')]:\n    b=data.encode(); info=tarfile.TarInfo(name); info.size=len(b); t.addfile(info, io.BytesIO(b))",
-        handBuilt,
-      ],
-      { stdio: 'pipe' },
-    )
-    expect(() => verifyReleaseArchive({ path: handBuilt, version: '0.9.0' })).toThrow(/AppleDouble/)
-  })
-
-  it('rejects __MACOSX entries', () => {
-    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
-    const handBuilt = path.join(out, 'macosx.tar.gz')
-    execFileSync(
-      'python3',
-      [
-        '-c',
-        "import io,sys,tarfile\nout=sys.argv[1]\nwith tarfile.open(out,'w:gz') as t:\n  for name,data in [('package.json','{\"version\":\"0.9.0\"}'),('pnpm-lock.yaml','lockfileVersion: \"9.0\"\\n'),('next.config.mjs',''),('install-kiosk.sh',''),('lib/kiosk/cli.ts','// cli\\n'),('.next/BUILD_ID','build'),('__MACOSX/meta','x')]:\n    b=data.encode(); info=tarfile.TarInfo(name); info.size=len(b); t.addfile(info, io.BytesIO(b))",
-        handBuilt,
-      ],
-      { stdio: 'pipe' },
-    )
-    expect(() => verifyReleaseArchive({ path: handBuilt, version: '0.9.0' })).toThrow(/AppleDouble/)
   })
 
   it('rewrites a foreign target whose path contains a non-boundary node_modules segment', () => {

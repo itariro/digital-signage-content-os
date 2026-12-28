@@ -10,16 +10,6 @@ SCRIPT="$REPO/install-kiosk.sh"
 UPD=$(sed -n '/if (( UPDATE_RUNTIME )); then/,/^fi/p' "$SCRIPT")
 printf '%s\n' "$UPD" | grep -q 't_ensure_surf' || bad "UPDATE_RUNTIME does not call t_ensure_surf"
 printf '%s\n' "$UPD" | grep -q 't_write_standby_timers' || bad "UPDATE_RUNTIME branch does not call t_write_standby_timers"
-printf '%s\n' "$UPD" | grep -q 't_activate_getty' || bad "UPDATE_RUNTIME does not activate the replacement getty session"
-ACTIVATE_GETTY=$(sed -n '/^t_activate_getty()/,/^}/p' "$SCRIPT")
-printf '%s\n' "$ACTIVATE_GETTY" | grep -q 'enable_runtime_unit getty@tty1.service' || bad "t_activate_getty does not enable getty@tty1"
-printf '%s\n' "$ACTIVATE_GETTY" | grep -q 'systemctl restart getty@tty1.service' || bad "t_activate_getty does not restart getty@tty1"
-# Legacy package/config cleanup is deferred until the update commits.
-PURGE_UPDATE=$(sed -n '/^t_purge_legacy()/,/^}/p' "$SCRIPT")
-printf '%s\n' "$PURGE_UPDATE" | grep -q 'if (( UPDATE_RUNTIME )); then' || bad "t_purge_legacy does not defer cleanup during UPDATE_RUNTIME"
-FINALIZE=$(sed -n '/if (( FINALIZE_RUNTIME )); then/,/^fi/p' "$SCRIPT")
-printf '%s\n' "$FINALIZE" | grep -q 't_purge_legacy' || bad "FINALIZE_RUNTIME does not run the legacy purge"
-printf '%s\n' "$FINALIZE" | grep -q 'getty@tty1' || bad "FINALIZE_RUNTIME does not activate getty@tty1"
 
 # RUNTIME_FILES allowlist (install-kiosk.sh --runtime-files is the source of truth)
 # The whole script must parse: --runtime-files exits before the later

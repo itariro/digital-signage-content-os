@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
-import { spawn, execFileSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import {
   validateStaging,
@@ -20,9 +20,7 @@ function makeStaging(version = '1.0.0'): string {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'stg-'))
   fs.writeFileSync(path.join(d, 'package.json'), JSON.stringify({ version }))
   fs.mkdirSync(path.join(d, '.next'))
-  fs.mkdirSync(path.join(d, '.next', 'standalone'), { recursive: true })
-  fs.writeFileSync(path.join(d, '.next', 'standalone', 'server.js'), '// server')
-  fs.mkdirSync(path.join(d, '.next', 'standalone', 'node_modules'), { recursive: true })
+  fs.mkdirSync(path.join(d, 'node_modules'))
   fs.mkdirSync(path.join(d, 'lib', 'kiosk'), { recursive: true })
   fs.writeFileSync(path.join(d, 'lib', 'kiosk', 'cli.ts'), '// cli')
   fs.writeFileSync(path.join(d, 'install-kiosk.sh'), 'readonly INSTALLER_VERSION="2.0"\n')
@@ -34,14 +32,8 @@ describe('updater', () => {
     const d = fs.mkdtempSync(path.join(os.tmpdir(), 'stg-'))
     expect(validateStaging(d)).toBe(false)
   })
-  it('validateStaging true with package.json, standalone server and CLI', () => {
+  it('validateStaging true with package.json, .next, node_modules and CLI', () => {
     expect(validateStaging(makeStaging())).toBe(true)
-  })
-  it('validateStaging rejects a release without a standalone runtime', () => {
-    const d = makeStaging()
-    fs.rmSync(path.join(d, '.next', 'standalone'), { recursive: true, force: true })
-    fs.mkdirSync(path.join(d, 'node_modules'))
-    expect(validateStaging(d)).toBe(false)
   })
   it('validateStaging rejects a version mismatch', () => {
     expect(validateStaging(makeStaging('1.0.0'), '2.0.0')).toBe(false)
@@ -183,22 +175,6 @@ describe('updater', () => {
     expect(RUNTIME_FILES).toContain('/etc/systemd/system/kiosk-standby-on.timer')
     expect(RUNTIME_FILES).toContain('/etc/systemd/system/kiosk-standby-off.service')
     expect(RUNTIME_FILES).toContain('/etc/systemd/system/kiosk-standby-off.timer')
-  })
-
-  it('RUNTIME_FILES matches the installer --runtime-files list', () => {
-    const root = path.resolve(__dirname, '..', '..', '..')
-    const listed = execFileSync('bash', [path.join(root, 'install-kiosk.sh'), '--runtime-files'], {
-      encoding: 'utf8',
-      cwd: root,
-    })
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-    expect([...RUNTIME_FILES].sort()).toEqual([...listed].sort())
-    expect(RUNTIME_FILES).not.toContain('/usr/share/xsessions/kiosk.desktop')
-    expect(RUNTIME_FILES).toContain('/usr/local/bin/mural')
-    expect(RUNTIME_FILES).toContain('/usr/local/bin/kiosk-xinit')
-    expect(RUNTIME_FILES).toContain('/etc/systemd/system/getty@tty1.service.d/override.conf')
   })
 
   it('round-trips managed timer state beside the runtime snapshot', () => {

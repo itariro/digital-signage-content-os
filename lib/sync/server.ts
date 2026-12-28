@@ -14,7 +14,6 @@ export interface PushChange {
   operation: 'upsert' | 'delete'
   payload?: unknown
   baseRevision?: number
-  queuedAt?: string
 }
 
 export interface PushOutcome {
@@ -50,94 +49,6 @@ function isDevBypass(authedInstanceId: string): boolean {
 export function canWriteEntity(authedInstanceId: string, entityId: string): boolean {
   if (isDevBypass(authedInstanceId)) return true
   return entityId === authedInstanceId
-}
-
-function changeQueuedAt(change: PushChange): Date | null {
-  if (typeof change.queuedAt !== 'string') return null
-  const ms = Date.parse(change.queuedAt)
-  return Number.isFinite(ms) ? new Date(ms) : null
-}
-
-function shouldReplaceConflict(
-  existing: { localRevision: number; createdAt: Date },
-  localRevision: number,
-  queuedAt: Date | null,
-): boolean {
-  if (localRevision !== existing.localRevision) return localRevision > existing.localRevision
-  if (!queuedAt) return false
-  return queuedAt.getTime() > new Date(existing.createdAt).getTime()
-}
-
-async function recordStaleConflict(input: {
-  instanceId: string
-  entityType: string
-  entityId: string
-  localRevision: number
-  remoteRevision: number
-  localPayload: unknown
-  remotePayload: unknown
-  queuedAt: Date | null
-}): Promise<{ localRevision: number; remoteRevision: number }> {
-  const db = getDb()
-  const tables = getTables()
-  const openRows = () => db.select().from(tables.syncConflicts).where(and(
-    eq(tables.syncConflicts.instanceId, input.instanceId),
-    eq(tables.syncConflicts.entityId, input.entityId),
-    eq(tables.syncConflicts.status, 'open'),
-  ))
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const open = (await openRows())
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())[0]
-    if (!open) {
-      const created = await recordConflict({
-        instanceId: input.instanceId,
-        entityType: input.entityType,
-        entityId: input.entityId,
-        localRevision: input.localRevision,
-        remoteRevision: input.remoteRevision,
-        localPayload: input.localPayload,
-        remotePayload: input.remotePayload,
-        createdAt: input.queuedAt ?? undefined,
-      })
-      return { localRevision: created.localRevision, remoteRevision: created.remoteRevision }
-    }
-    if (!shouldReplaceConflict(open, input.localRevision, input.queuedAt)) {
-      return { localRevision: open.localRevision, remoteRevision: open.remoteRevision }
-    }
-    const openTime = new Date(open.createdAt)
-    const nextTime = input.queuedAt && input.queuedAt.getTime() > openTime.getTime() ? input.queuedAt : openTime
-    const updated = await db.update(tables.syncConflicts)
-      .set({
-        localRevision: input.localRevision,
-        remoteRevision: input.remoteRevision,
-        localPayload: input.localPayload ?? null,
-        remotePayload: input.remotePayload ?? null,
-        createdAt: nextTime,
-      })
-      .where(and(
-        eq(tables.syncConflicts.id, open.id),
-        eq(tables.syncConflicts.status, 'open'),
-        eq(tables.syncConflicts.localRevision, open.localRevision),
-        eq(tables.syncConflicts.createdAt, open.createdAt),
-      ))
-      .returning({ id: tables.syncConflicts.id })
-    if (updated.length) {
-      return { localRevision: input.localRevision, remoteRevision: input.remoteRevision }
-    }
-    // Another request changed or resolved the row. Retry so this payload
-    // either updates the new open conflict or opens its own.
-  }
-  const created = await recordConflict({
-    instanceId: input.instanceId,
-    entityType: input.entityType,
-    entityId: input.entityId,
-    localRevision: input.localRevision,
-    remoteRevision: input.remoteRevision,
-    localPayload: input.localPayload,
-    remotePayload: input.remotePayload,
-    createdAt: input.queuedAt ?? undefined,
-  })
-  return { localRevision: created.localRevision, remoteRevision: created.remoteRevision }
 }
 
 export async function handlePush(authedInstanceId: string, changes: PushChange[]): Promise<PushOutcome> {
@@ -188,11 +99,7 @@ export async function handlePush(authedInstanceId: string, changes: PushChange[]
       // its edit builds on and the console must not have moved beyond it.
       // Clients without a baseRevision push authoritatively (legacy/dev).
       if (row && c.baseRevision !== undefined && remoteRev > c.baseRevision) {
-        // One open conflict per instance/entity: a client retrying the same
-        // stale edit reuses the existing conflict instead of opening a
-        // duplicate. A newer edit replaces the snapshot, while an older retry
-        // leaves the newer snapshot in place.
-        const cf = await recordStaleConflict({
+        const cf = await recordConflict({
           instanceId: authedInstanceId,
           entityType: c.entityType,
           entityId: c.entityId,
@@ -200,7 +107,6 @@ export async function handlePush(authedInstanceId: string, changes: PushChange[]
           remoteRevision: remoteRev,
           localPayload: c.payload,
           remotePayload: row.data,
-          queuedAt: changeQueuedAt(c),
         })
         conflicts.push({ idempotencyKey: c.idempotencyKey, entityType: c.entityType, entityId: c.entityId, localRevision: cf.localRevision, remoteRevision: cf.remoteRevision })
         // Do not store the key for conflicted changes: the client must retry

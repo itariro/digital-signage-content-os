@@ -4,9 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ReleaseError } from './version'
-import { bundleCli } from './cli-bundle'
-import { isAppleDouble, isDevelopmentOnly, pruneRuntimeExcludes } from '../storage/runtime-manifest'
-import { prepareStandalone } from '../kiosk/standalone'
+import { isDevelopmentOnly, pruneRuntimeExcludes } from '../storage/runtime-manifest'
 
 export interface ReleaseArchive {
   path: string
@@ -104,7 +102,6 @@ function copyBuildOutput(root: string, destination: string): void {
     verbatimSymlinks: true,
     filter: (entry) => {
       const relative = path.relative(source, entry)
-      const normalized = relative.replace(/\\/g, '/')
       // Turbopack copies tests, docs and source maps into .next/standalone.
       // Verification rejects them as development-only. Root node_modules here
       // holds the alias shims normalized below, so keep those.
@@ -112,8 +109,6 @@ function copyBuildOutput(root: string, destination: string): void {
       return (
         relative !== 'cache' &&
         !relative.startsWith(`cache${path.sep}`) &&
-        !normalized.startsWith('standalone/.next/cache') &&
-        !isAppleDouble(relative) &&
         (!isDevelopmentOnly(relative) || shim)
       )
     },
@@ -204,9 +199,6 @@ export function verifyReleaseArchive(opts: { path: string; version: string }): v
   }
 
   for (const entry of entries) {
-    if (isAppleDouble(entry)) {
-      throw new ReleaseError(`release archive contains AppleDouble metadata: ${entry}`)
-    }
     if (FORBIDDEN_EXACT.includes(entry)) {
       throw new ReleaseError(`release archive contains a forbidden path: ${entry}`)
     }
@@ -259,15 +251,6 @@ export function createReleaseArchive(opts: {
     const sourceDir = path.join(temporary, 'source')
     fs.mkdirSync(sourceDir, { recursive: true })
 
-    // Copy static assets, migrations and CLI dependencies into the standalone
-    // tree so the archive can run without a root node_modules install.
-    if (fs.existsSync(path.join(root, '.next', 'standalone', 'server.js'))) {
-      const prepared = prepareStandalone(root)
-      if (!prepared.ok) {
-        throw new ReleaseError(`could not prepare standalone runtime: ${prepared.error}`)
-      }
-    }
-
     execFileSync(
       'git',
       ['-C', root, 'archive', '--format=tar', `--output=${sourceTar}`, 'HEAD'],
@@ -275,14 +258,9 @@ export function createReleaseArchive(opts: {
     )
     execFileSync('tar', ['-xf', sourceTar, '-C', sourceDir], { stdio: 'pipe' })
     pruneRuntimeExcludes(sourceDir)
-    buildPrebuiltCli(root, sourceDir)
     copyBuildOutput(root, path.join(sourceDir, '.next'))
     normalizeBuildSymlinks(path.join(sourceDir, '.next'))
-    normalizeBuildSymlinks(path.join(sourceDir, '.next', 'standalone', '.next'))
-    execFileSync('tar', ['-czf', assetPath, '-C', sourceDir, '.'], {
-      stdio: 'pipe',
-      env: { ...process.env, COPYFILE_DISABLE: '1' },
-    })
+    execFileSync('tar', ['-czf', assetPath, '-C', sourceDir, '.'], { stdio: 'pipe' })
 
     verifyReleaseArchive({ path: assetPath, version: opts.version })
     return {
@@ -295,20 +273,5 @@ export function createReleaseArchive(opts: {
     throw error
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true })
-  }
-}
-
-// Compile the management CLI into the release tree so an updated frame can
-// refresh `kiosk` without keeping TypeScript and other build dependencies.
-function buildPrebuiltCli(root: string, sourceDir: string): void {
-  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-cli-'))
-  try {
-    const bundled = bundleCli({ root, outDir: out })
-    if (!bundled.ok) throw new ReleaseError(`could not bundle CLI: ${bundled.error}`)
-    const dest = path.join(sourceDir, 'lib', 'kiosk', 'cli-build')
-    fs.rmSync(dest, { recursive: true, force: true })
-    fs.cpSync(out, dest, { recursive: true })
-  } finally {
-    fs.rmSync(out, { recursive: true, force: true })
   }
 }

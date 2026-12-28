@@ -52,9 +52,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v6
         with:
-          # Frames require Node >= 24 and the updater ships native modules
-          # (better-sqlite3) built here without reinstalling on the device.
-          node-version: 24
+          node-version: 22
 
       - name: Install pnpm
         run: |
@@ -121,22 +119,17 @@ jobs:
           trap 'rm -rf "$TMP"' EXIT
           tar -xzf "$ASSET" -C "$TMP"
           cd "$TMP"
+          pnpm install --frozen-lockfile
           test -f package.json
           test -f .next/BUILD_ID
-          test -f .next/standalone/server.js
           test -f lib/kiosk/cli.ts
           test -f install-kiosk.sh
           # A packaged app must actually run, not merely unpack: v0.9.3 shipped
           # a build whose externalized-module symlinks pointed at the CI
           # runner, so every request 500ed on a frame and the update rolled
-          # back. Boot the packaged standalone server as the frame service
-          # does, without reinstalling dependencies, so native modules like
-          # better-sqlite3 must match the frame's Node 24 ABI.
-          node -p '"node " + process.versions.node'
-          test "$(node -p 'process.versions.node.split(".")[0]')" -ge 24
-          mkdir -p "$TMP/.data" "$TMP/.next/standalone/.next/cache"
-          FRAME_DATA_DIR="$TMP/.data" NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3199 \
-            node .next/standalone/server.js &
+          # back. Boot the packaged app and require a 200 from /api/health.
+          mkdir -p "$TMP/.data"
+          FRAME_DATA_DIR="$TMP/.data" node_modules/.bin/next start -p 3199 -H 127.0.0.1 &
           SERVER_PID=$!
           CODE=000
           for _ in $(seq 1 30); do
