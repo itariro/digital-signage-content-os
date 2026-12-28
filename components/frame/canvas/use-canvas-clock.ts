@@ -17,18 +17,19 @@ export function useCanvasClock(clock: CanvasClock): SyncedClock {
   const initializedRef = useRef(configured)
   const lastTickRef = useRef<number | null>(null)
 
+  if (!initializedRef.current && clock.source === 'console') {
+    targetRef.current = clock.offsetMs
+    appliedRef.current = clock.offsetMs
+    initializedRef.current = true
+    lastTickRef.current = null
+  }
+
   useEffect(() => {
     if (clock.source !== 'console') {
       targetRef.current = 0
-      if (!initializedRef.current) appliedRef.current = 0
       return
     }
     targetRef.current = clock.offsetMs
-    if (!initializedRef.current) {
-      appliedRef.current = clock.offsetMs
-      initializedRef.current = true
-      lastTickRef.current = null
-    }
   }, [clock.source, clock.offsetMs])
 
   useEffect(() => {

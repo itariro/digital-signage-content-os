@@ -380,6 +380,74 @@ describe('releaseCanvas and identifyCanvas', () => {
     expect(removed?.data.pending).toBeNull()
   })
 
+  it('does not revive a superseded revision when releasing after the pending revision expires', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      expect(row.data.active?.revision).toBe(first.revision)
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not restore a superseded revision during the lead time of a new deploy', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const third = await deployCanvas({ layoutId, actor: 'op' })
+    expect(third.ok).toBe(true)
+    if (!third.ok) return
+    const row = await getCanvasState('fa')
+    expect(row?.data.active).toBeNull()
+    expect(row?.data.pending?.revision).toBe(third.revision)
+  })
+
   it('identifies a draft canvas and clears identification with zero seconds', async () => {
     const { layoutId } = await seed()
     const started = await identifyCanvas({ layoutId, seconds: 10, actor: 'op' })

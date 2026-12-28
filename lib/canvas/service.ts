@@ -182,7 +182,7 @@ function promoteElapsedPending(state: CanvasState, nowMs: number): CanvasState {
   const pending = state.pending
   if (!pending || pending.effectiveAt > nowMs) return state
   if (pending.releaseAt !== null && pending.releaseAt <= nowMs) {
-    return { ...state, pending: null }
+    return { ...state, active: null, pending: null }
   }
   return { ...state, active: pending, pending: null }
 }
