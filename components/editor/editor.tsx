@@ -2,7 +2,7 @@
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import { mutate as mutateCache } from 'swr'
-import { Bell, CalendarClock, Frame, GalleryVerticalEnd, Grid2X2, Layers, LayoutTemplate, MonitorPlay, SlidersHorizontal, Sparkles, Type, X } from 'lucide-react'
+import { Bell, CalendarClock, Frame, GalleryVerticalEnd, Grid2X2, Layers, LayoutTemplate, MonitorPlay, SlidersHorizontal, Sparkles, Type } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, FrameStore, Layout, Widget } from '@/lib/types'
 import { THEME_META } from '@/lib/albums'
@@ -28,10 +28,10 @@ import { NotificationProvider } from '@/components/notifications/notification-pr
 import { ThemeToggle, TopBar } from './top-bar'
 import { PreviewOverlay } from './preview-overlay'
 import { LiveDataContext } from './widget-preview'
-import { cn } from '@/lib/utils'
 import { LibraryPanel } from './library-panel'
 import { FrameAdminPanel } from './frame-admin-panel'
 import { CanvasAdminPanel } from './canvas-admin/canvas-admin-panel'
+import { EditorDrawer, type EditorDrawerConfig } from './editor-drawer'
 import { IconButton } from './controls'
 
 const PANELS = [
@@ -46,6 +46,20 @@ const PANELS = [
 
 type PanelId = 'widgets' | 'frames' | (typeof PANELS)[number]['id']
 type DrawerId = PanelId | 'canvas' | 'properties'
+
+const DRAWER_CONFIGS: Record<DrawerId, EditorDrawerConfig> = {
+  widgets: { size: 'custom', width: 288, minWidth: 240, maxWidth: 420, resizable: true },
+  frames: { size: 'full', minWidth: 720, maxWidth: '100%', resizable: true },
+  canvas: { size: 'extra-large', minWidth: 480, maxWidth: '100%', resizable: true },
+  layers: { size: 'compact', minWidth: 320, resizable: true },
+  layouts: { size: 'medium', minWidth: 360, resizable: true },
+  albums: { size: 'medium', minWidth: 360, resizable: true },
+  fonts: { size: 'compact', minWidth: 320, resizable: true },
+  schedule: { size: 'medium', minWidth: 360, resizable: true },
+  notifications: { size: 'compact', minWidth: 320, resizable: true },
+  experiences: { size: 'medium', minWidth: 360, resizable: true },
+  properties: { size: 'compact', minWidth: 320, resizable: true },
+}
 
 function errorMessage(e: unknown) {
   return e instanceof Error ? e.message : 'Something went wrong'
@@ -389,6 +403,10 @@ export function Editor({
 
   const dismissDrawerOnEscape = useEffectEvent((e: KeyboardEvent) => {
     if (e.key !== 'Escape') return
+    const target = e.target
+    if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
+      return
+    }
     e.preventDefault()
     e.stopPropagation()
     closeDrawer()
@@ -551,26 +569,15 @@ export function Editor({
               onToggleNight={() => setNightPreview((value) => !value)}
               onDrop={addItem}
             />
-            <section
+            <EditorDrawer
               id="editor-drawer"
-              role="dialog"
-              aria-modal="false"
-              aria-labelledby="editor-drawer-title"
-              className={cn(
-                'editor-panel absolute inset-y-0 right-0 z-20 max-w-[calc(100%-1rem)] flex-col overflow-hidden border-l border-border shadow-xl',
-                activeDrawer === 'widgets' ? 'w-72' : 'w-[420px]',
-                activeDrawer ? 'flex' : 'hidden',
-              )}
+              title={drawerTitle}
+              open={activeDrawer !== null}
+              onClose={closeDrawer}
+              config={activeDrawer ? DRAWER_CONFIGS[activeDrawer] : undefined}
+              drawerKey={activeDrawer ?? undefined}
+              className={activeDrawer === 'frames' ? 'frame-console' : undefined}
             >
-              <header className="flex h-10 shrink-0 items-center justify-between border-b border-border px-3">
-                <h2 id="editor-drawer-title" className="text-base font-semibold tracking-tight">
-                  {drawerTitle}
-                </h2>
-                <IconButton label={`Close ${drawerTitle} panel`} onClick={closeDrawer}>
-                  <X className="size-4" aria-hidden />
-                </IconButton>
-              </header>
-              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
                 {canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}
                 {canManageFrames && !singleFrame && activeDrawer === 'canvas' && <CanvasAdminPanel />}
                 {activeDrawer === 'widgets' && (
@@ -605,8 +612,7 @@ export function Editor({
                     onSavePreset={savePreset}
                   />
                 )}
-              </div>
-            </section>
+            </EditorDrawer>
           </main>
 
           <aside aria-label="Inspector" className="editor-panel hidden min-h-0 flex-col overflow-hidden border-l border-border lg:flex lg:h-full lg:w-72 lg:shrink-0">

@@ -11,7 +11,11 @@ const hasClerk = Boolean(process.env.CLERK_SECRET_KEY && process.env.NEXT_PUBLIC
 export const dynamic = 'force-dynamic'
 
 export default async function Page({ searchParams }: { searchParams: Promise<{ frame?: string; panel?: string }> }) {
-  let canManageFrames = false
+  // Mirrors requireAdmin's dev-open gate: without Clerk, the admin APIs are
+  // reachable locally when no token is configured, so the console UI needs to
+  // match. Production without Clerk still fails closed.
+  const devOpenAdmin = !hasClerk && process.env.NODE_ENV !== 'production' && !process.env.CONSOLE_ADMIN_TOKEN
+  let canManageFrames = devOpenAdmin
   if (hasClerk) {
     const { userId, has } = await auth()
     if (!userId) {

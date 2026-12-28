@@ -1,78 +1,70 @@
 'use client'
 
 import { useState } from 'react'
+import { ArrowLeft } from 'lucide-react'
+import { Button } from '@/components/ui/button'
 import { AuditTab } from './frame-admin/audit-tab'
 import { ConflictsTab } from './frame-admin/conflicts-tab'
-import { DashboardTab } from './frame-admin/dashboard-tab'
-import { FleetTab } from './frame-admin/fleet-tab'
 import { FramesTab } from './frame-admin/frames-tab'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { FrameAdminDashboard } from './frame-admin/frame-admin-dashboard'
+import type { FrameAdminSubView, FrameAdminView } from './frame-admin/views'
 
-export type AdminTab = 'frames' | 'conflicts' | 'audit' | 'fleet'
+export type { FrameAdminView } from './frame-admin/views'
 
-const TABS: { id: AdminTab; label: string }[] = [
-  { id: 'frames', label: 'Frames' },
-  { id: 'conflicts', label: 'Conflicts' },
-  { id: 'audit', label: 'Audit' },
-  { id: 'fleet', label: 'Fleet' },
-]
+const SUB_VIEWS: Record<FrameAdminSubView, { title: string; description: string }> = {
+  frames: {
+    title: 'Enrollment & codes',
+    description: 'Registered frames and one-time enrollment codes',
+  },
+  conflicts: {
+    title: 'Conflicts',
+    description: 'Open and rejected sync conflicts across enrolled frames',
+  },
+  audit: {
+    title: 'Activity log',
+    description: 'Recent frame administration activity',
+  },
+}
 
 export function FrameAdminPanel() {
-  const [activeTab, setActiveTab] = useState<AdminTab>('frames')
+  const [view, setView] = useState<FrameAdminView>('dashboard')
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null)
 
-  if (selectedFrameId) {
+  if (view === 'dashboard') {
     return (
-      <div className="flex min-h-full flex-col bg-background">
-        <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <DashboardTab
-            instanceId={selectedFrameId}
-            onBack={() => setSelectedFrameId(null)}
-          />
-        </div>
-      </div>
+      <FrameAdminDashboard
+        selectedId={selectedFrameId}
+        onSelectFrame={setSelectedFrameId}
+        onOpenView={setView}
+      />
     )
   }
 
+  const meta = SUB_VIEWS[view]
+
   return (
-    <Tabs
-      value={activeTab}
-      onValueChange={(value) => setActiveTab(value as AdminTab)}
-      className="flex min-h-full flex-col gap-0 bg-background"
-    >
-      <TabsList
-        variant="line"
-        aria-label="Frame administration sections"
-        className="flex h-auto w-full shrink-0 rounded-none border-b border-border bg-card/40 px-1"
-      >
-        {TABS.map((tab) => (
-          <TabsTrigger
-            key={tab.id}
-            value={tab.id}
-            className="min-h-11 flex-1 rounded-none text-xs font-medium tracking-wide"
-          >
-            {tab.label}
-          </TabsTrigger>
-        ))}
-      </TabsList>
-      <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <TabsContent value="frames" className="mt-0">
-          <FramesTab />
-        </TabsContent>
-        <TabsContent value="conflicts" className="mt-0">
-          <ConflictsTab />
-        </TabsContent>
-        <TabsContent value="audit" className="mt-0">
-          <AuditTab />
-        </TabsContent>
-        <TabsContent value="fleet" className="mt-0">
-          <FleetTab
-            onSelectFrame={(id) => {
-              setSelectedFrameId(id)
-            }}
-          />
-        </TabsContent>
+    <div className="frame-console flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-8 shrink-0 gap-1 px-2 text-xs"
+          onClick={() => setView('dashboard')}
+        >
+          <ArrowLeft className="size-3.5" aria-hidden />
+          Back to fleet
+        </Button>
+        <div className="min-w-0">
+          <h2 className="truncate text-sm font-semibold text-foreground">{meta.title}</h2>
+          <p className="truncate text-[11px] text-muted-foreground">{meta.description}</p>
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4">
+        {view === 'frames' && <FramesTab />}
+        {view === 'conflicts' && <ConflictsTab />}
+        {view === 'audit' && <AuditTab />}
       </div>
-    </Tabs>
+    </div>
   )
 }

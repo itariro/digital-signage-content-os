@@ -12,7 +12,7 @@ const panelSources = Object.fromEntries(
   ]),
 )
 const shellSources = Object.fromEntries(
-  ['editor', 'top-bar', 'canvas', 'frame-switcher', 'preview-overlay'].map((name) => [
+  ['editor', 'editor-drawer', 'top-bar', 'canvas', 'frame-switcher', 'preview-overlay'].map((name) => [
     name,
     readFileSync(path.join(root, `components/editor/${name}.tsx`), 'utf8'),
   ]),
@@ -84,10 +84,11 @@ describe('editor visual system', () => {
   })
 
   it('uses shared action components for shell text and icon actions', () => {
-    const { editor, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
+    const { editor, 'editor-drawer': drawer, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
 
     expect(editor).toContain('import { IconButton } from')
-    expect(editor).toContain('<IconButton label={`Close ${drawerTitle} panel`} onClick={closeDrawer}>')
+    expect(editor).toContain('<EditorDrawer')
+    expect(drawer).toContain('<IconButton label={`Close ${title} panel`} onClick={onClose}>')
     expect(editor).toMatch(/<IconButton\s+label="Widgets"/)
 
     expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+onClick=\{onPreview\}\s+className=/)
@@ -172,14 +173,15 @@ describe('editor visual system', () => {
     expect(notifications).toContain('onClick={sendToLiveFrame}')
   })
 
-  it('uses shared editor sections, controls, actions, and semantic feedback in administration tabs', () => {
+  it('uses shared editor sections, controls, actions, and semantic feedback in administration views', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
-    expect(panel).toContain('<Tabs')
-    expect(panel).toMatch(/<TabsTrigger\b[^>]*\skey=\{tab\.id\}[^>]*>/)
-    expect(panel).toMatch(/<TabsTrigger\b[^>]*\svalue=\{tab\.id\}[^>]*>/)
-    expect(panel).toContain('<TabsList')
-    expect(panel).toContain('variant="line"')
+    expect(panel).not.toContain('<Tabs')
+    expect(panel).toContain('<FrameAdminDashboard')
+    expect(panel).toContain('onOpenView={setView}')
+    expect(panel).toContain("view === 'frames' && <FramesTab />")
+    expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")
+    expect(panel).toContain("view === 'audit' && <AuditTab />")
 
     for (const source of [frames, conflicts, audit]) {
       expect(source).toMatch(/<Section\s+title=/)
@@ -199,13 +201,14 @@ describe('editor visual system', () => {
     expect(conflicts).toContain('variant="destructive"')
   })
 
-  it('keeps administration tabs and workflows connected to their existing handlers', () => {
+  it('keeps administration views and workflows connected to their existing handlers', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
-    expect(panel).toContain('onValueChange={(value) => setActiveTab(value as AdminTab)}')
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="frames"[^>]*>\s*<FramesTab\s*\/>\s*<\/TabsContent>/)
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="conflicts"[^>]*>\s*<ConflictsTab\s*\/>\s*<\/TabsContent>/)
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="audit"[^>]*>\s*<AuditTab\s*\/>\s*<\/TabsContent>/)
+    expect(panel).toContain("const [view, setView] = useState<FrameAdminView>('dashboard')")
+    expect(panel).toContain("onClick={() => setView('dashboard')}")
+    expect(panel).toContain("view === 'frames' && <FramesTab />")
+    expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")
+    expect(panel).toContain("view === 'audit' && <AuditTab />")
 
     expect(frames).toContain('onClick={() => void issueCode()}')
     expect(frames).toContain('onClick={() => void issueCode(instance.id)}')

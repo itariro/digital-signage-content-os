@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 
 const root = path.resolve(__dirname, '..')
 const editorSource = readFileSync(path.join(root, 'components/editor/editor.tsx'), 'utf8')
+const drawerSource = readFileSync(path.join(root, 'components/editor/editor-drawer.tsx'), 'utf8')
 const librarySource = readFileSync(path.join(root, 'components/editor/library-panel.tsx'), 'utf8')
 
 describe('editor navigation shell', () => {
@@ -31,7 +32,17 @@ describe('editor navigation shell', () => {
   it('exposes an overlay state and Escape dismissal', () => {
     expect(editorSource).toContain('aria-expanded')
     expect(editorSource).toContain('Escape')
-    expect(editorSource).toContain('role="dialog"')
+    expect(drawerSource).toContain('role="dialog"')
+    expect(editorSource).toContain('<EditorDrawer')
+  })
+
+  it('routes every panel through the reusable EditorDrawer with per-drawer sizing', () => {
+    expect(editorSource).toContain('config={activeDrawer ? DRAWER_CONFIGS[activeDrawer] : undefined}')
+    expect(editorSource).toMatch(/widgets: \{ size: 'custom', width: 288, minWidth: 240, maxWidth: 420, resizable: true \}/)
+    expect(editorSource).toMatch(/frames: \{ size: 'full', minWidth: 720, maxWidth: '100%', resizable: true \}/)
+    expect(editorSource).toMatch(/canvas: \{ size: 'extra-large', minWidth: 480, maxWidth: '100%', resizable: true \}/)
+    expect(editorSource).toMatch(/layouts: \{ size: 'medium', minWidth: 360, resizable: true \}/)
+    expect(editorSource).toMatch(/layers: \{ size: 'compact', minWidth: 320, resizable: true \}/)
   })
 
   it('keeps the canvas, inspector, and existing editor panels mounted', () => {

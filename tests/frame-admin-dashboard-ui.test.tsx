@@ -108,12 +108,16 @@ describe('DashboardTab', () => {
     expect(screen.getByText('3 conflicts')).toBeTruthy()
     expect(screen.getByText('3 sync conflicts detected')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: /Versions & Dependencies/i }))
-    await act(async () => { await Promise.resolve() })
+    const metadataToggle = screen.getByRole('button', { name: /Technical Metadata/i })
+    expect(metadataToggle.getAttribute('aria-expanded')).toBe('true')
     expect(screen.getByText('pg').parentElement?.textContent).toBe('pg8.23.1')
     expect(screen.getByText('zod').parentElement?.textContent).toBe('zod4.6.7')
     expect(screen.getByText('Next.js').parentElement?.textContent).toBe('Next.js16.4.5')
     expect(screen.queryByText('next')).toBeNull()
+
+    fireEvent.click(metadataToggle)
+    await act(async () => { await Promise.resolve() })
+    expect(metadataToggle.getAttribute('aria-expanded')).toBe('false')
   })
 
   it('asks for confirmation before applying or rolling back an update', async () => {
@@ -196,5 +200,129 @@ describe('DashboardTab', () => {
     const actionCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/actions'))
     expect(actionCall).toBeDefined()
     expect(JSON.parse(String(actionCall?.[1]?.body ?? '{}'))).toMatchObject({ action: 'sync_now' })
+  })
+
+  it('opens the existing conflict-resolution workflow from the sync conflict banner', async () => {
+    const data: InstanceDashboardData = {
+      ...baseData,
+      openConflictsCount: 2,
+      telemetry: {
+        reportedAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        uptimeSeconds: 600,
+        appUptimeSeconds: 300,
+        appStatus: 'healthy',
+        systemStatus: 'healthy',
+        syncStatus: 'conflicts',
+        syncConflictCount: 1,
+        lastSyncAt: new Date().toISOString(),
+      },
+    }
+    globalThis.fetch = vi.fn(async () => Response.json(data)) as typeof fetch
+    const onResolveConflicts = vi.fn()
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} onResolveConflicts={onResolveConflicts} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    expect(screen.getByText('2 sync conflicts detected')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Resolve Conflicts' }))
+    expect(onResolveConflicts).toHaveBeenCalledOnce()
+  })
+
+  it('sends diagnostic, log, and error-clearing payloads through the actions endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/status')) return Response.json(baseData)
+      return Response.json({ ok: true })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    const lastActionBody = () => {
+      const calls = fetchMock.mock.calls.filter(([input]) => String(input).includes('/actions'))
+      return JSON.parse(String(calls[calls.length - 1]?.[1]?.body ?? '{}'))
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: /Fix & Diagnose/ }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(lastActionBody()).toMatchObject({ action: 'app_diagnostics', payload: { fix: true } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fetch Logs' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(lastActionBody()).toMatchObject({ action: 'fetch_logs', payload: { lines: 100 } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Diagnostics' }))
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getByRole('menuitem', { name: /Run Diagnostics/ }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(lastActionBody()).toMatchObject({ action: 'app_diagnostics', payload: { fix: false } })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Sync Errors' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+    expect(lastActionBody()).toMatchObject({ action: 'clear_sync_errors' })
+  })
+
+  it('disables a command while the same action is already queued or running', async () => {
+    globalThis.fetch = vi.fn(async () => Response.json({ ...baseData, recentCommands: [pendingCommand] })) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    expect(screen.getByRole('button', { name: 'Sync Now' }).hasAttribute('disabled')).toBe(true)
+    expect(screen.getByRole('button', { name: 'Reboot Device' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('renders command history columns and cancels pending commands through the existing endpoint', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, _init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/status')) return Response.json({ ...baseData, recentCommands: [pendingCommand] })
+      return Response.json({ ok: true })
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    for (const column of ['Command', 'Details', 'Status', 'Timestamp', 'Action']) {
+      expect(screen.getByRole('columnheader', { name: column })).toBeTruthy()
+    }
+    expect(screen.getByText('History of executed actions and system updates')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Sync Now command' }))
+    await act(async () => { await Promise.resolve() })
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel command' }))
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    const cancelCall = fetchMock.mock.calls.find(([input]) => String(input).includes('/actions/cmd-1/cancel'))
+    expect(cancelCall).toBeDefined()
+    expect(cancelCall?.[1]?.method).toBe('POST')
+  })
+
+  it('expands command details with the stored payload and reported logs', async () => {
+    const logsCommand: InstanceCommandRecord = {
+      ...pendingCommand,
+      id: 'cmd-logs',
+      action: 'fetch_logs',
+      payload: { lines: 100 },
+      status: 'completed',
+      completedAt: new Date().toISOString(),
+      result: { ok: true, summary: 'Fetched logs', stdout: 'line one\nline two' },
+    }
+    globalThis.fetch = vi.fn(async () => Response.json({ ...baseData, recentCommands: [logsCommand] })) as typeof fetch
+
+    render(<DashboardTab instanceId="frame-1" onBack={vi.fn()} />)
+    await act(async () => { await vi.advanceTimersByTimeAsync(0) })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Fetch Logs command' }))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByRole('menuitem', { name: /Copy logs/ })).toBeTruthy()
+    fireEvent.click(screen.getByRole('menuitem', { name: 'View details' }))
+    await act(async () => { await Promise.resolve() })
+
+    expect(screen.getByText('Action key')).toBeTruthy()
+    expect(screen.getByText(/"lines": 100/)).toBeTruthy()
+    expect(screen.getByText(/line one/)).toBeTruthy()
   })
 })
