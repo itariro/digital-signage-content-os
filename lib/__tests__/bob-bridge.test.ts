@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { bobVariantFor, createBobBridge, DEFAULT_BOB_THROTTLE_MS } from '../bob-bridge'
+import {
+  applyBobOverlay,
+  bobVariantFor,
+  createBobBridge,
+  DEFAULT_BOB_THROTTLE_MS,
+} from '../bob-bridge'
 import type { DisplayDecision, ExperienceContext, FrameNotification, FrameStore } from '../types'
 
 describe('bobVariantFor', () => {
@@ -79,34 +84,26 @@ function makeStore(): FrameStore {
   }
 }
 
-/** Fake deps with an injectable clock and a mutateStore that actually applies the mutator. */
+/** Fake deps with an injectable clock. The bridge has no store-write dependency. */
 function makeBridge(opts?: { throttleMs?: number; ruleName?: string; notifications?: FrameNotification[] }) {
-  // Base the fake clock on real time: normalizeFrameNotifications prunes by the
-  // real clock, so a clock anchored far in the past would make every synthetic
-  // card born-expired. Determinism comes from the *deltas* the tests advance.
   const base = Date.now()
   let clock = base
-  let store = makeStore()
+  const store = makeStore()
   store.experiences.rules[0].name = opts?.ruleName ?? 'Chores'
   store.notifications = opts?.notifications ?? []
   const getDecision = vi.fn(async (_frameId: string) => ({ decision: makeDecision(), context: makeContext(), store }))
-  const mutateStore = vi.fn(async (fn: (s: FrameStore) => FrameStore | void, _frameId: string) => {
-    store = fn(store) as FrameStore
-    return store
-  })
   const bridge = createBobBridge({
     getDecision,
-    mutateStore,
     now: () => clock,
     throttleMs: opts?.throttleMs,
   })
   return {
     bridge,
     getDecision,
-    mutateStore,
+    store,
     base,
     advance: (ms: number) => { clock += ms },
-    notifications: () => store.notifications ?? [],
+    overlay: (frameId = 'home') => bridge.overlay(frameId),
     setDecision: (decision: DisplayDecision) => {
       getDecision.mockImplementation(async () => ({ decision, context: makeContext(), store }))
     },
@@ -116,23 +113,31 @@ function makeBridge(opts?: { throttleMs?: number; ruleName?: string; notificatio
 describe('createBobBridge.tick', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
-    // Keep error-path tests quiet; the bridge logs structured JSON on failures.
     vi.spyOn(console, 'log').mockImplementation(() => {})
   })
 
-  it('publishes a notification built from the winning decision', async () => {
+  it('publishes an ephemeral notification built from the winning decision', async () => {
     const b = makeBridge()
     await b.bridge.tick('home')
 
-    expect(b.mutateStore).toHaveBeenCalledTimes(1)
-    const [note] = b.notifications()
-    expect(note.title).toBe('Chores')                 // rule name, not decision.reason
+    const [note] = b.overlay()
+    expect(note.title).toBe('Chores')
     expect(note.message).toBe('Well done!')
-    expect(note.variant).toBe('success')               // celebration → success
+    expect(note.variant).toBe('success')
     expect(note.eventKey).toBe('bob:r1')
-    expect(note.durationMs).toBe(30_000)               // normalize clamps to ≤60s; 30s passes through
+    expect(note.durationMs).toBe(30_000)
     expect(note.createdAt).toBe(new Date(b.base).toISOString())
     expect(note.id.length).toBeGreaterThan(0)
+    expect(b.store.notifications).toEqual([])
+  })
+
+  it('does not write the persisted store', async () => {
+    const storeModule = await import('../store')
+    const mutateSpy = vi.spyOn(storeModule, 'mutateStore')
+    const b = makeBridge()
+    await b.bridge.tick('home')
+    expect(mutateSpy).not.toHaveBeenCalled()
+    mutateSpy.mockRestore()
   })
 
   it('replaces the previous card by eventKey instead of stacking duplicates', async () => {
@@ -142,32 +147,49 @@ describe('createBobBridge.tick', () => {
     await b.bridge.tick('home')
 
     expect(b.getDecision).toHaveBeenCalledTimes(2)
-    expect(b.mutateStore).toHaveBeenCalledTimes(2)
-    // Same eventKey everywhere: the store keeps exactly one Bob entry.
-    const notes = b.notifications()
+    const notes = b.overlay()
     expect(notes).toHaveLength(1)
     expect(notes[0].eventKey).toBe('bob:r1')
   })
 
-  it('never evicts other notifications while re-publishing Bob cards', async () => {
+  it('expires the ephemeral card after its duration and re-publishes on a later tick', async () => {
+    const b = makeBridge()
+    await b.bridge.tick('home')
+    expect(b.overlay()).toHaveLength(1)
+
+    b.advance(30_001)
+    expect(b.overlay()).toHaveLength(0)
+
+    b.advance(DEFAULT_BOB_THROTTLE_MS)
+    await b.bridge.tick('home')
+    expect(b.overlay()).toHaveLength(1)
+  })
+
+  it('keeps operator notifications alongside the Bob overlay', async () => {
     const foreign: FrameNotification = {
       id: 'editor-test', title: 'From the editor', variant: 'info', durationMs: 60_000,
       createdAt: new Date().toISOString(),
     }
-    const b = makeBridge({ throttleMs: 1_000, notifications: [foreign] })
+    const b = makeBridge({ notifications: [foreign] })
     await b.bridge.tick('home')
-    // 40s of 1s cycles: the store is re-written on every publish, and each
-    // write replaces the prior bob:r1 card by eventKey (the harness's fake
-    // clock drives republish cadence; normalize's expiry uses the real clock,
-    // so neither card is pruned here — replace-by-key is what keeps it at one).
-    for (let i = 0; i < 40; i++) {
-      b.advance(1_001)
-      await b.bridge.tick('home')
-    }
 
-    const notes = b.notifications()
-    expect(notes.filter((n) => n.id === 'editor-test')).toHaveLength(1)
-    expect(notes.filter((n) => n.eventKey === 'bob:r1')).toHaveLength(1)
+    const merged = applyBobOverlay(b.store, b.overlay())
+    expect(merged.notifications?.filter((n) => n.id === 'editor-test')).toHaveLength(1)
+    expect(merged.notifications?.filter((n) => n.eventKey === 'bob:r1')).toHaveLength(1)
+    expect(b.store.notifications).toHaveLength(1)
+  })
+
+  it('replaces a stale persisted Bob card with the same eventKey in the overlay', async () => {
+    const stale: FrameNotification = {
+      id: 'old-bob', title: 'Old speech', message: 'old', variant: 'info',
+      durationMs: 60_000, createdAt: new Date().toISOString(), eventKey: 'bob:r1',
+    }
+    const b = makeBridge({ notifications: [stale] })
+    await b.bridge.tick('home')
+
+    const merged = applyBobOverlay(b.store, b.overlay())
+    expect(merged.notifications?.filter((n) => n.eventKey === 'bob:r1')).toHaveLength(1)
+    expect(merged.notifications?.find((n) => n.eventKey === 'bob:r1')?.message).toBe('Well done!')
   })
 
   it('publishes again when the decision id changes, replacing the same-rule card', async () => {
@@ -177,9 +199,7 @@ describe('createBobBridge.tick', () => {
     b.advance(DEFAULT_BOB_THROTTLE_MS + 1)
     await b.bridge.tick('home')
 
-    expect(b.mutateStore).toHaveBeenCalledTimes(2)
-    // Same rule → same eventKey → the newest speech replaces the old card.
-    const notes = b.notifications()
+    const notes = b.overlay()
     expect(notes).toHaveLength(1)
     expect(notes[0].message).toBe('Rain later')
     expect(notes[0].variant).toBe('info')
@@ -191,8 +211,7 @@ describe('createBobBridge.tick', () => {
     b.setDecision(makeDecision({ durationMs: 0 }))
     await b.bridge.tick('home')
 
-    // Below the 25s card floor, not the variant's shorter default.
-    expect(b.notifications()[0].durationMs).toBe(25_000)
+    expect(b.overlay()[0].durationMs).toBe(25_000)
   })
 
   it('clamps over-long durations to the 60s card maximum', async () => {
@@ -200,14 +219,14 @@ describe('createBobBridge.tick', () => {
     b.setDecision(makeDecision({ durationMs: 300_000 }))
     await b.bridge.tick('home')
 
-    expect(b.notifications()[0].durationMs).toBe(60_000)
+    expect(b.overlay()[0].durationMs).toBe(60_000)
   })
 
   it('falls back to decision.reason when the rule name is whitespace', async () => {
     const b = makeBridge({ ruleName: '   ' })
     await b.bridge.tick('home')
 
-    const [note] = b.notifications()
+    const [note] = b.overlay()
     expect(note).toBeDefined()
     expect(note.title).toBe('Chores complete')
     expect(note.eventKey).toBe('bob:r1')
@@ -218,8 +237,8 @@ describe('createBobBridge.tick', () => {
     b.setDecision(makeDecision({ ruleId: 'ghost' }))
     await b.bridge.tick('home')
 
-    expect(b.notifications()[0].title).toBe('Chores complete')
-    expect(b.notifications()[0].eventKey).toBe('bob:ghost')
+    expect(b.overlay()[0].title).toBe('Chores complete')
+    expect(b.overlay()[0].eventKey).toBe('bob:ghost')
   })
 
   it('publishes nothing when the decision has no bob', async () => {
@@ -228,7 +247,7 @@ describe('createBobBridge.tick', () => {
     await b.bridge.tick('home')
 
     expect(b.getDecision).toHaveBeenCalledTimes(1)
-    expect(b.mutateStore).not.toHaveBeenCalled()
+    expect(b.overlay()).toEqual([])
   })
 
   it('publishes nothing when speech is blank', async () => {
@@ -236,7 +255,7 @@ describe('createBobBridge.tick', () => {
     b.setDecision(makeDecision({ bob: { expression: 'thinking', speech: '   ' } }))
     await b.bridge.tick('home')
 
-    expect(b.mutateStore).not.toHaveBeenCalled()
+    expect(b.overlay()).toEqual([])
   })
 
   it('throttles: skips evaluation within the throttle window', async () => {
@@ -252,12 +271,8 @@ describe('createBobBridge.tick', () => {
     let release!: (value: { decision: DisplayDecision; context: ExperienceContext; store: FrameStore }) => void
     const pending = new Promise<{ decision: DisplayDecision; context: ExperienceContext; store: FrameStore }>((resolve) => { release = resolve })
     const getDecision = vi.fn((_frameId: string) => pending)
-    let store = makeStore()
-    const mutateStore = vi.fn(async (fn: (s: FrameStore) => FrameStore | void, _frameId: string) => {
-      store = fn(store) as FrameStore
-      return store
-    })
-    const bridge = createBobBridge({ getDecision, mutateStore })
+    const store = makeStore()
+    const bridge = createBobBridge({ getDecision })
 
     const first = bridge.tick('home')
     const second = bridge.tick('home')
@@ -265,7 +280,6 @@ describe('createBobBridge.tick', () => {
     await Promise.all([first, second])
 
     expect(getDecision).toHaveBeenCalledTimes(1)
-    expect(mutateStore).toHaveBeenCalledTimes(1)
     expect(bridge.stats().inflightSkips).toBe(1)
   })
 
@@ -277,10 +291,8 @@ describe('createBobBridge.tick', () => {
     expect(b.getDecision).toHaveBeenCalledTimes(2)
     expect(b.getDecision).toHaveBeenCalledWith('kitchen')
     expect(b.getDecision).toHaveBeenCalledWith('hallway')
-    expect(b.mutateStore).toHaveBeenCalledTimes(2)
-    // Second arg of mutateStore is the frameId
-    expect(b.mutateStore.mock.calls[0][1]).toBe('kitchen')
-    expect(b.mutateStore.mock.calls[1][1]).toBe('hallway')
+    expect(b.overlay('kitchen')).toHaveLength(1)
+    expect(b.overlay('hallway')).toHaveLength(1)
   })
 
   it('swallows getDecision failures and never rejects', async () => {
@@ -288,21 +300,7 @@ describe('createBobBridge.tick', () => {
     b.getDecision.mockRejectedValueOnce(new Error('db down'))
 
     await expect(b.bridge.tick('home')).resolves.toBeUndefined()
-    expect(b.mutateStore).not.toHaveBeenCalled()
-  })
-
-  it('retries publishing on the next tick after a mutateStore failure', async () => {
-    const b = makeBridge()
-    b.mutateStore.mockRejectedValueOnce(new Error('write failed'))
-
-    await expect(b.bridge.tick('home')).resolves.toBeUndefined()
-    expect(b.notifications()).toHaveLength(0)
-
-    b.advance(DEFAULT_BOB_THROTTLE_MS + 1)
-    await b.bridge.tick('home')
-
-    expect(b.mutateStore).toHaveBeenCalledTimes(2)
-    expect(b.notifications()).toHaveLength(1)
+    expect(b.overlay()).toEqual([])
   })
 
   it('honours a custom throttleMs', async () => {
@@ -321,7 +319,7 @@ describe('createBobBridge.tick', () => {
 
     await b.bridge.tick('home')
     b.advance(1)
-    await b.bridge.tick('home') // throttled
+    await b.bridge.tick('home')
 
     const stats = b.bridge.stats()
     expect(stats.ticks).toBe(2)

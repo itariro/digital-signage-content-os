@@ -10,20 +10,20 @@ const conflictsSource = readFileSync(path.join(root, 'components/editor/frame-ad
 const auditSource = readFileSync(path.join(root, 'components/editor/frame-admin/audit-tab.tsx'), 'utf8')
 
 describe('frame administration panel', () => {
-  it('provides three keyboard-operable buttons and mounts only the selected tab', () => {
-    expect(panelSource).toContain("export type AdminTab = 'frames' | 'conflicts' | 'audit'")
+  it('provides keyboard-operable tabs and mounts only the selected tab', () => {
+    expect(panelSource).toContain("export type AdminTab = 'frames' | 'conflicts' | 'audit' | 'fleet'")
     expect(panelSource).toMatch(/id: 'frames'[\s\S]*id: 'conflicts'[\s\S]*id: 'audit'/)
     expect(panelSource).toContain('<Tabs')
     expect(panelSource).toContain('<TabsList')
-    expect(panelSource).toContain('<TabsTrigger key={tab.id} value={tab.id}')
+    expect(panelSource).toContain('<TabsTrigger')
     expect(panelSource).toContain('onValueChange={(value) => setActiveTab(value as AdminTab)}')
-    expect(panelSource).toContain('<TabsContent value="frames"><FramesTab /></TabsContent>')
-    expect(panelSource).toContain('<TabsContent value="conflicts"><ConflictsTab /></TabsContent>')
-    expect(panelSource).toContain('<TabsContent value="audit"><AuditTab /></TabsContent>')
+    expect(panelSource).toContain('<TabsContent value="frames"')
+    expect(panelSource).toContain('<TabsContent value="conflicts"')
+    expect(panelSource).toContain('<TabsContent value="audit"')
   })
 
   it('lets the tab list grow with its 48px triggers so the indicator stays attached', () => {
-    expect(panelSource).toContain('className="flex group-data-horizontal/tabs:h-auto w-full shrink-0 rounded-none border-b border-border"')
+    expect(panelSource).toContain('h-auto w-full shrink-0 rounded-none border-b border-border')
   })
 
   it('mounts the panel only while the authorized drawer is active', () => {
@@ -48,6 +48,7 @@ describe('frame administration panel', () => {
     expect(conflictsSource).toContain('/resolve')
     expect(conflictsSource).toContain('isConflictList')
     expect(conflictsSource).toContain('await loadConflicts()')
+    expect(conflictsSource).toContain('Discard all rejected')
   })
 
   it('uses the audit endpoint and validates response rows', () => {

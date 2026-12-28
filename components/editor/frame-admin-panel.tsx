@@ -21,11 +21,10 @@ export function FrameAdminPanel() {
   const [activeTab, setActiveTab] = useState<AdminTab>('frames')
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null)
 
-  // When a frame is selected from the fleet list, show its per-frame dashboard
   if (selectedFrameId) {
     return (
-      <div className="flex min-h-full flex-col">
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+      <div className="flex min-h-full flex-col bg-background">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
           <DashboardTab
             instanceId={selectedFrameId}
             onBack={() => setSelectedFrameId(null)}
@@ -39,20 +38,34 @@ export function FrameAdminPanel() {
     <Tabs
       value={activeTab}
       onValueChange={(value) => setActiveTab(value as AdminTab)}
-      className="flex min-h-full flex-col gap-0"
+      className="flex min-h-full flex-col gap-0 bg-background"
     >
-      <TabsList variant="line" aria-label="Frame administration sections" className="flex group-data-horizontal/tabs:h-auto w-full shrink-0 rounded-none border-b border-border">
+      <TabsList
+        variant="line"
+        aria-label="Frame administration sections"
+        className="flex h-auto w-full shrink-0 rounded-none border-b border-border bg-card/40 px-1"
+      >
         {TABS.map((tab) => (
-          <TabsTrigger key={tab.id} value={tab.id} className="min-h-12 flex-1 rounded-none">
+          <TabsTrigger
+            key={tab.id}
+            value={tab.id}
+            className="min-h-11 flex-1 rounded-none text-xs font-medium tracking-wide"
+          >
             {tab.label}
           </TabsTrigger>
         ))}
       </TabsList>
-      <div className="min-h-0 flex-1 overflow-y-auto p-3">
-        <TabsContent value="frames"><FramesTab /></TabsContent>
-        <TabsContent value="conflicts"><ConflictsTab /></TabsContent>
-        <TabsContent value="audit"><AuditTab /></TabsContent>
-        <TabsContent value="fleet">
+      <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <TabsContent value="frames" className="mt-0">
+          <FramesTab />
+        </TabsContent>
+        <TabsContent value="conflicts" className="mt-0">
+          <ConflictsTab />
+        </TabsContent>
+        <TabsContent value="audit" className="mt-0">
+          <AuditTab />
+        </TabsContent>
+        <TabsContent value="fleet" className="mt-0">
           <FleetTab
             onSelectFrame={(id) => {
               setSelectedFrameId(id)

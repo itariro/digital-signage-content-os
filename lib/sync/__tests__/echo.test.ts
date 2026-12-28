@@ -14,6 +14,9 @@ beforeAll(() => {
   delete env.DATABASE_URL
   env.FRAME_DB_PATH = ':memory:'
   env.FRAME_DATA_DIR = '/tmp/scratchpad/echo-adata'
+  env.SYNC_ENDPOINT = 'http://fake'
+  env.SYNC_TOKEN = 'echo-token'
+  env.INSTANCE_ID = 'echo-inst'
 })
 
 async function freshDb() {

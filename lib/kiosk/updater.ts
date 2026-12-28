@@ -32,11 +32,13 @@ export function installerVersionFile(): string {
 // helpers that an older or newer release adds or removes.
 export const RUNTIME_FILES = [
   '/usr/local/bin/kiosk',
+  '/usr/local/bin/mural',
   '/usr/local/lib/kiosk/session.sh',
   '/usr/local/bin/kiosk-ctl',
   '/usr/local/bin/dscos-remote-action',
   '/etc/sudoers.d/dscos-remote',
-  '/usr/share/xsessions/kiosk.desktop',
+  '/usr/local/bin/kiosk-xinit',
+  '/etc/systemd/system/getty@tty1.service.d/override.conf',
   '/etc/systemd/system/dscos.service',
   '/etc/systemd/system/kiosk-update.service',
   '/etc/systemd/system/kiosk-update.timer',
@@ -61,23 +63,48 @@ export const MANAGED_TIMERS = [
   'kiosk-standby-off.timer',
 ]
 
-export interface TimerStateEntry {
+export interface UnitStateEntry {
   unit: string
   enabled: string
   active: string
 }
 
-export function timerStatePath(dest: string): string {
-  return path.join(dest, 'timers.json')
+export type TimerStateEntry = UnitStateEntry
+export type DisplayStateEntry = UnitStateEntry
+
+// Display services touched by the legacy session migration. Their enablement
+// and activation live in systemd, not in the runtime file list, so a failed
+// update must replay them along with the restored helper files.
+export const DISPLAY_UNITS = ['getty@tty1', 'lightdm']
+
+interface UnitStateStore {
+  file: string
+  key: string
+  units: string[]
 }
 
-export function readTimerState(dest: string): TimerStateEntry[] {
+const TIMER_STATE_STORE: UnitStateStore = { file: 'timers.json', key: 'timers', units: MANAGED_TIMERS }
+const DISPLAY_STATE_STORE: UnitStateStore = { file: 'display.json', key: 'units', units: DISPLAY_UNITS }
+
+function unitStatePath(dest: string, file: string): string {
+  return path.join(dest, file)
+}
+
+export function timerStatePath(dest: string): string {
+  return unitStatePath(dest, TIMER_STATE_STORE.file)
+}
+
+export function displayStatePath(dest: string): string {
+  return unitStatePath(dest, DISPLAY_STATE_STORE.file)
+}
+
+function readUnitState(dest: string, store: UnitStateStore): UnitStateEntry[] {
   try {
-    const parsed = JSON.parse(fs.readFileSync(timerStatePath(dest), 'utf8'))
-    const entries = Array.isArray(parsed?.timers) ? parsed.timers : []
-    return entries.filter((e: any): e is TimerStateEntry =>
+    const parsed = JSON.parse(fs.readFileSync(unitStatePath(dest, store.file), 'utf8'))
+    const entries = Array.isArray(parsed?.[store.key]) ? parsed[store.key] : []
+    return entries.filter((e: any): e is UnitStateEntry =>
       typeof e?.unit === 'string' &&
-      MANAGED_TIMERS.includes(e.unit) &&
+      store.units.includes(e.unit) &&
       typeof e?.enabled === 'string' &&
       typeof e?.active === 'string')
   } catch {
@@ -85,18 +112,49 @@ export function readTimerState(dest: string): TimerStateEntry[] {
   }
 }
 
-export function writeTimerState(dest: string, entries: TimerStateEntry[]): RuntimeFileResult {
+function writeUnitState(dest: string, store: UnitStateStore, entries: UnitStateEntry[]): RuntimeFileResult {
   try {
-    fs.writeFileSync(timerStatePath(dest), JSON.stringify({ timers: entries }, null, 2), { mode: 0o600 })
+    fs.writeFileSync(unitStatePath(dest, store.file), JSON.stringify({ [store.key]: entries }, null, 2), { mode: 0o600 })
     return { ok: true }
   } catch (e: unknown) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
 
-export function runtimeFiles(): string[] {
+export function readDisplayState(dest: string): DisplayStateEntry[] {
+  return readUnitState(dest, DISPLAY_STATE_STORE)
+}
+
+export function writeDisplayState(dest: string, entries: DisplayStateEntry[]): RuntimeFileResult {
+  return writeUnitState(dest, DISPLAY_STATE_STORE, entries)
+}
+
+export function readTimerState(dest: string): TimerStateEntry[] {
+  return readUnitState(dest, TIMER_STATE_STORE)
+}
+
+export function writeTimerState(dest: string, entries: TimerStateEntry[]): RuntimeFileResult {
+  return writeUnitState(dest, TIMER_STATE_STORE, entries)
+}
+
+function runtimePath(file: string): string {
   const root = process.env.KIOSK_RUNTIME_ROOT || ''
-  return RUNTIME_FILES.map((file) => (root ? path.join(root, file) : file))
+  return root ? path.join(/*turbopackIgnore: true*/ root, file) : file
+}
+
+export function runtimeFiles(): string[] {
+  return RUNTIME_FILES.map(runtimePath)
+}
+
+// Chromium-era frames keep a session script that launches Chromium. Once
+// finalization purges the legacy packages that script cannot start a browser,
+// so rollback to such an app must not be offered.
+export function usesLegacyChromiumSession(): boolean {
+  try {
+    return /chromium/i.test(fs.readFileSync(/*turbopackIgnore: true*/ runtimePath('/usr/local/lib/kiosk/session.sh'), 'utf8'))
+  } catch {
+    return false
+  }
 }
 
 export function runtimeBackupDir(version: string): string {
@@ -116,8 +174,9 @@ export function validateStaging(dir: string, expectedVersion?: string): boolean 
     const pkg = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'))
     if (!pkg?.version) return false
     if (expectedVersion && pkg.version !== expectedVersion) return false
-    if (!fs.existsSync(path.join(dir, '.next'))) return false
-    if (!fs.existsSync(path.join(dir, 'node_modules'))) return false
+    const standalone = path.join(dir, '.next', 'standalone')
+    if (!fs.existsSync(path.join(standalone, 'server.js'))) return false
+    if (!fs.existsSync(path.join(standalone, 'node_modules'))) return false
     // The installed CLI wrapper runs this file. A release without it would
     // remove `kiosk` from the frame after the switch.
     if (!fs.existsSync(path.join(dir, 'lib/kiosk/cli.ts'))) return false
@@ -140,7 +199,7 @@ export function readAppVersion(appDir: string): string {
 
 export function readInstallerVersion(): string {
   try {
-    return fs.readFileSync(installerVersionFile(), 'utf8').trim() || 'unknown'
+    return fs.readFileSync(/*turbopackIgnore: true*/ installerVersionFile(), 'utf8').trim() || 'unknown'
   } catch {
     return 'unknown'
   }
@@ -355,7 +414,7 @@ export interface UpdateState {
 
 export function readUpdateState(): UpdateState | null {
   try {
-    const raw = fs.readFileSync(stateFile(), 'utf8')
+    const raw = fs.readFileSync(/*turbopackIgnore: true*/ stateFile(), 'utf8')
     const parsed = JSON.parse(raw)
     if (typeof parsed === 'object' && parsed !== null) {
       return parsed as UpdateState
