@@ -1229,6 +1229,8 @@ build_kiosk_cli() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
     local tsc="${app_dir}/node_modules/.bin/tsc"
     local prebuilt="${app_dir}/lib/kiosk/cli-build"
+    local publish="${KIOSK_CLI_PUBLISH:-1}"
+    local stage_dir="${KIOSK_CLI_STAGE_DIR:-}"
     install -d -m 0755 /usr/local/lib/kiosk || return 1
     if [[ -f "${prebuilt}/kiosk/cli.js" ]]; then
         local tmp
@@ -1236,6 +1238,16 @@ build_kiosk_cli() {
         if ! cp -a "${prebuilt}/." "$tmp/"; then
             rm -rf "$tmp"
             return 1
+        fi
+        if [[ -n "$stage_dir" ]]; then
+            rm -rf "$stage_dir"
+            mkdir -p "$(dirname "$stage_dir")"
+            mv "$tmp" "$stage_dir" || { rm -rf "$tmp"; return 1; }
+            return 0
+        fi
+        if [[ "$publish" != "1" ]]; then
+            rm -rf "$tmp"
+            return 0
         fi
         publish_kiosk_build "$tmp" || return 1
         return 0
@@ -1270,6 +1282,16 @@ build_kiosk_cli() {
             rm -rf "$tmp"
             return 0
         fi
+        if [[ -n "$stage_dir" ]]; then
+            rm -rf "$stage_dir"
+            mkdir -p "$(dirname "$stage_dir")"
+            mv "$tmp" "$stage_dir" || { rm -rf "$tmp"; return 1; }
+            return 0
+        fi
+        if [[ "$publish" != "1" ]]; then
+            rm -rf "$tmp"
+            return 0
+        fi
         publish_kiosk_build "$tmp" || return 1
         return 0
     fi
@@ -1286,6 +1308,16 @@ build_kiosk_cli() {
         --declaration false --sourceMap false ); then
         # Keep the previous build: the failure may be transient (disk
         # full, power loss), and the old CLI stays safe to run.
+        rm -rf "$tmp"
+        return 0
+    fi
+    if [[ -n "$stage_dir" ]]; then
+        rm -rf "$stage_dir"
+        mkdir -p "$(dirname "$stage_dir")"
+        mv "$tmp" "$stage_dir" || { rm -rf "$tmp"; return 1; }
+        return 0
+    fi
+    if [[ "$publish" != "1" ]]; then
         rm -rf "$tmp"
         return 0
     fi
@@ -1329,12 +1361,14 @@ is_dscos_source() {
 stage_app_source() {
     local src=$1 dest=$2
     mkdir -p "$dest"
+    # Keep exclusions in sync with DEVELOPMENT_TOP_LEVEL/DEVELOPMENT_FILES in lib/storage/runtime-manifest.ts.
     tar -C "$src" \
         --exclude=.git --exclude=node_modules --exclude=.next --exclude=.data \
         --exclude=docs --exclude=tests --exclude=examples --exclude=.github \
         --exclude=.superpowers --exclude=scripts --exclude=before-and-after \
         --exclude=greploop --exclude=greploop-apps --exclude=unslop \
         --exclude=evidence-driven-testing --exclude=new-feature --exclude=code-structure \
+        --exclude=AGENTS.md --exclude=CLAUDE.md --exclude=README.md \
         -cf - . | tar -C "$dest" -xf -
 }
 
@@ -1490,10 +1524,10 @@ t_deploy_app() {
             return 1
         fi
     fi
-    # t_install_cli runs before this task, so build the compiled CLI now
-    # that node_modules exist. Without it the kiosk wrapper transparently
-    # falls back to running through tsx.
-    if ! build_kiosk_cli; then
+    # Build the CLI from the staged app, but do not publish it to the live
+    # wrapper location until the new standalone app has been validated.
+    if ! KIOSK_CLI_PUBLISH=0 KIOSK_CLI_STAGE_DIR=/usr/local/lib/kiosk/.build.staged build_kiosk_cli; then
+        rm -rf /usr/local/lib/kiosk/.build.staged
         restore_previous_app "$app_dir"
         return 1
     fi
@@ -1524,18 +1558,25 @@ t_build_app() {
         restore_previous_app "$app_dir"
         return 1
     fi
-    # Compile the CLI while the build dependencies (tsc) still exist; the
-    # standalone preparation below replaces node_modules with the traced
-    # runtime dependencies and removes TypeScript from the frame.
-    if ! build_kiosk_cli; then
+    # Compile the CLI while build dependencies still exist, but keep it staged
+    # until standalone prep and validation pass.
+    if ! KIOSK_CLI_PUBLISH=0 KIOSK_CLI_STAGE_DIR=/usr/local/lib/kiosk/.build.staged build_kiosk_cli; then
+        rm -rf /usr/local/lib/kiosk/.build.staged
         restore_previous_app "$app_dir"
         return 1
     fi
     # t_prepare_standalone validates the standalone tree. Only once it passes
     # is the replacement committed and the previous tree removed.
     if ! t_prepare_standalone; then
+        rm -rf /usr/local/lib/kiosk/.build.staged
         restore_previous_app "$app_dir"
         return 1
+    fi
+    if [[ -d /usr/local/lib/kiosk/.build.staged ]]; then
+        publish_kiosk_build /usr/local/lib/kiosk/.build.staged || {
+            restore_previous_app "$app_dir"
+            return 1
+        }
     fi
     commit_previous_app "$app_dir"
 }
@@ -1949,7 +1990,8 @@ t_enable_boot() {
 t_apt_clean() {
     apt-get clean
     apt-get autoremove --purge -y
-    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/*.deb 2>/dev/null || true
+    # Keep in sync with cleanPackageCaches() in lib/kiosk/standalone.ts.
+    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* 2>/dev/null || true
     rm -rf /root/.npm /root/.local/share/pnpm /root/.pnpm-store /root/.cache \
            /home/kiosk/.npm /home/kiosk/.local/share/pnpm /home/kiosk/.cache 2>/dev/null || true
 }

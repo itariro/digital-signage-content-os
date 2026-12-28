@@ -49,12 +49,20 @@ function isNullableDate(value: unknown): value is string | null {
 }
 
 function isFrameSummary(value: unknown): value is FrameSummary {
-  if (!isRecord(value) || !hasExactKeys(value, ['identifier', 'name', 'updatedAt', 'revision'])) return false
+  if (!isRecord(value)) return false
+  const allowed = ['identifier', 'name', 'updatedAt', 'revision', 'screenWidthMm', 'screenHeightMm']
+  if (!Object.keys(value).every((key) => allowed.includes(key))) return false
+  if (!['identifier', 'name', 'updatedAt', 'revision'].every((key) => Object.hasOwn(value, key))) return false
+  const screenWidthMm = value.screenWidthMm
+  const screenHeightMm = value.screenHeightMm
+  const validDim = (v: unknown) => v === undefined || v === null || (typeof v === 'number' && Number.isFinite(v))
   return (
     typeof value.identifier === 'string' &&
     typeof value.name === 'string' &&
     isNullableDate(value.updatedAt) &&
-    (value.revision === null || (typeof value.revision === 'number' && Number.isFinite(value.revision)))
+    (value.revision === null || (typeof value.revision === 'number' && Number.isFinite(value.revision))) &&
+    validDim(screenWidthMm) &&
+    validDim(screenHeightMm)
   )
 }
 
@@ -68,7 +76,7 @@ function isInstanceCard(value: unknown): value is InstanceCard {
   )
 }
 
-function isInstanceList(value: unknown): value is { instances: InstanceCard[] } {
+export function isInstanceList(value: unknown): value is { instances: InstanceCard[] } {
   return (
     isRecord(value) &&
     hasExactKeys(value, ['instances']) &&

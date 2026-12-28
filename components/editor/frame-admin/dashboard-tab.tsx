@@ -218,12 +218,20 @@ function ConfirmActionButton({
 
   return (
     <AlertDialog open={open} onOpenChange={setOpen}>
-      <AlertDialogTrigger asChild>
-        <Button variant={variant} size="sm" className="h-8 text-xs" disabled={disabled || sending}>
-          {sending ? <Spinner className="mr-1.5 size-3" /> : null}
-          {label}
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={(triggerProps) => (
+          <Button
+            {...triggerProps}
+            variant={variant}
+            size="sm"
+            className="h-8 text-xs"
+            disabled={disabled || sending}
+          >
+            {sending ? <Spinner className="mr-1.5 size-3" /> : null}
+            {label}
+          </Button>
+        )}
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>{confirmTitle}</AlertDialogTitle>
@@ -460,15 +468,24 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
       : null
 
   const versionEntries: Array<[string, string]> = t
-    ? [
-        ...(t.appVersion ? ([['App', `v${t.appVersion}`]] as Array<[string, string]>) : []),
-        ...(t.installerVersion ? ([['Installer', `v${t.installerVersion}`]] as Array<[string, string]>) : []),
-        ...(t.nodeVersion ? ([['Node', t.nodeVersion]] as Array<[string, string]>) : []),
-        ...(t.nextVersion ? ([['Next.js', t.nextVersion]] as Array<[string, string]>) : []),
-        ...(t.osName ? ([['OS', `${t.osName} ${t.osArch ?? ''}`.trim()]] as Array<[string, string]>) : []),
-        ...(t.hostname ? ([['Host', t.hostname]] as Array<[string, string]>) : []),
-        ...Object.entries(t.details?.dependencies ?? {}).slice(0, 6),
-      ]
+    ? (() => {
+        const entries: Array<[string, string]> = [
+          ...(t.appVersion ? ([['App', `v${t.appVersion}`]] as Array<[string, string]>) : []),
+          ...(t.installerVersion ? ([['Installer', `v${t.installerVersion}`]] as Array<[string, string]>) : []),
+          ...(t.nodeVersion ? ([['Node', t.nodeVersion]] as Array<[string, string]>) : []),
+          ...(t.osName ? ([['OS', `${t.osName} ${t.osArch ?? ''}`.trim()]] as Array<[string, string]>) : []),
+          ...(t.hostname ? ([['Host', t.hostname]] as Array<[string, string]>) : []),
+        ]
+        for (const [name, version] of Object.entries(t.details?.dependencies ?? {})) {
+          const label = name.toLowerCase() === 'next' ? 'Next.js' : name
+          if (entries.some(([existing]) => existing.toLowerCase() === label.toLowerCase())) continue
+          entries.push([label, version])
+        }
+        if (t.nextVersion && !entries.some(([label]) => label.toLowerCase() === 'next.js')) {
+          entries.push(['Next.js', t.nextVersion])
+        }
+        return entries
+      })()
     : []
 
   return (
@@ -501,12 +518,14 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
           </Button>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-8 text-xs">
-                Diagnostics
-                <ChevronDown className="ml-1 h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger
+              render={(triggerProps) => (
+                <Button {...triggerProps} variant="outline" size="sm" className="h-8 text-xs">
+                  Diagnostics
+                  <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                </Button>
+              )}
+            />
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => void dispatchAction('app_diagnostics', { fix: false })}>
                 Run Diagnostics
@@ -531,12 +550,14 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
           </DropdownMenu>
 
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline" size="sm" className="h-8 text-xs">
-                Updates
-                <ChevronDown className="ml-1 h-3.5 w-3.5" />
-              </Button>
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger
+              render={(triggerProps) => (
+                <Button {...triggerProps} variant="outline" size="sm" className="h-8 text-xs">
+                  Updates
+                  <ChevronDown className="ml-1 h-3.5 w-3.5" />
+                </Button>
+              )}
+            />
             <DropdownMenuContent align="end">
               <DropdownMenuItem onClick={() => void dispatchAction('app_update_check')}>
                 Check for Update
@@ -583,10 +604,12 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
         </Alert>
       )}
 
-      {t && (t.syncConflictCount ?? 0) > 0 && (
+      {t && ((t.syncConflictCount ?? 0) > 0 || t.syncStatus === 'conflicts' || Boolean(t.syncError)) && (
         <Alert variant="destructive">
           <AlertTriangle className="h-4 w-4" />
-          <AlertTitle>{t.syncConflictCount} sync conflicts detected</AlertTitle>
+          <AlertTitle>
+            {(t.syncConflictCount ?? 0) > 0 ? `${t.syncConflictCount} sync conflicts detected` : 'Sync issue detected'}
+          </AlertTitle>
           <AlertDescription className="flex flex-wrap items-center justify-between gap-2">
             <span>{t.syncError ?? 'Conflicting records occurred during sync.'}</span>
             <Button
@@ -660,6 +683,9 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
               {(t.syncConflictCount ?? 0) > 0 && (
                 <p className="text-xs text-red-400 tabular-nums">{t.syncConflictCount} conflicts</p>
               )}
+              {t.syncError && (t.syncConflictCount ?? 0) === 0 && (
+                <p className="mt-1 text-xs text-red-400 break-words">{t.syncError}</p>
+              )}
             </StatCard>
             {canvas && (
               <StatCard label="Canvas">
@@ -719,20 +745,23 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
       {t && (
         <Collapsible open={versionsOpen} onOpenChange={setVersionsOpen}>
           <Card className="border-border/80 bg-card/60">
-            <CollapsibleTrigger asChild>
-              <button
-                type="button"
-                className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold tracking-wider text-muted-foreground uppercase hover:bg-muted/30"
-              >
-                <span className="inline-flex items-center gap-2">
-                  <Activity className="h-3.5 w-3.5" />
-                  Versions &amp; Dependencies
-                </span>
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${versionsOpen ? 'rotate-180' : ''}`}
-                />
-              </button>
-            </CollapsibleTrigger>
+            <CollapsibleTrigger
+              render={(triggerProps) => (
+                <button
+                  {...triggerProps}
+                  type="button"
+                  className="flex w-full items-center justify-between px-4 py-3 text-left text-xs font-semibold tracking-wider text-muted-foreground uppercase hover:bg-muted/30"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <Activity className="h-3.5 w-3.5" />
+                    Versions &amp; Dependencies
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 transition-transform ${versionsOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+              )}
+            />
             <CollapsibleContent>
               <CardContent className="space-y-3 border-t border-border/70 pt-3">
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">

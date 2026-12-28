@@ -134,15 +134,58 @@ export function ConflictsTab() {
     }
   }
 
+  async function discardRejected() {
+    setBusyId('discard-all')
+    setActionError(null)
+    try {
+      const response = await fetch('/api/sync/conflicts', {
+        method: 'POST',
+        credentials: 'same-origin',
+      })
+      if (response.status === 401 || response.status === 403) {
+        setState({ status: 'unauthorized' })
+        return
+      }
+      if (!response.ok) {
+        setActionError({ id: 'discard-all', message: `Request error (${response.status}) discarding rejected conflicts.` })
+        return
+      }
+      const body: unknown = await response.json()
+      if (!isRecord(body) || body.ok !== true || typeof body.discarded !== 'number') {
+        setActionError({ id: 'discard-all', message: 'Request error: the server returned an invalid result.' })
+        return
+      }
+      await loadConflicts()
+    } catch {
+      setActionError({ id: 'discard-all', message: 'Request error: could not discard rejected conflicts.' })
+    } finally {
+      setBusyId(null)
+    }
+  }
+
   return (
     <section aria-label="Conflicts" className="space-y-3">
       <Section
         title="Open and rejected conflicts"
         action={
           state.status === 'loaded' && (
-            <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
-              {state.conflicts.length}
-            </Badge>
+            <div className="flex items-center gap-2">
+              <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
+                {state.conflicts.length}
+              </Badge>
+              {state.conflicts.some((conflict) => conflict.status === 'rejected') && (
+                <EditorButton
+                  type="button"
+                  onClick={() => void discardRejected()}
+                  disabled={busyId !== null}
+                  variant="destructive"
+                  className="text-xs"
+                >
+                  <Trash2 className="mr-1.5 h-3.5 w-3.5" />
+                  {busyId === 'discard-all' ? 'Working…' : 'Discard all rejected'}
+                </EditorButton>
+              )}
+            </div>
           )
         }
       >
@@ -163,6 +206,11 @@ export function ConflictsTab() {
       {state.status === 'error' && (
         <Alert variant="destructive">
           <AlertDescription>{state.message}</AlertDescription>
+        </Alert>
+      )}
+      {actionError?.id === 'discard-all' && (
+        <Alert variant="destructive">
+          <AlertDescription>{actionError.message}</AlertDescription>
         </Alert>
       )}
       {state.status === 'loaded' && state.conflicts.length === 0 && (

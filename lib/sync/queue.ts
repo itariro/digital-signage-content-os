@@ -81,6 +81,21 @@ export async function failedCount() {
   return rows.length
 }
 
+export async function resetFailed() {
+  const db = getDb()
+  const { syncQueue } = getTables()
+  const rows = await db.select({ id: syncQueue.id, status: syncQueue.status })
+    .from(syncQueue)
+    .where(inArray(syncQueue.status, ['failed', 'conflict']))
+  const now = new Date()
+  for (const row of rows) {
+    await db.update(syncQueue)
+      .set({ status: 'pending', attempts: 0, nextAttemptAt: now })
+      .where(eq(syncQueue.id, row.id))
+  }
+  return rows.length
+}
+
 /** Discard terminal conflict rows for an entity whose conflict was resolved on the console. */
 export async function discardConflictsFor(entityId: string) {
   const db = getDb()

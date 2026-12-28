@@ -656,7 +656,8 @@ function restoreUnitState(
       case 'enabled-runtime': {
         add(timerCommandError(execCmd('systemctl', ['enable', entry.unit]), entry.unit, 'enable', tolerateMissing))
         if (entry.active === 'active') {
-          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start', tolerateMissing))
+          // restart picks up restored unit-file/override changes for already-running units (e.g. getty@tty1).
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
         } else if (entry.active === 'inactive') {
           // enable --now in the installer may have started a unit that was
           // stopped before the update; put it back to stopped.
@@ -680,7 +681,7 @@ function restoreUnitState(
         // A static unit has no enablement symlink, but its activation still
         // changes during the update; replay active/stopped.
         if (entry.active === 'active') {
-          add(timerCommandError(execCmd('systemctl', ['start', entry.unit]), entry.unit, 'start', tolerateMissing))
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
         } else if (entry.active === 'inactive') {
           add(timerCommandError(execCmd('systemctl', ['stop', entry.unit]), entry.unit, 'stop', tolerateMissing))
         }

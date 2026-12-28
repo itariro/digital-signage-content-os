@@ -86,7 +86,27 @@ export function prepareStandalone(appDir: string): StandaloneResult {
     if (fs.existsSync(drizzleSource)) {
       copyTree(drizzleSource, path.join(standalone, 'drizzle'))
     }
-    fs.mkdirSync(path.join(standalone, '.next', 'cache'), { recursive: true })
+    const initSql = path.join(standalone, 'drizzle', 'sqlite', '0000_init.sql')
+    if (!fs.existsSync(initSql)) {
+      return { ok: false, error: `standalone runtime is missing ${initSql}` }
+    }
+    const cacheDir = path.join(standalone, '.next', 'cache')
+    fs.mkdirSync(cacheDir, { recursive: true })
+    try {
+      // Best-effort: match install-kiosk.sh ownership for the kiosk service user.
+      const passwd = fs.readFileSync('/etc/passwd', 'utf8')
+      const kiosk = passwd.split('\n').find((line) => line.startsWith('kiosk:'))
+      if (kiosk) {
+        const [, , uid, gid] = kiosk.split(':')
+        const parsedUid = Number(uid)
+        const parsedGid = Number(gid)
+        if (Number.isInteger(parsedUid) && Number.isInteger(parsedGid)) {
+          fs.chownSync(cacheDir, parsedUid, parsedGid)
+        }
+      }
+    } catch {
+      // best effort
+    }
     fs.mkdirSync(path.join(standalone, 'node_modules'), { recursive: true })
     ensureBetterSqliteLink(standalone)
     ensureDrizzleOrm(appDir, standalone)
