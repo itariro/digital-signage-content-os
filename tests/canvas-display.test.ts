@@ -72,6 +72,11 @@ describe('frame display canvas takeover', () => {
     expect(overlay).toContain('syncedNow')
   })
 
+  it('uses the shared deadline scheduler for identify expiry', () => {
+    expect(overlay).toContain('scheduleCanvasDeadline(')
+    expect(overlay).not.toContain('setInterval')
+  })
+
   it('starts the dedicated clock probe from the kiosk lifecycle', () => {
     const lifecycle = readFileSync(path.join(root, 'lib/lifecycle/index.ts'), 'utf8')
     expect(lifecycle).toContain('startClockProbe(')

@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import type { CanvasClock } from '@/lib/canvas/clock'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
+import { scheduleCanvasDeadline } from '@/lib/canvas/stage'
 import { fontStack } from '@/lib/fonts'
 
 export function IdentifyOverlay({
@@ -22,12 +23,17 @@ export function IdentifyOverlay({
   useEffect(() => {
     setVisible(true)
     if (!identify) return
-    const check = () => {
-      if (syncedNow() >= identify.until) setVisible(false)
+    if (syncedNow() >= identify.until) {
+      setVisible(false)
+      return
     }
-    check()
-    const id = window.setInterval(check, 250)
-    return () => window.clearInterval(id)
+    return scheduleCanvasDeadline({
+      deadline: identify.until,
+      syncedNow,
+      setTimer: (callback, delay) => window.setTimeout(callback, delay),
+      clearTimer: (handle) => window.clearTimeout(handle),
+      onDue: () => setVisible(false),
+    })
   }, [identify?.until, syncedNow])
 
   if (!identify || !visible) return null

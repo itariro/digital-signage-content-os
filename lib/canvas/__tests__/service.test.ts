@@ -509,6 +509,44 @@ describe('releaseCanvas and identifyCanvas', () => {
     }
   })
 
+  it('keeps the new revision delivery lead when releasing after an update goes live', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        active: { ...row.data.pending, releaseAt: Date.now() + 4_000 },
+        pending: null,
+      })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: { ...row.data.pending, effectiveAt: Date.now() - 1_000, releaseAt: null },
+      })
+    }
+
+    const releaseStarted = Date.now()
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBeGreaterThanOrEqual(releaseStarted + 14_000)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.revision).toBe(second.revision)
+      expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
   it('identifies a draft canvas and clears identification with zero seconds', async () => {
     const { layoutId } = await seed()
     const started = await identifyCanvas({ layoutId, seconds: 10, actor: 'op' })

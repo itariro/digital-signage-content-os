@@ -365,14 +365,12 @@ async function releaseCanvasNow(input: {
   let releaseAt = now + chosenLead
   for (const row of affected) {
     if (!enrolled.has(row.instanceId)) continue
-    const deployments = [
-      row.data.active?.canvasId === layout.id ? row.data.active : null,
-      row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now ? row.data.pending : null,
-    ]
-    for (const deployment of deployments) {
-      if (deployment && deployment.releaseAt !== null && deployment.releaseAt > now && deployment.releaseAt < releaseAt) {
-        releaseAt = deployment.releaseAt
-      }
+    const pendingLive = row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now
+      ? row.data.pending
+      : null
+    const owner = pendingLive ?? (row.data.active?.canvasId === layout.id ? row.data.active : null)
+    if (owner && owner.releaseAt !== null && owner.releaseAt > now && owner.releaseAt < releaseAt) {
+      releaseAt = owner.releaseAt
     }
   }
   const revision = await deploymentRevisionOf(rows, layout.id)
