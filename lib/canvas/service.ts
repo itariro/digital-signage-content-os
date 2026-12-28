@@ -362,7 +362,19 @@ async function releaseCanvasNow(input: {
     row.data.active?.canvasId === layout.id || row.data.pending?.canvasId === layout.id,
   )
   const chosenLead = leadMs(input.leadMs, affected.map(() => true))
-  const releaseAt = now + chosenLead
+  let releaseAt = now + chosenLead
+  for (const row of affected) {
+    if (!enrolled.has(row.instanceId)) continue
+    const deployments = [
+      row.data.active?.canvasId === layout.id ? row.data.active : null,
+      row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now ? row.data.pending : null,
+    ]
+    for (const deployment of deployments) {
+      if (deployment && deployment.releaseAt !== null && deployment.releaseAt > now && deployment.releaseAt < releaseAt) {
+        releaseAt = deployment.releaseAt
+      }
+    }
+  }
   const revision = await deploymentRevisionOf(rows, layout.id)
   const updates: { instanceId: string; state: CanvasState }[] = []
   const members: DeployMember[] = []

@@ -501,7 +501,7 @@ describe('releaseCanvas and identifyCanvas', () => {
     const released = await releaseCanvas({ layoutId, actor: 'op' })
     expect(released.ok).toBe(true)
     if (!released.ok) return
-    expect(released.releaseAt).toBeGreaterThan(automaticCutoff)
+    expect(released.releaseAt).toBe(automaticCutoff)
     for (const id of ['fa', 'fb', 'fc']) {
       const row = await getCanvasState(id)
       expect(row?.data.active?.releaseAt).toBe(automaticCutoff)
