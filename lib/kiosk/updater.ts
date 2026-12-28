@@ -134,14 +134,6 @@ export function writeTimerState(dest: string, entries: TimerStateEntry[]): Runti
   }
 }
 
-// Files the tty1 autologin session needs. Finalization refreshes these in the
-// saved rollback snapshot once the legacy display purge commits, so a later
-// rollback replays getty state together with the files it depends on.
-export const DISPLAY_RUNTIME_FILES = [
-  '/usr/local/bin/kiosk-xinit',
-  '/etc/systemd/system/getty@tty1.service.d/override.conf',
-]
-
 function runtimePath(file: string): string {
   const root = process.env.KIOSK_RUNTIME_ROOT || ''
   return root ? path.join(/*turbopackIgnore: true*/ root, file) : file
@@ -151,8 +143,15 @@ export function runtimeFiles(): string[] {
   return RUNTIME_FILES.map(runtimePath)
 }
 
-export function displayRuntimeFiles(): string[] {
-  return DISPLAY_RUNTIME_FILES.map(runtimePath)
+// Chromium-era frames keep a session script that launches Chromium. Once
+// finalization purges the legacy packages that script cannot start a browser,
+// so rollback to such an app must not be offered.
+export function usesLegacyChromiumSession(): boolean {
+  try {
+    return /chromium/i.test(fs.readFileSync(/*turbopackIgnore: true*/ runtimePath('/usr/local/lib/kiosk/session.sh'), 'utf8'))
+  } catch {
+    return false
+  }
 }
 
 export function runtimeBackupDir(version: string): string {
@@ -311,47 +310,6 @@ export function restoreRuntimeFiles(dest: string): RuntimeFileResult {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
   return errors.length ? { ok: false, error: errors.join('; ') } : { ok: true }
-}
-
-/**
- * Re-record the listed files in an existing snapshot from their current disk
- * state. Used after the legacy display purge commits: lightdm is gone, so
- * rollback must keep the getty session's files even when the pre-update
- * snapshot recorded them absent.
- */
-export function refreshRuntimeFiles(dest: string, files: string[]): RuntimeFileResult {
-  try {
-    const manifestPath = path.join(dest, 'manifest.json')
-    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-    const entries: RuntimeManifestEntry[] = Array.isArray(manifest?.files) ? manifest.files : []
-    const wanted = new Set(files)
-    let nextBlob = entries.reduce((max, entry) => {
-      const match = /^f(\d+)$/.exec(entry.blob ?? '')
-      return match ? Math.max(max, Number(match[1]) + 1) : max
-    }, 0)
-    for (const entry of entries) {
-      if (!wanted.has(entry.path)) continue
-      try {
-        const stat = fs.statSync(entry.path)
-        if (!stat.isFile()) throw Object.assign(new Error('not a file'), { code: 'ENOENT' })
-        const blob = `f${nextBlob++}`
-        fs.copyFileSync(entry.path, path.join(dest, 'files', blob))
-        fs.chmodSync(path.join(dest, 'files', blob), stat.mode & 0o7777)
-        entry.present = true
-        entry.mode = stat.mode & 0o7777
-        entry.blob = blob
-      } catch (e: unknown) {
-        if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e
-        entry.present = false
-        delete entry.mode
-        delete entry.blob
-      }
-    }
-    fs.writeFileSync(manifestPath, JSON.stringify({ files: entries }, null, 2), { mode: 0o600 })
-    return { ok: true }
-  } catch (e: unknown) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
-  }
 }
 
 const RELEASE_VERSION_RE = /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/

@@ -84,7 +84,7 @@ export async function failedCount() {
 /**
  * Requeue items whose retries were exhausted by transient failures (network,
  * server). Conflict rows stay terminal: their baseRevision is already stale,
- * and pushing again would only reopen the same edit as a new conflict — even
+ * and pushing again would only reopen the same edit as a new conflict, even
  * after the operator resolved it, because push runs before the pull that
  * delivers the resolution. Conflicts clear through the console resolution and
  * the pull that discards them (discardConflictsFor).

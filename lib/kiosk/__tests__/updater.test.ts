@@ -11,7 +11,6 @@ import {
   acquireUpdateLock,
   backupRuntimeFiles,
   restoreRuntimeFiles,
-  refreshRuntimeFiles,
   readTimerState,
   writeTimerState,
   RUNTIME_FILES,
@@ -176,22 +175,6 @@ describe('updater', () => {
       const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-'))
       const result = restoreRuntimeFiles(path.join(base, 'missing'))
       expect(result.ok).toBe(false)
-    })
-
-    it('refreshRuntimeFiles records files created after the snapshot was taken', () => {
-      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-'))
-      const bin = path.join(base, 'bin')
-      fs.mkdirSync(bin)
-      const xinit = path.join(bin, 'kiosk-xinit')
-      const snapshot = path.join(base, 'snapshot')
-      expect(backupRuntimeFiles([xinit], snapshot)).toEqual({ ok: true })
-      fs.writeFileSync(xinit, 'committed xinit', { mode: 0o755 })
-
-      expect(refreshRuntimeFiles(snapshot, [xinit])).toEqual({ ok: true })
-      expect(restoreRuntimeFiles(snapshot)).toEqual({ ok: true })
-      expect(fs.existsSync(xinit)).toBe(true)
-      expect(fs.readFileSync(xinit, 'utf8')).toBe('committed xinit')
-      expect(fs.statSync(xinit).mode & 0o777).toBe(0o755)
     })
   })
 

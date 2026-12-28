@@ -173,8 +173,9 @@ fi
 if [ "$2" = "--update-runtime" ]; then
   echo "new runtime" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk"
   if [ "\${FAKE_WRITE_DISPLAY:-0}" = "1" ]; then
-    mkdir -p "$KIOSK_RUNTIME_ROOT/usr/local/bin" "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d"
+    mkdir -p "$KIOSK_RUNTIME_ROOT/usr/local/bin" "$KIOSK_RUNTIME_ROOT/usr/local/lib/kiosk" "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d"
     echo "xinit" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk-xinit"
+    echo "surf session" > "$KIOSK_RUNTIME_ROOT/usr/local/lib/kiosk/session.sh"
     echo "autologin" > "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d/override.conf"
   fi
   if [ "\${FAKE_BASH_FAIL:-0}" = "1" ]; then echo "runtime boom" >&2; exit 1; fi
@@ -289,26 +290,54 @@ describe('update command', () => {
     expect(JSON.parse(fs.readFileSync(h.statePath, 'utf8')).lastBackup).toBeNull()
   })
 
-  it('keeps the getty autologin files when rolling back after the legacy display purge', async () => {
+  it('blocks rollback to a Chromium-era app after the legacy display purge', async () => {
     h = setupHarness()
     mockRelease(h)
     process.env.FAKE_WRITE_DISPLAY = '1'
     const xinit = path.join(h.runtimeRoot, 'usr', 'local', 'bin', 'kiosk-xinit')
+    const session = path.join(h.runtimeRoot, 'usr', 'local', 'lib', 'kiosk', 'session.sh')
     const override = path.join(h.runtimeRoot, 'etc', 'systemd', 'system', 'getty@tty1.service.d', 'override.conf')
+    fs.mkdirSync(path.dirname(session), { recursive: true })
+    fs.writeFileSync(session, '#!/bin/bash\nchromium-browser --kiosk http://localhost:3000\n', { mode: 0o755 })
 
     const apply = await runCli(['update', 'apply', '--yes'])
     expect(apply.exitCode).toBe(0)
+    expect(fs.readFileSync(session, 'utf8')).toContain('surf session')
     expect(fs.existsSync(xinit)).toBe(true)
     expect(fs.existsSync(override)).toBe(true)
+    expect(apply.stderr).toContain('rollback to the previous Chromium-era app is unavailable')
 
     const rollback = await runCli(['update', 'rollback', '--yes'])
-    expect(rollback.exitCode).toBe(0)
-    // Both files were absent before the update. Finalization purged lightdm
-    // and refreshed the snapshot, so rollback keeps the session files that
-    // the replayed getty state relies on.
+    expect(rollback.exitCode).toBe(1)
+    expect(rollback.stderr).toContain('rollback unavailable')
+    expect(rollback.stderr).toContain('kiosk update apply --yes')
+    // The new app stays installed with the Surf session and launcher.
+    expect(appVersion(h)).toBe('0.9.0')
+    expect(fs.readFileSync(session, 'utf8')).toContain('surf session')
     expect(fs.existsSync(xinit)).toBe(true)
     expect(fs.existsSync(override)).toBe(true)
-    expect(fs.readFileSync(h.logPath, 'utf8')).toContain('systemctl restart getty@tty1')
+    // The Chromium-era backup is gone instead of lingering as a dead target.
+    expect(fs.existsSync(path.join(h.updateRoot, 'backup', '0.9.0'))).toBe(false)
+    expect(fs.existsSync(path.join(h.updateRoot, 'runtime-backup', '0.9.0'))).toBe(false)
+    const state = JSON.parse(fs.readFileSync(h.statePath, 'utf8'))
+    expect(state.lastBackup).toBeUndefined()
+    expect(state.rollbackUnavailable).toBe('legacy-display-purged')
+  })
+
+  it('still rolls back a failed update on a Chromium-era frame before finalization', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    process.env.FAKE_RESTART_FAIL = '1'
+    const session = path.join(h.runtimeRoot, 'usr', 'local', 'lib', 'kiosk', 'session.sh')
+    fs.mkdirSync(path.dirname(session), { recursive: true })
+    fs.writeFileSync(session, '#!/bin/bash\nchromium-browser --kiosk http://localhost:3000\n', { mode: 0o755 })
+
+    const result = await runCli(['update', 'apply', '--yes'])
+    expect(result.exitCode).toBe(1)
+    expect(result.stderr).toMatch(/rollback|rolled back/)
+    expect(appVersion(h)).toBe('0.8.0')
+    expect(fs.readFileSync(session, 'utf8')).toContain('chromium-browser')
+    expect(fs.readFileSync(h.logPath, 'utf8')).not.toContain('--finalize-runtime')
   })
 
   it('rewrites CI-absolute external shims in the staged release before switching', async () => {

@@ -22,8 +22,7 @@ import {
   runtimeFiles,
   backupRuntimeFiles,
   restoreRuntimeFiles,
-  refreshRuntimeFiles,
-  displayRuntimeFiles,
+  usesLegacyChromiumSession,
   isRuntimeBackupIncomplete,
   markRuntimeBackupComplete,
   MANAGED_TIMERS,
@@ -600,12 +599,18 @@ function writeUpdateState(state: Record<string, unknown>): void {
   fs.writeFileSync(p, JSON.stringify(state, null, 2))
 }
 
-// Snapshot systemd's enabled/active view of the managed timers. The files are
-// saved separately; this records the state that only systemd holds so rollback
-// can put it back. An absent unit is a known state; a unit that exists but
-// answers nothing means systemd could not be asked, so the update aborts
-// rather than guessing "disabled" and stopping a timer on rollback.
+// Snapshot systemd's enabled/active view of the units an update touches. The
+// files are saved separately; this records the state that only systemd holds
+// so rollback can put it back. An absent unit is a known state; a unit that
+// exists but answers nothing means systemd could not be asked, so the update
+// aborts rather than guessing a state and stopping a unit on rollback.
 const TIMER_UNIT_DIRS = ['/etc/systemd/system', '/run/systemd/system', '/usr/lib/systemd/system', '/lib/systemd/system']
+
+interface UnitStateEntry {
+  unit: string
+  enabled: string
+  active: string
+}
 
 function timerUnitFile(unit: string): string | null {
   const fs = require('node:fs')
@@ -618,23 +623,32 @@ function timerUnitFile(unit: string): string | null {
   return null
 }
 
-function captureTimerState(dest: string): string | null {
+function captureUnitState(
+  dest: string,
+  units: string[],
+  unitExists: (unit: string) => boolean,
+  write: (dest: string, entries: UnitStateEntry[]) => { ok: boolean; error?: string },
+): string | null {
   try {
-    const entries = MANAGED_TIMERS.map((unit) => {
+    const entries = units.map((unit) => {
       const enabled = execCmd('systemctl', ['is-enabled', unit])
       const state = enabled.stdout.trim()
       if (!state) {
-        if (!timerUnitFile(unit)) return { unit, enabled: 'absent', active: 'inactive' }
+        if (!unitExists(unit)) return { unit, enabled: 'absent', active: 'inactive' }
         throw new Error(`could not read the enablement state of ${unit} (${enabled.stderr.trim() || `exit ${enabled.status}`})`)
       }
       const active = execCmd('systemctl', ['is-active', unit]).stdout.trim() || 'unknown'
       return { unit, enabled: state, active }
     })
-    const saved = writeTimerState(dest, entries)
-    return saved.ok ? null : saved.error ?? 'could not write timer state'
+    const saved = write(dest, entries)
+    return saved.ok ? null : saved.error ?? 'could not write unit state'
   } catch (e: unknown) {
     return e instanceof Error ? e.message : String(e)
   }
+}
+
+function captureTimerState(dest: string): string | null {
+  return captureUnitState(dest, MANAGED_TIMERS, (unit) => timerUnitFile(unit) !== null, writeTimerState)
 }
 
 // "not loaded"/"not found" answers are expected while restoring a unit that was
@@ -715,22 +729,7 @@ function unitFileExists(unit: string): boolean {
 }
 
 function captureDisplayState(dest: string): string | null {
-  try {
-    const entries = DISPLAY_UNITS.map((unit) => {
-      const enabled = execCmd('systemctl', ['is-enabled', unit])
-      const state = enabled.stdout.trim()
-      if (!state) {
-        if (!unitFileExists(unit)) return { unit, enabled: 'absent', active: 'inactive' }
-        throw new Error(`could not read the enablement state of ${unit} (${enabled.stderr.trim() || `exit ${enabled.status}`})`)
-      }
-      const active = execCmd('systemctl', ['is-active', unit]).stdout.trim() || 'unknown'
-      return { unit, enabled: state, active }
-    })
-    const saved = writeDisplayState(dest, entries)
-    return saved.ok ? null : saved.error ?? 'could not write display state'
-  } catch (e: unknown) {
-    return e instanceof Error ? e.message : String(e)
-  }
+  return captureUnitState(dest, DISPLAY_UNITS, unitFileExists, writeDisplayState)
 }
 
 function restoreRuntimeSnapshot(snapshot: string | null): string | null {
@@ -763,10 +762,32 @@ function refreshCompiledCli(ctx: Ctx, appDir: string): void {
   if (r.status !== 0) err(ctx, 'warning: compiled CLI refresh failed; kiosk falls back to tsx')
 }
 
+// Remove the backup and snapshot of a Chromium-era runtime so a later rollback
+// cannot restore a session script for a browser that finalization purged.
+function blockChromiumRollback(ctx: Ctx, runtimeSnapshot: string | null): void {
+  const fs = require('node:fs')
+  const state = readUpdateState()
+  const backup = typeof state?.lastBackup === 'string' ? state.lastBackup : null
+  try {
+    writeUpdateState({
+      installedVersion: state?.installedVersion,
+      installerVersion: state?.installerVersion,
+      rollbackUnavailable: 'legacy-display-purged',
+    })
+  } catch (e: unknown) {
+    err(ctx, `warning: could not record blocked rollback: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (backup) {
+    try { fs.rmSync(backup, { recursive: true, force: true }) } catch {}
+  }
+  discardRuntimeSnapshot(runtimeSnapshot)
+  err(ctx, 'warning: rollback to the previous Chromium-era app is unavailable; run `kiosk update apply --yes` to install the latest release')
+}
+
 // The legacy lightdm/chromium purge runs only after the update has committed
 // and passed its health check. A failed update restores the previous runtime
 // files and display activation instead of leaving them without a display stack.
-function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string | null): void {
+function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string | null, legacyChromiumRollback: boolean): void {
   const path = require('node:path')
   const script = path.join(appDir, 'install-kiosk.sh')
   const r = execCmdLong('bash', [script, '--finalize-runtime', '--yes'], {
@@ -777,15 +798,7 @@ function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string
     err(ctx, `warning: legacy display cleanup failed: ${r.stderr || r.status}; run: bash ${script} --finalize-runtime --yes`)
     return
   }
-  // The purge removed the legacy display stack, so the rollback snapshot can
-  // no longer ask for it back. Record the committed display state and keep the
-  // getty session's files in the snapshot so rollback does not delete them.
-  if (runtimeSnapshot) {
-    const refreshedFiles = refreshRuntimeFiles(runtimeSnapshot, displayRuntimeFiles())
-    if (!refreshedFiles.ok) err(ctx, `warning: could not refresh saved display files: ${refreshedFiles.error}`)
-    const refreshed = captureDisplayState(runtimeSnapshot)
-    if (refreshed) err(ctx, `warning: could not refresh saved display state: ${refreshed}`)
-  }
+  if (legacyChromiumRollback) blockChromiumRollback(ctx, runtimeSnapshot)
 }
 
 // Put the previous app and runtime back after a post-switch failure. The
@@ -974,6 +987,7 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
     err(ctx, `could not save display state: ${savedDisplay}`)
     return 1
   }
+  const legacyChromiumRollback = usesLegacyChromiumSession()
 
   // --update-runtime can install Surf (or Node) with apt before it writes the
   // session, so a fixed 2-minute window is too tight on a slow link. Give it
@@ -1060,7 +1074,7 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
   if (!finalized.ok) {
     err(ctx, `warning: could not finalize runtime backup: ${finalized.error}`)
   }
-  finalizeLegacyRuntime(ctx, appDir, runtimeSnapshot)
+  finalizeLegacyRuntime(ctx, appDir, runtimeSnapshot, legacyChromiumRollback)
   // Reclaim apt/npm/pnpm caches left by the installer and dependency installs.
   try {
     cleanPackageCaches({ root: process.env.KIOSK_RUNTIME_ROOT || '/' })
@@ -1075,6 +1089,10 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
 async function rollbackUpdate(ctx: Ctx, config: any): Promise<number> {
   const appDir = process.env.DSCOS_APP_DIR || '/opt/dscos'
   const state = readUpdateState()
+  if (state?.rollbackUnavailable === 'legacy-display-purged') {
+    err(ctx, 'rollback unavailable: the previous Chromium-era runtime was removed; run `kiosk update apply --yes` to install the latest release')
+    return 1
+  }
   const backup = state?.lastBackup
   const runtimeSnapshot = typeof state?.runtimeBackup === 'string' ? state.runtimeBackup : null
   const previousVersion = state?.previousVersion ?? 'unknown'
