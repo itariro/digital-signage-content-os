@@ -9,14 +9,14 @@ The tooling has two layers:
 | Layer | Entry point | Role |
 |---|---|---|
 | Bootstrap | `install.sh` (runs `install-kiosk.sh`) | One-time provisioning of a fresh Debian 12/13 machine |
-| Runtime | `kiosk` CLI | Day-2 management on an installed frame |
+| Runtime | `kiosk` and `mural` CLIs | Day-2 management on an installed frame; `mural` adds storage commands |
 
-The `kiosk` CLI is a TypeScript program (`lib/kiosk/cli.ts`) installed to
-`/usr/local/bin/kiosk`. The installer precompiles it to plain JavaScript in
-`/usr/local/lib/kiosk`, so `kiosk` starts with bare `node` instead of
-re-transpiling the sources through `tsx` on every invocation. When no
-compiled build exists (for example before dependencies are installed), it
-falls back to running the deployed source in `/opt/dscos` through `tsx`.
+The CLI is a TypeScript program (`lib/kiosk/cli.ts`) installed to
+`/usr/local/bin/kiosk` and `/usr/local/bin/mural`. The installer precompiles it
+to plain JavaScript in `/usr/local/lib/kiosk`, so both commands start with bare
+`node` instead of re-transpiling the sources through `tsx` on every invocation.
+When no compiled build exists (for example before dependencies are installed),
+it falls back to running the deployed source in `/opt/dscos` through `tsx`.
 
 ## Install a frame
 
@@ -52,8 +52,10 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 | `-r, --rotate DIR` | Screen rotation: `normal`, `left`, `right`, `inverted`. `left` and `right` give portrait | `left` |
 | `-o, --output NAME` | xrandr output, e.g. `DP-1` | first connected output |
 | `-m, --mode WxH` | Force a resolution, e.g. `1440x2560` | monitor's preferred mode |
-| `--scale FACTOR` | Chromium device scale factor, e.g. `1.5` | 1.0 |
+| `--scale FACTOR` | The installer accepts this flag for compatibility; Surf has no scale factor, and `session.sh` ignores the value | empty |
 | `--touch` | Rotate touchscreen input to match the display | off |
+| `--console-url URL` | Console base URL for frame enrollment | empty |
+| `--enroll-code CODE` | One-time enrollment code; pulls per-frame keys from the console | empty |
 | `--tz ZONE` | System timezone (IANA name) | unchanged |
 | `--restart-hours N` | Restart the browser every N hours to contain memory growth; `0` = never | 24 |
 | `--no-zram` | Skip compressed-RAM swap setup | zram on |
@@ -61,7 +63,14 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 | `--reboot` | Reboot automatically when finished | prompt |
 | `-n, --dry-run` | Preview the plan; changes nothing | off |
 | `--plain` / `--fast` | Plain output / no pacing delays | animated |
+| `--update-runtime` | Ensure Node >= 24, refresh installed helpers and unit files only | off |
+| `--finalize-runtime` | Finish legacy display cleanup after an update commits | off |
+| `--runtime-files` | Print the files that `--update-runtime` replaces | off |
+| `--build-cli` | Rebuild only the compiled management CLI | off |
 | `-h, --help` | Show usage | |
+
+The installer installs Node.js 24 LTS from NodeSource when the system has no
+Node 24 at `/usr/bin/node`. The app service and updater use that runtime.
 
 Re-running the installer is safe. It overwrites `/etc/kiosk/kiosk.conf`, so
 edit settings with `kiosk config set` instead of re-running.
@@ -96,33 +105,33 @@ existing `/opt/dscos` reuse that tree and never download.
 The product is in beta until a polished release earns `v1.0`. Until then:
 
 - Releases use full semver tags: `vX.Y.Z`, optionally with a prerelease
-  suffix such as `v0.9.0-rc.1`. `package.json` `version` is the tag without
-  the `v`, so tag `v0.9.0` ships version `0.9.0`.
+  suffix such as `v0.11.0-rc.1`. `package.json` `version` is the tag without
+  the `v`, so tag `v0.11.0` ships version `0.11.0`.
 - `v0.8` was the last two-part tag and is read as `0.8.0`. New releases always
   use three parts.
 - Prereleases are GitHub prereleases. `kiosk update check` and the daily timer
   use `/releases/latest`, which excludes them. Install one explicitly with
-  `kiosk update apply --version 0.9.0-rc.1 --yes`.
+  `kiosk update apply --version 0.11.0-rc.1 --yes`.
 - Publishing a stable release makes it the latest release. Publishing a
   prerelease never does.
-- Pins follow the tag: `KIOSK_REF=v0.9.5` today, `KIOSK_REF=v0.9.6` after the
-  release ships.
-- The installer's `INSTALLER_VERSION` (`2.0`) and the sync protocol's
+- Pins follow the tag: `KIOSK_REF=v0.11.0` for this release.
+- The installer's `INSTALLER_VERSION` (`2.3`) and the sync protocol's
   `apiVersion` are separate version spaces. They do not track product tags.
 
 ### What the installer sets up
 
 | Component | Location | Notes |
 |---|---|---|
-| Kiosk user | `kiosk` | No password, no sudo; owns the browser session |
-| Application service | `dscos.service` | Next.js app on port 3000, restarts always, data in `/var/lib/dscos` |
-| Display session | `lightdm` + `/usr/local/lib/kiosk/session.sh` | Auto-login, Chromium in `--kiosk` mode, rotation applied and re-checked, browser supervised and restarted on exit |
-| Browser lockdown | `/etc/chromium/policies/managed/kiosk.json` | No sign-in, extensions, downloads, printing, devtools, or `chrome://` pages |
+| Kiosk user | `kiosk` | No password, no interactive sudo; owns the browser session |
+| Application service | `dscos.service` | Runs `/usr/bin/node .next/standalone/server.js` on port 3000, restarts always, data in `/var/lib/dscos/data` |
+| Display session | `getty@tty1` + `/usr/local/bin/kiosk-xinit` + `/usr/local/lib/kiosk/session.sh` | Auto-login on tty1 starts Xorg as root, then `session.sh` runs as `kiosk`, opens the frame URL fullscreen in Surf, applies and re-checks rotation, and supervises and restarts the browser on exit |
+| Browser lockdown | Surf session configuration | Surf is a minimal WebKitGTK viewer with no extensions or sign-in; the session enforces a single fullscreen URL. The installer removes legacy Chromium policies |
+| Remote action helper | `/usr/local/bin/dscos-remote-action` + `/etc/sudoers.d/dscos-remote` | Fixed privileged action vocabulary for console remote commands, including a bounded `dscos` journal reader; the only sudo grant for `kiosk` |
 | Config file | `/etc/kiosk/kiosk.conf` | Root-owned, mode 0644 (the kiosk user's browser session reads it at runtime); secrets stored as `KIOSK_SECRET_*` and redacted in CLI output |
-| Management CLI | `/usr/local/bin/kiosk` | This document |
+| Management CLI | `/usr/local/bin/kiosk`, `/usr/local/bin/mural` | This document; `mural` adds storage commands |
 | Session helper | `/usr/local/bin/kiosk-ctl` | Low-level browser/session control (see below) |
 | Standby timers | `kiosk-standby-on/off.timer` | systemd, persistent across reboots |
-| Storage wear | journald to RAM (30 MB cap), Chromium cache on tmpfs, zram swap | Sized for eMMC devices |
+| Storage wear | journald to RAM (50 MB cap), Surf cache on tmpfs, zram swap | Sized for eMMC devices |
 
 After install, reboot. The machine logs in automatically and shows the frame.
 
@@ -134,7 +143,10 @@ kiosk status            Service state plus full config (secrets redacted)
 kiosk doctor            Diagnostics: config validity, process, port, HTTP
 kiosk enroll            Pair the frame with the console (see "Pair the frame")
 kiosk password          Set the frame-local admin password (management-port mutations)
+kiosk logs              Tail the dscos or getty@tty1 journal
+kiosk version           Show app, installer, and OS versions
 kiosk uninstall --yes   Remove kiosk services, config, and user (destructive)
+mural storage ...       Report disk use and run manual GC (see "Storage management")
 ```
 
 Global options: `--json` for machine-readable output (most commands already
@@ -180,7 +192,7 @@ enrollment code". The code expires after 15 minutes and works exactly once.
 Run the printed command on the frame as root:
 
 ```bash
-sudo kiosk-ctl enroll https://console.example.com A1B2C3D4E5F6
+sudo kiosk enroll https://console.example.com A1B2C3D4E5F6
 ```
 
 `enroll` sends the code to `POST /api/enroll` on the console and writes the
@@ -224,7 +236,7 @@ A frame exposes two HTTP entry points served by the same Next.js process:
 
 | Port | Who reaches it | What it serves |
 |---|---|---|
-| `localhost:3000` | The frame's own Chromium | Display pages, Clerk-protected as today |
+| `localhost:3000` | The frame's own Surf browser | Display pages, Clerk-protected as today |
 | LAN address `:<mgmtPort>` (default 8808) | Anyone on the frame's network | Display pages, the editor, and frame-local admin APIs |
 
 The app binds `localhost:3000` only. A TCP forwarder (`lib/mgmt-port.ts`)
@@ -282,14 +294,14 @@ Keys (dot notation, CLI key = file variable):
 | `rotate` | `KIOSK_ROTATE` | `normal` / `left` / `right` / `inverted` | `left` |
 | `output` | `KIOSK_OUTPUT` | xrandr name or empty (auto) | empty |
 | `mode` | `KIOSK_MODE` | `WxH` or empty | empty |
-| `scale` | `KIOSK_SCALE` | number or empty | empty |
+| `scale` | `KIOSK_SCALE` | number or empty (ignored by Surf) | empty |
 | `touch` | `KIOSK_TOUCH` | boolean | `false` |
 | `restartHours` | `KIOSK_RESTART_HOURS` | non-negative integer, 0 = never | `24` |
 | `timezone` | `KIOSK_TIMEZONE` | IANA name or empty | empty |
 | `logLevel` | `KIOSK_LOG_LEVEL` | `error` / `warn` / `info` / `debug` | `info` |
 | `netWait` | `KIOSK_NET_WAIT` | seconds to wait for the URL at boot | `60` |
 | `displayWait` | `KIOSK_DISPLAY_WAIT` | seconds to wait for the monitor | `30` |
-| `extraFlags` | `KIOSK_EXTRA_FLAGS` | extra Chromium flags | empty |
+| `extraFlags` | `KIOSK_EXTRA_FLAGS` | reserved browser flags; `session.sh` does not apply them | empty |
 | `updateChannel` | `KIOSK_UPDATE_CHANNEL` | `stable` (reserved) | `stable` |
 | `cloudEndpoint` | `KIOSK_CLOUD_ENDPOINT` | sync endpoint URL | empty |
 | `syncEnabled` | `KIOSK_SYNC_ENABLED` | boolean | `false` |
@@ -369,7 +381,7 @@ the Status tab in the console to see whether reports arrive within the expected
 
 ## Storage management
 
-`mural` is the new CLI entry point. The legacy `kiosk` binary remains available, but storage commands live only on `mural`.
+`mural` is the same CLI bundle as `kiosk` plus the storage commands. The `kiosk` entry point refuses `storage`; run those commands through `mural`.
 
 - `mural storage report [--json]` shows free space, target space, bytes by root, installed runtime bytes, BleachBit availability, missing cleaner IDs (`missingCleaners`), and pending trash batches. It does not write.
 - `mural storage gc --dry-run [--json]` prints every candidate, its tier, provider, reason, and projected bytes. It does not write. The plan lists all candidates; apply stops once the free-space target is reached.
@@ -393,15 +405,23 @@ kiosk update enable|disable              Toggle daily auto-update timer
 kiosk update status                      Show auto-update timer status
 ```
 
-`apply` verifies the staged app and its version, snapshots the installed
-runtime helpers and unit files, refreshes them, switches `/opt/dscos`,
-restarts `dscos`, and checks `/api/health`. If the helper install, the switch,
-the state write, the restart, or the health check fails, it restores both the
+`apply` verifies the staged app and its version, checks that the staging tree
+contains the standalone server, snapshots the installed runtime helpers and unit
+files, refreshes them (including `mural`, `kiosk-xinit`, the getty override, and
+the remote action helper), switches `/opt/dscos`, restarts `dscos`, and checks
+`/api/health`. After a successful switch it clears apt, npm, and pnpm caches.
+The standalone service requires Node 24. If the helper install, the switch, the
+state write, the restart, or the health check fails, it restores both the
 previous app and the previous runtime files. `rollback` restores the app and
 runtime backup saved by the last successful apply and health-checks them.
 Backups live under `/var/lib/dscos-updates/backup/` and
 `/var/lib/dscos-updates/runtime-backup/`, and update state is in
 `/var/lib/dscos-updates/state.json`.
+
+The updater refuses rollback to a Chromium-era runtime after it purges the
+legacy Chromium display stack. The command removes the old backup and snapshot
+and tells the operator to run `kiosk update apply --yes`. Surf-era rollback
+stays available.
 
 An apply that stops during the runtime refresh leaves its snapshot marked
 incomplete. The next apply restores that snapshot before it takes a new one, so
@@ -434,7 +454,7 @@ Prereleases are never selected automatically. To install one on a test frame,
 name it explicitly:
 
 ```bash
-sudo kiosk update apply --version 0.9.0-rc.1 --yes
+sudo kiosk update apply --version 0.11.0-rc.1 --yes
 ```
 
 ### Device
@@ -448,23 +468,75 @@ kiosk device shutdown                   Requires --yes
 The `--yes` guard prevents accidental shutdown/restart from a stray terminal
 command on a machine that may have no keyboard attached.
 
+## Remote commands and telemetry
+
+Frames report telemetry during each sync cycle. The console Fleet tab lists
+enrolled frames with connection state and CPU, memory, and disk use. Selecting
+a frame opens its dashboard with the latest telemetry, installed package
+versions, sync and canvas state, open conflicts, and command history.
+
+Connection state comes from the last report time. A report within the sync
+interval plus 2 minutes is online, within twice that is stale, and older is
+offline. A frame that never reported is `never_seen`.
+
+The dashboard can queue these actions:
+
+| Action | Effect |
+|---|---|
+| `sync_now` | Run a sync cycle immediately |
+| `app_diagnostics` | Collect health checks and SQLite integrity; `payload.fix` checkpoints the WAL, re-queues failed sync items, and removes a stale update lock |
+| `app_restart` | Restart `dscos.service` |
+| `app_update_check` | Compare the installed version with the latest stable release |
+| `app_update_apply` | Apply the latest update, or `payload.version` |
+| `app_update_rollback` | Roll back to the last known good app and runtime |
+| `device_reboot` | Reboot the device |
+| `display_reload` | Send `SIGHUP` to Surf to reload the page |
+| `db_checkpoint` | Run SQLite `integrity_check` and truncate the WAL |
+| `clear_sync_errors` | Re-queue failed sync items; conflicts stay open on the console |
+| `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal through the privileged helper |
+
+Frames claim pending commands on `POST /api/sync/telemetry`, mark delivery, and
+post the result back to the console. Commands ride the sync cycle, so latency
+follows `SYNC_INTERVAL_MINUTES`. `sync_now` runs a cycle after delivery but does
+not claim other commands early.
+
+`fetch_logs` calls `/usr/local/bin/dscos-remote-action logs <lines>` through
+`sudo -n`. The helper validates the numeric line count (10-300) and runs
+`journalctl -u dscos` as root, so the frame keeps `kiosk` out of the
+`systemd-journal` group and can read only the app service journal. If the
+helper is missing or predates the `logs` action, such as on a source checkout,
+the command falls back to running `journalctl -u dscos` directly as `kiosk`.
+
+Privileged actions call `/usr/local/bin/dscos-remote-action` through `sudo -n`.
+That helper accepts update apply, update rollback, app restart, device reboot,
+and the bounded `logs` read. The other actions run inside the app service as
+`kiosk`. Operators can cancel pending commands from the dashboard. A frame with
+sync disabled does not claim commands.
+
 ## Low-level session helper: `kiosk-ctl`
 
-`kiosk uninstall --yes` now removes services, update timer units, config, and
-the kiosk user. To take a frame back manually: stop and disable
-`dscos.service`, `kiosk-update.timer`, the two standby timer units,
-`lightdm`, delete `/etc/kiosk`, `/usr/local/bin/kiosk`,
-`/usr/local/bin/kiosk-ctl`, `/usr/local/lib/kiosk`,
-`/etc/chromium/policies/managed/kiosk.json`, `/var/lib/dscos-updates`,
-`/opt/dscos`, and the `kiosk` user.
+`kiosk uninstall --yes` removes services, update timer units, config, and the
+kiosk user. It stops the autologin session, removes the tty1 override, reloads
+systemd, then enables and restarts `getty@tty1` so the regular console login
+prompt returns. To take a frame back manually: stop and disable
+`dscos.service`, `kiosk-update.timer`, and the two standby timer units; stop
+`getty@tty1` while keeping it enabled; remove the `kiosk-xinit` hook lines from
+`/root/.profile` and `/root/.bash_profile`; delete `/etc/kiosk`,
+`/usr/local/bin/kiosk`, `/usr/local/bin/mural`, `/usr/local/bin/kiosk-ctl`,
+`/usr/local/bin/kiosk-xinit`, `/usr/local/bin/dscos-remote-action`,
+`/etc/sudoers.d/dscos-remote`, `/usr/local/lib/kiosk`,
+`/etc/systemd/system/getty@tty1.service.d/override.conf`,
+`/var/lib/dscos-updates`, and `/opt/dscos`; run
+`sudo systemctl daemon-reload`; enable and restart `getty@tty1` so the login
+prompt returns; then remove the `kiosk` user.
 
 For browser-session problems that the `kiosk` CLI does not cover:
 
 ```text
-sudo kiosk-ctl status             lightdm + chromium state, connected displays
-sudo kiosk-ctl logs               Session journal + Chromium log tails
+sudo kiosk-ctl status             getty + surf state, connected displays
+sudo kiosk-ctl logs               Session journal + Surf log tail
 sudo kiosk-ctl restart            Kill the browser; the session restarts it and re-reads config
-sudo kiosk-ctl restart-session    Restart lightdm (full session cycle)
+sudo kiosk-ctl restart-session    Restart getty@tty1 (full session cycle)
 ```
 
 ## Troubleshooting
@@ -475,7 +547,8 @@ sudo kiosk-ctl restart-session    Restart lightdm (full session cycle)
 | Screen stays black at boot | Monitor reports late over DisplayPort. The session waits up to `displayWait` seconds and re-checks; raise `kiosk config set displayWait 60` if needed |
 | Frame shows "site can't be reached" | The app URL did not answer within `netWait`. Check `kiosk app health`, then `kiosk app logs`; raise `netWait` for slow boots |
 | HTTPS pages fail with certificate errors | Clock drift (dead RTC battery). `systemd-timesyncd` is enabled; the session waits for NTP before launching. Check `timedatectl` |
-| Browser flapping after a power cut | The session clears Chromium's "restore pages" state; if it persists, `sudo kiosk-ctl restart-session` |
+| Browser flapping or black screen after a power cut | The session restarts Surf when it exits. If X is wedged, run `sudo kiosk-ctl restart-session` |
+| `kiosk update rollback` says rollback is unavailable | The update purged the Chromium-era display stack. Install the latest release with `sudo kiosk update apply --yes` |
 | One-liner prints HTML or bash syntax errors | The URL served GitHub's page, not the file. Use the `raw.githubusercontent.com` form |
 | One-liner download 404s | Bad `KIOSK_REF`, or the change is not on `main` yet |
 | Re-run did not update the app | Existing `/opt/dscos` is reused by design. `sudo rm -rf /opt/dscos` and re-run with the desired `KIOSK_REF` |
@@ -490,9 +563,13 @@ Where to look for logs: `kiosk app logs` (application), `sudo kiosk-ctl logs`
 
 ## Security notes
 
-- The browser runs as `kiosk` (no sudo, no password). A compromised page
-  cannot reconfigure the system, and the Chromium policy blocks extensions,
-  downloads, devtools, and internal pages.
+- The browser runs as `kiosk` (no password). A compromised page cannot
+  reconfigure the system. Surf is a minimal WebKitGTK viewer with no extensions
+  or sign-in, and the session enforces a single fullscreen URL.
+- The `kiosk` user has exactly one sudo grant, `/usr/local/bin/dscos-remote-action`,
+  which accepts update apply, update rollback, app restart, device reboot, and a
+  bounded 10-300 line read of the `dscos` journal. Console remote commands call
+  it through `sudo -n`.
 - `/etc/kiosk/kiosk.conf` is root-owned at mode 0644 because the kiosk
   user's browser session reads it at runtime. That means `KIOSK_SECRET_*`
   values in the file are readable by any local user ID on the device; the
@@ -505,7 +582,7 @@ Where to look for logs: `kiosk app logs` (application), `sudo kiosk-ctl logs`
 
 ## Housekeeping commands
 
-- `kiosk version` — show app, installer, and OS versions.
-- `kiosk logs [--lines N] [--unit dscos|lightdm]` — tail the journal.
-- `kiosk reset --yes` — reset config to defaults (backup kept as `kiosk.conf.bak`).
-- `kiosk uninstall --yes` — stop/disable services, remove units, config, and the kiosk user.
+- `kiosk version`: show app, installer, and OS versions.
+- `kiosk logs [--lines N] [--unit dscos|getty@tty1]`: tail the journal.
+- `kiosk reset --yes`: reset config to defaults (backup kept as `kiosk.conf.bak`).
+- `kiosk uninstall --yes`: stop/disable services, remove units, config, and the kiosk user.

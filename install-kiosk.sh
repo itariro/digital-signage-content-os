@@ -1077,8 +1077,25 @@ case "$action" in
         fi
         set -- /bin/systemctl reboot
         ;;
+    logs)
+        if [ "$#" -ne 2 ]; then
+            echo "usage: dscos-remote-action logs <lines>" >&2
+            exit 2
+        fi
+        case "$version" in
+            ''|*[!0-9]*)
+                echo "invalid line count: $version" >&2
+                exit 2
+                ;;
+        esac
+        if [ "$version" -lt 10 ] || [ "$version" -gt 300 ]; then
+            echo "line count must be between 10 and 300" >&2
+            exit 2
+        fi
+        exec /usr/bin/journalctl -u dscos -n "$version" --no-pager
+        ;;
     *)
-        echo "usage: dscos-remote-action {update-apply|update-rollback|app-restart|device-reboot}" >&2
+        echo "usage: dscos-remote-action {update-apply|update-rollback|app-restart|device-reboot|logs}" >&2
         exit 2
         ;;
 esac
