@@ -305,6 +305,81 @@ describe('releaseCanvas and identifyCanvas', () => {
     }
   })
 
+  it('cancels a scheduled canvas without activating it when released early', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState } = await import('@/lib/canvas/state-store')
+    const before = await getCanvasState('fa')
+    expect(before?.data.pending?.effectiveAt).toBeGreaterThan(Date.now())
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not revive an expired pending deployment when releasing', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not revive an expired pending deployment when removing a member', async () => {
+    const { store, layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => {
+      const layout = s.layouts.find((entry) => entry.id === layoutId)
+      if (layout?.canvas) layout.canvas.slots = layout.canvas.slots.filter((slot) => slot.frameId !== 'fc')
+    }, 'canvas-library')
+    expect(store.layouts.some((entry) => entry.id === layoutId)).toBe(true)
+
+    const updated = await deployCanvas({ layoutId, actor: 'op' })
+    expect(updated.ok).toBe(true)
+    const removed = await getCanvasState('fc')
+    expect(removed?.data.active).toBeNull()
+    expect(removed?.data.pending).toBeNull()
+  })
+
   it('identifies a draft canvas and clears identification with zero seconds', async () => {
     const { layoutId } = await seed()
     const started = await identifyCanvas({ layoutId, seconds: 10, actor: 'op' })
