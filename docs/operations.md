@@ -4,13 +4,14 @@
 1. Set `FRAME_MODE=instance`, `FRAME_DATA_DIR`, `FRAME_DB_PATH`.
 2. Run the app (`pnpm build && pnpm start` or kiosk service). Migrations run on startup.
 3. In the console, use "Add frame" (or `POST /api/instances`) to issue a one-time enrollment code. The code expires after 15 minutes and works once.
-4. On the frame, run `sudo kiosk-ctl enroll <console-url> <CODE>`. It writes `/etc/dscos/frame.env` and restarts the app.
-5. Lost the frame key? Call `POST /api/instances/<instanceId>/rotate` (or click "Reissue code" on the console card), then re-run `kiosk-ctl enroll` with the new code. Revoking an instance works the same as before (`DELETE /api/instances/<id>`).
+4. On the frame, run `sudo kiosk enroll <console-url> <CODE>`. It writes `/etc/dscos/frame.env` and restarts the app.
+5. Lost the frame key? Call `POST /api/instances/<instanceId>/rotate` (or click "Reissue code" on the console card), then re-run `kiosk enroll` with the new code. Revoking an instance works the same as before (`DELETE /api/instances/<id>`).
 
 ## Frame enrollment and admin
 - Enrollment requires an https console URL. Plain http is accepted only for loopback development (`localhost`, `127.0.0.1`, `::1`).
 - Rotating a code invalidates every older code for that instance. Use the newest code.
-- `sudo kiosk-ctl password <secret>` writes `FRAME_ADMIN_SECRET` and `FRAME_ADMIN_HASH` together in one atomic file update. It keeps a valid stored secret, otherwise uses a valid `FRAME_ADMIN_SECRET` from the environment, otherwise generates one. An invalid stored secret is replaced with a warning.
+- `sudo kiosk password <secret>` writes `FRAME_ADMIN_SECRET` and `FRAME_ADMIN_HASH` together in one atomic file update. It keeps a valid stored secret, otherwise uses a valid `FRAME_ADMIN_SECRET` from the environment, otherwise generates one. An invalid stored secret is replaced with a warning.
+- Enrollment reconciles stale sync state: old queue rows, conflicts, and pull checkpoints from a previous pairing are retired before the new pairing syncs.
 - A valid `FRAME_ADMIN_SECRET` is 32-128 base64url characters. If `FRAME_ADMIN_HASH` is set without a valid secret, the management surface stays read-only, login returns 401, and the display keeps running.
 - Set `TRUST_PROXY=1` only behind a proxy that overwrites `x-forwarded-for`. Leave it unset on frames; unset means every client shares one rate-limit bucket.
 - Invalid `KIOSK_MGMT_PORT` or `PORT` values are logged. No forwarder starts and the display is unaffected.
@@ -18,9 +19,27 @@
 
 ## Console admin
 - `/console` requires a signed-in Clerk account; set `CONSOLE_ADMIN_ROLE` to additionally require that Clerk role.
-- Instance management APIs (`/api/instances` GET/POST, revoke, config push, delete) accept a Clerk session or the `x-admin-token: $CONSOLE_ADMIN_TOKEN` header.
+- Instance management APIs (`/api/instances` GET/POST, revoke, config push, delete, fleet, status, and actions) accept a Clerk session or the `x-admin-token: $CONSOLE_ADMIN_TOKEN` header. Frame-side sync APIs authenticate with the device bearer token.
 - `CONSOLE_ADMIN_TOKEN` unset means fail-closed in production (HTTP 500 `misconfigured`); in non-production it opens with audit actor `dev-admin`.
 - Asset upload/delete/list require a credential (Clerk session, admin token, or device bearer). Asset files are served without credentials (frames embed them) but content types are derived from bytes and sanitized: unsanctioned types download as `application/octet-stream`, SVG renders as `text/plain`, everything carries `X-Content-Type-Options: nosniff`. Limits: 10 MiB/file, `ASSET_MAX_COUNT`, `ASSET_MAX_TOTAL_BYTES`.
+
+## Fleet, telemetry, and remote commands
+- Frames POST telemetry to `/api/sync/telemetry` during each sync cycle. The console stores the latest report in `instance_telemetry`. The report interval is the frame's `SYNC_INTERVAL_MINUTES`, default 15 and capped at 60 for connection state.
+- Connection state derives from `lastSeenAt`: `online` within the report interval plus 2 minutes, `stale` within twice that, then `offline`. A frame with no report is `never_seen`.
+- The console Fleet tab reads `/api/instances/fleet`. The per-frame dashboard reads `/api/instances/[id]/status`, which combines frame details, telemetry, canvas state, open conflict count, and the last 30 commands.
+- Queue a command with `POST /api/instances/[id]/actions` and cancel a pending one with `POST /api/instances/[id]/actions/[commandId]/cancel`. Listing the same resource returns recent commands. Every queued action writes an audit entry.
+- Frames claim pending commands in the telemetry response, mark delivery through `/api/sync/commands/delivery`, and post results to `/api/sync/commands/[commandId]/result`. Claims recover stale running commands before handing out new work.
+- Actions: `sync_now`, `app_diagnostics` (pass `{"fix": true}` to checkpoint the WAL, re-queue failed sync items, and clear a stale update lock), `app_restart`, `app_update_check`, `app_update_apply` (optional `payload.version`), `app_update_rollback`, `device_reboot`, `display_reload`, `db_checkpoint`, `clear_sync_errors`, and `fetch_logs` (`payload.lines` 10 to 300, default 80).
+- `app_restart`, `app_update_apply`, `app_update_rollback`, and `device_reboot` call `/usr/local/bin/dscos-remote-action` through `sudo -n`. That helper is the only sudo grant for the `kiosk` user and accepts only those four fixed actions.
+- `clear_sync_errors` re-queues only exhausted failures. Open conflict rows stay on the console and a repeated stale push reuses the existing open conflict.
+- Commands ride the sync cycle, so dispatch latency follows `SYNC_INTERVAL_MINUTES` unless someone runs `sync_now` or triggers a sync. A frame with sync disabled does not claim commands.
+- Operators can discard all rejected conflicts from the Conflicts tab through the bulk discard API.
+
+## Updating a frame
+- Use `sudo kiosk update apply --yes` or the daily timer. The updater requires 2 GiB of free space (see Storage GC), verifies the staging tree has the standalone runtime, snapshots the installed runtime files and unit states, refreshes them, switches `/opt/dscos`, restarts `dscos`, and checks `/api/health`.
+- The app service runs `/usr/bin/node .next/standalone/server.js`; frames need Node 24. The release archive ships a prebuilt CLI bundle and production dependencies, and `better-sqlite3` must match Node 24.
+- After an update purges the legacy lightdm/Chromium display stack, rollback to a Chromium-era runtime is refused. Reapply the latest release with `sudo kiosk update apply --yes`; Surf-era rollback remains available.
+- Console commands `app_update_apply` and `app_update_rollback` run the same updater through the privileged helper.
 
 ## Service worker (kiosk displays)
 - The worker (`/sw.js`, cache `frame-v2`) never caches `/api/*`; navigations
@@ -45,10 +64,13 @@
 - Stop app, replace DB file with backup, restart. Integrity check runs on startup.
 
 ## Upgrade
-- Pull new code, `pnpm install --frozen-lockfile`, `pnpm build`, restart. Migrations apply automatically.
+- Console: deploy from merged `main` with the runbook in `docs/vercel-console-deployment.md`, including a production database snapshot before migrations.
+- Source checkout: pull new code, `pnpm install --frozen-lockfile`, `pnpm build`, restart. Migrations apply automatically. Frames need Node 24.
+- Installed frame: `sudo kiosk update apply --yes` or the daily timer. The updater swaps the app and runtime files together and rolls back on a failed health check.
 
 ## Rollback
 - Restore previous build + DB backup. Keep last-known-good.
+- On a frame, `sudo kiosk update rollback` restores the app and the runtime snapshot saved by the last successful apply. It refuses a Chromium-era rollback after the legacy display stack was removed.
 
 ## Troubleshooting
 - `SQLite integrity check failed`: restore from backup.
@@ -59,7 +81,8 @@
 - Run `pnpm dlx tsx scripts/migrate-pg-to-sqlite.ts` with `DATABASE_URL` and `FRAME_DB_PATH`.
 
 ## Postgres schema (console)
-- Apply migrations with `pnpm exec drizzle-kit migrate` (drizzle/0000..0004, latest: enrollment_codes). Do not rely on `drizzle-kit push`: until 0002 the migration set was missing 8 console tables and the frame_documents sync columns (revision/content_hash/updated_by).
+- Apply migrations with `pnpm exec drizzle-kit migrate` (drizzle/0000..0008, latest: `0008_command_delivery`). Recent migrations add `canvas_state`, `canvas_assets`, `instance_telemetry`, `instance_commands`, and the `delivered_at` column on commands. Do not rely on `drizzle-kit push`: until 0002 the migration set was missing 8 console tables and the frame_documents sync columns (revision/content_hash/updated_by).
+- Instance databases use SQLite and apply `drizzle/sqlite/0000_init.sql` automatically at startup. The init schema includes the telemetry and command tables.
 
 ## Multi-frame canvas
 

@@ -30,6 +30,8 @@ Frames support:
 
 Frame administration (available to authorized operators) includes a protected frame directory, frame enrollment and rotation, audit logging, and conflict resolution for sync operations. Access is gated behind a Clerk session or admin token.
 
+The Frame admin drawer adds a Fleet tab with connection state and CPU, memory, and disk readings for every enrolled frame. Selecting a frame opens a dashboard with its latest telemetry, installed package versions, sync and canvas state, open conflicts, and command history. From the dashboard operators can queue remote commands: sync now, diagnostics, service restart, update check, apply or rollback, display reload, database checkpoint, sync error reset, log fetch, and device reboot. Frames send telemetry and claim queued commands on each sync cycle, so command latency follows `SYNC_INTERVAL_MINUTES`. See `docs/operations.md` for the action list and privileged helper.
+
 ### Visual layout editor
 
 The editor provides a canvas-oriented authoring workflow for arranging content on a frame. Layouts contain positioned widgets, layout-level display settings, and optional album associations.
@@ -341,6 +343,15 @@ Presets provide reusable widget compositions for quickly starting a layout. Cust
 | `/api/canvas/library` | Console library of canvas layouts and albums. |
 | `/api/canvas/assets` | Content-addressed canvas asset upload and delivery. |
 | `/api/canvas/demo` | Local demo wall seeding (gated by `CANVAS_DEMO`). |
+| `/api/instances` | Console enrollment, rotation, config push, and deletion for frames. |
+| `/api/instances/fleet` | Console fleet summaries with connection state and resource use. |
+| `/api/instances/[id]/status` | Console per-frame dashboard: telemetry, canvas state, conflicts, and recent commands. |
+| `/api/instances/[id]/actions` | Queue and list remote commands for an instance. |
+| `/api/instances/[id]/actions/[commandId]/cancel` | Cancel a queued remote command. |
+| `/api/sync/telemetry` | Frame telemetry upload and pending command claim. |
+| `/api/sync/commands/delivery` | Mark dispatched commands as delivered to a frame. |
+| `/api/sync/commands/[commandId]/result` | Store a frame's remote command result. |
+| `/api/sync/conflicts`, `/api/sync/conflicts/[id]/resolve` | List and resolve sync conflicts. |
 | `/api/time` | Server time for clock offset estimation. |
 
 Exact request and response contracts are defined in the corresponding route handlers under `app/api`.
@@ -349,7 +360,7 @@ Exact request and response contracts are defined in the corresponding route hand
 
 ### Framework
 
-- Next.js 16.3.3
+- Next.js 16.4.5
 - React 19
 - App Router
 - TypeScript 5.7
@@ -374,7 +385,7 @@ Artwork search uses a canonicalized query key so equivalent advanced JSON input 
 
 ### Server-side data and persistence
 
-The persistence layer uses PostgreSQL with Drizzle ORM. Database connection helpers live under `lib/db`.
+The persistence layer uses Drizzle ORM with two dialects. Console deployments use PostgreSQL through `DATABASE_URL`; instance deployments set `FRAME_MODE=instance` and use SQLite through better-sqlite3. Schema definitions live in `lib/db/schema.pg.ts` and `lib/db/schema.sqlite.ts`, and migrations run automatically at startup. Console migrations reach `0008_command_delivery`; instance databases start from `drizzle/sqlite/0000_init.sql`.
 
 The core database tables are:
 
@@ -401,6 +412,10 @@ Stores reusable frame/layout template documents with names, serialized data, and
 #### `content_sources`
 
 Stores named content sources associated with frames. Each source has a kind and JSON configuration, enabling future source-specific integrations without changing the frame document shape.
+
+#### `instance_telemetry` and `instance_commands`
+
+The console stores the latest telemetry report for each enrolled frame in `instance_telemetry`. `instance_commands` queues console-issued remote commands with delivery, completion, result, and cancellation fields. Frames claim commands and post results during their sync cycle.
 
 The application reads the database connection from `DATABASE_URL` or the connection variables supplied by the deployment environment.
 
@@ -455,9 +470,9 @@ lib/
 
 ### Requirements
 
-- Node.js 20.9 or newer (required by Next.js 16).
+- Node.js 20.9 or newer for the app (required by Next.js 16); the kiosk installer installs Node.js 24 LTS, which frames need for native modules.
 - pnpm 12, activated through the bundled Corepack (`corepack enable`). The version is pinned in `package.json` under `packageManager`. `pnpm-lock.yaml` is the only lockfile; npm or yarn lockfiles are ignored and unsupported.
-- PostgreSQL for durable persistence.
+- PostgreSQL for console persistence, or SQLite in instance mode.
 - API access to the public artwork providers if artwork search is used.
 
 ### Install dependencies
@@ -589,13 +604,21 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 `install.sh` fetches the app source to `/opt/dscos` and runs `install-kiosk.sh`; installer options pass through `sudo bash -s --`. From a checkout you can still run `sudo bash install-kiosk.sh` directly. To refresh an installed frame's source, delete `/opt/dscos` and re-run; set `KIOSK_REF` (between `sudo` and `bash`) to select a branch or tag.
 
 - Default frame URL: `http://127.0.0.1:3000/frame/home`
-- The application runs as `dscos.service` on port 3000.
+- The application runs as `dscos.service` on port 3000 from the standalone server (`node .next/standalone/server.js`) and stores data under `/var/lib/dscos/data`.
+- The installer provisions Node.js 24 LTS and the Surf browser. `getty@tty1` starts Xorg and `/usr/local/lib/kiosk/session.sh` as the `kiosk` user, then Surf opens the frame URL fullscreen. Legacy lightdm and Chromium installs are removed.
 - The kiosk browser launches after the configured local URL responds.
 - Overnight standby defaults to 22:00-06:00 (device local time) via systemd timers.
-- Management is performed with the `kiosk` CLI: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings. Full lifecycle reference: `docs/kiosk-cli.md`.
+- Management is performed with the `kiosk` and `mural` CLIs: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings, `kiosk enroll <console-url> <CODE>` to pair with a console, and `kiosk update apply` to update the app and runtime. `mural storage report` and `mural storage gc` handle disk cleanup. Full lifecycle reference: `docs/kiosk-cli.md`; operational details: `docs/operations.md`.
+- Console remote commands run through `/usr/local/bin/dscos-remote-action`, the only binary the `kiosk` user may run with sudo. It accepts update apply, update rollback, app restart, and device reboot.
+
+### Hosted console
+
+The console deployment targets the Vercel project `lockscreen-editor-design`. Configure `CLERK_SECRET_KEY`, `CONSOLE_ADMIN_TOKEN`, and the PostgreSQL connection variables in Vercel, then apply migrations with `pnpm exec drizzle-kit migrate`. The production runbook in `docs/vercel-console-deployment.md` covers preconditions, environment setup, database snapshot and migration, smoke checks, evidence, and rollback.
 
 Release maintainers: `docs/releasing.md` covers the release PR, the Release
-workflow, dry runs, and draft publication.
+workflow, dry runs, and draft publication. Release archives ship the standalone
+runtime and a prebuilt CLI bundle, and the workflow smoke-tests the archive by
+booting the standalone server on Node.js 24.
 
 
 This repository is connected to a Vercel project and can be deployed through Vercel or the linked v0 workflow. Configure the production database and environment variables in the deployment project before publishing.
@@ -650,6 +673,7 @@ For v0 platform or deployment support, use [Vercel Support](https://vercel.com/h
 
 ```text
 Editor:          /
+Console:         /console
 Frame Directory: /frame
 Frame display:   /frame/[frameId]
 Artwork search:  /api/artwork?theme=<theme>&q=<query>&page=<page>

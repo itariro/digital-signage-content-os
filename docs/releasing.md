@@ -19,11 +19,13 @@ and when to publish the draft.
 
 1. Create a branch.
 2. Set `package.json` `version` to the release version without `v`, for
-   example `0.9.0` or `0.9.0-rc.1`.
-3. Add a `## Release notes` section to the PR body. Everything until the next
+   example `0.11.0` or `0.11.0-rc.1`.
+3. Update the README and the operator docs under `docs/` for features and
+   behavior changes since the previous release.
+4. Add a `## Release notes` section to the PR body. Everything until the next
    `##` heading becomes the top of the GitHub release.
-4. Title the PR `chore(release): vX.Y.Z`.
-5. Get it reviewed and merge it.
+5. Title the PR `chore(release): vX.Y.Z`.
+6. Get it reviewed and merge it.
 
 Example body:
 
@@ -49,10 +51,21 @@ The section is required. The workflow fails if it is missing or empty.
    true.
 4. Run it.
 
-The job installs dependencies, runs the type check, the full test suite, the
-production build, packages the archive, and smoke-installs it into a temporary
-directory. The summary shows the tag, asset, SHA-256, and the notes. No tag or
-release is created.
+The job installs dependencies on Node.js 24, runs the type check, the full
+test suite, and the production build, then packages the archive and smoke-tests
+it in a temporary directory. The smoke test extracts the archive and boots
+`.next/standalone/server.js` without reinstalling dependencies, so the native
+modules and prebuilt CLI must work on Node 24. The summary shows the tag,
+asset, SHA-256, and the notes. No tag or release is created.
+
+## Release archive
+
+The workflow attaches `dscos-X.Y.Z.tar.gz`. It contains the standalone server
+(`.next/standalone/server.js`), the prebuilt management CLI bundle, production
+dependencies, and `install-kiosk.sh`. Development paths, tests, caches, and
+AppleDouble files are excluded. Every symlink in the archive must be relative
+and stay inside the tree, and the smoke test requires `/api/health` to return
+200 before it passes.
 
 ## 3. Run the release
 
@@ -84,16 +97,16 @@ Publishing is the only step that makes the release visible to frames.
 
 ## Prereleases
 
-Use a semver suffix such as `0.9.0-rc.1`. The workflow marks the GitHub release
+Use a semver suffix such as `0.11.0-rc.1`. The workflow marks the GitHub release
 as a prerelease. Frames on stable do not see it.
 
 To test it on a frame:
 
 ```bash
-sudo kiosk update apply --version 0.9.0-rc.1 --yes
+sudo kiosk update apply --version 0.11.0-rc.1 --yes
 ```
 
-A frame on `0.9.0-rc.1` is offered `0.9.0` after the final release is
+A frame on `0.11.0-rc.1` is offered `0.11.0` after the final release is
 published.
 
 ## Reruns and recovery
@@ -119,3 +132,6 @@ published tag. Fix forward with a new patch release.
 - It does not publish the draft. A maintainer publishes it.
 - It does not update `INSTALLER_VERSION` or the sync `apiVersion`. Those have
   their own version spaces.
+- It does not test the archive on a physical frame. The standalone smoke test
+  covers the server boot and health check; a real frame run still validates
+  installer and hardware behavior.
