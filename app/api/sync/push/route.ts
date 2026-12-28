@@ -11,6 +11,7 @@ const changeSchema = z.object({
   operation: z.enum(['upsert', 'delete']),
   payload: z.unknown().optional(),
   baseRevision: z.number().int().optional(),
+  queuedAt: z.string().datetime().optional(),
 })
 
 // instanceId in the body is accepted for backward compatibility but ignored:
