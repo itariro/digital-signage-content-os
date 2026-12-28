@@ -81,12 +81,20 @@ export async function failedCount() {
   return rows.length
 }
 
+/**
+ * Requeue items whose retries were exhausted by transient failures (network,
+ * server). Conflict rows stay terminal: their baseRevision is already stale,
+ * and pushing again would only reopen the same edit as a new conflict — even
+ * after the operator resolved it, because push runs before the pull that
+ * delivers the resolution. Conflicts clear through the console resolution and
+ * the pull that discards them (discardConflictsFor).
+ */
 export async function resetFailed() {
   const db = getDb()
   const { syncQueue } = getTables()
-  const rows = await db.select({ id: syncQueue.id, status: syncQueue.status })
+  const rows = await db.select({ id: syncQueue.id })
     .from(syncQueue)
-    .where(inArray(syncQueue.status, ['failed', 'conflict']))
+    .where(eq(syncQueue.status, 'failed'))
   const now = new Date()
   for (const row of rows) {
     await db.update(syncQueue)

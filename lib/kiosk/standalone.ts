@@ -4,6 +4,22 @@ import path from 'node:path'
 export interface StandaloneResult {
   ok: boolean
   error?: string
+  /** Ownership applied to the standalone cache, when the kiosk user exists. */
+  cacheOwner?: { uid: number; gid: number } | null
+}
+
+/** Look up the kiosk service user once; every cache-ownership caller shares it. */
+export function kioskUserIds(): { uid: number; gid: number } | null {
+  try {
+    const entry = fs.readFileSync('/etc/passwd', 'utf8').split('\n').find((line) => line.startsWith('kiosk:'))
+    if (!entry) return null
+    const [, , uid, gid] = entry.split(':')
+    const parsed = { uid: Number(uid), gid: Number(gid) }
+    if (!Number.isInteger(parsed.uid) || !Number.isInteger(parsed.gid)) return null
+    return parsed
+  } catch {
+    return null
+  }
 }
 
 export function standaloneDir(appDir: string): string {
@@ -68,7 +84,10 @@ function ensureDrizzleOrm(appDir: string, standalone: string): void {
   fs.cpSync(real, dest, { recursive: true, dereference: true })
 }
 
-export function prepareStandalone(appDir: string): StandaloneResult {
+export function prepareStandalone(
+  appDir: string,
+  opts: { uid?: number; gid?: number } = {},
+): StandaloneResult {
   try {
     const standalone = standaloneDir(appDir)
     if (!fs.existsSync(path.join(standalone, 'server.js'))) {
@@ -90,27 +109,16 @@ export function prepareStandalone(appDir: string): StandaloneResult {
     if (!fs.existsSync(initSql)) {
       return { ok: false, error: `standalone runtime is missing ${initSql}` }
     }
-    const cacheDir = path.join(standalone, '.next', 'cache')
-    fs.mkdirSync(cacheDir, { recursive: true })
-    try {
-      // Best-effort: match install-kiosk.sh ownership for the kiosk service user.
-      const passwd = fs.readFileSync('/etc/passwd', 'utf8')
-      const kiosk = passwd.split('\n').find((line) => line.startsWith('kiosk:'))
-      if (kiosk) {
-        const [, , uid, gid] = kiosk.split(':')
-        const parsedUid = Number(uid)
-        const parsedGid = Number(gid)
-        if (Number.isInteger(parsedUid) && Number.isInteger(parsedGid)) {
-          fs.chownSync(cacheDir, parsedUid, parsedGid)
-        }
-      }
-    } catch {
-      // best effort
-    }
+    // Best-effort: match install-kiosk.sh ownership for the kiosk service user.
+    const cacheOwner = typeof opts.uid === 'number' && typeof opts.gid === 'number'
+      ? { uid: opts.uid, gid: opts.gid }
+      : kioskUserIds()
+    const cache = ensureStandaloneCache(appDir, cacheOwner ?? {})
+    if (!cache.ok) return cache
     fs.mkdirSync(path.join(standalone, 'node_modules'), { recursive: true })
     ensureBetterSqliteLink(standalone)
     ensureDrizzleOrm(appDir, standalone)
-    return { ok: true }
+    return { ok: true, cacheOwner }
   } catch (e: unknown) {
     return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }

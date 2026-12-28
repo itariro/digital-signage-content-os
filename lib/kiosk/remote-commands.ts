@@ -90,7 +90,9 @@ async function clearFailedSyncItems(): Promise<QueueResetResult> {
     return {
       status: resetCount > 0 ? 'reset' : 'none',
       resetCount,
-      detail: resetCount > 0 ? `Reset ${resetCount} failed/conflicted sync item(s)` : 'No failed or conflicted sync items to reset',
+      detail: resetCount > 0
+        ? `Reset ${resetCount} failed sync item(s); conflicts stay until resolved on the console`
+        : 'No failed sync items to reset (conflicts resolve on the console)',
     }
   } catch (e: unknown) {
     return { status: 'error', resetCount: 0, detail: e instanceof Error ? e.message : String(e) }

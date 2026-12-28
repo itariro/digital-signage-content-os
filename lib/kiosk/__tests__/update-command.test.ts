@@ -17,6 +17,7 @@ const originalEnv = {
   FAKE_LOG: process.env.FAKE_LOG,
   FAKE_RESTART_FAIL: process.env.FAKE_RESTART_FAIL,
   FAKE_BASH_FAIL: process.env.FAKE_BASH_FAIL,
+  FAKE_WRITE_DISPLAY: process.env.FAKE_WRITE_DISPLAY,
   FAKE_NODE_VERSION: process.env.FAKE_NODE_VERSION,
   FAKE_HEALTH_FAIL: process.env.FAKE_HEALTH_FAIL,
   FAKE_HEALTH_CODE: process.env.FAKE_HEALTH_CODE,
@@ -128,7 +129,7 @@ echo "fake node $*" >&2; exit 1
 
   writeExecutable(path.join(binDir, 'systemctl'), `
 echo "systemctl $*" >> "$FAKE_LOG"
-if [ "$1" = "restart" ] && [ "\${FAKE_RESTART_FAIL:-0}" = "1" ]; then
+if [ "$1" = "restart" ] && [ "$2" = "dscos" ] && [ "\${FAKE_RESTART_FAIL:-0}" = "1" ]; then
   echo "restart failed" >&2
   exit 1
 fi
@@ -171,6 +172,11 @@ if [ "$2" = "--runtime-files" ]; then
 fi
 if [ "$2" = "--update-runtime" ]; then
   echo "new runtime" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk"
+  if [ "\${FAKE_WRITE_DISPLAY:-0}" = "1" ]; then
+    mkdir -p "$KIOSK_RUNTIME_ROOT/usr/local/bin" "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d"
+    echo "xinit" > "$KIOSK_RUNTIME_ROOT/usr/local/bin/kiosk-xinit"
+    echo "autologin" > "$KIOSK_RUNTIME_ROOT/etc/systemd/system/getty@tty1.service.d/override.conf"
+  fi
   if [ "\${FAKE_BASH_FAIL:-0}" = "1" ]; then echo "runtime boom" >&2; exit 1; fi
 fi
 if [ "$2" = "--build-cli" ]; then
@@ -192,6 +198,7 @@ fi
   process.env.PATH = `${binDir}:${originalPath}`
   delete process.env.FAKE_RESTART_FAIL
   delete process.env.FAKE_BASH_FAIL
+  delete process.env.FAKE_WRITE_DISPLAY
   delete process.env.FAKE_NODE_VERSION
   delete process.env.FAKE_HEALTH_FAIL
   delete process.env.FAKE_HEALTH_CODE
@@ -280,6 +287,28 @@ describe('update command', () => {
     expect(fs.readFileSync(runtimeKiosk(h), 'utf8').trim()).toBe('old runtime')
     expect(fs.existsSync(state.runtimeBackup)).toBe(false)
     expect(JSON.parse(fs.readFileSync(h.statePath, 'utf8')).lastBackup).toBeNull()
+  })
+
+  it('keeps the getty autologin files when rolling back after the legacy display purge', async () => {
+    h = setupHarness()
+    mockRelease(h)
+    process.env.FAKE_WRITE_DISPLAY = '1'
+    const xinit = path.join(h.runtimeRoot, 'usr', 'local', 'bin', 'kiosk-xinit')
+    const override = path.join(h.runtimeRoot, 'etc', 'systemd', 'system', 'getty@tty1.service.d', 'override.conf')
+
+    const apply = await runCli(['update', 'apply', '--yes'])
+    expect(apply.exitCode).toBe(0)
+    expect(fs.existsSync(xinit)).toBe(true)
+    expect(fs.existsSync(override)).toBe(true)
+
+    const rollback = await runCli(['update', 'rollback', '--yes'])
+    expect(rollback.exitCode).toBe(0)
+    // Both files were absent before the update. Finalization purged lightdm
+    // and refreshed the snapshot, so rollback keeps the session files that
+    // the replayed getty state relies on.
+    expect(fs.existsSync(xinit)).toBe(true)
+    expect(fs.existsSync(override)).toBe(true)
+    expect(fs.readFileSync(h.logPath, 'utf8')).toContain('systemctl restart getty@tty1')
   })
 
   it('rewrites CI-absolute external shims in the staged release before switching', async () => {
@@ -551,7 +580,7 @@ describe('update command', () => {
     const log = fs.readFileSync(h.logPath, 'utf8')
     expect(log).toContain('systemctl disable --now kiosk-update.timer')
     expect(log).toContain('systemctl enable kiosk-standby-on.timer')
-    expect(log).toContain('systemctl start kiosk-standby-on.timer')
+    expect(log).toContain('systemctl restart kiosk-standby-on.timer')
   })
 
   it('replays recorded display state when a rollback restores the runtime', async () => {
@@ -575,7 +604,7 @@ describe('update command', () => {
     const log = fs.readFileSync(h.logPath, 'utf8')
     expect(log).toContain('systemctl disable --now getty@tty1')
     expect(log).toContain('systemctl enable lightdm')
-    expect(log).toContain('systemctl start lightdm')
+    expect(log).toContain('systemctl restart lightdm')
   })
 
   it('keeps the runtime snapshot when finishing recovery fails', async () => {

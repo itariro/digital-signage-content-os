@@ -42,18 +42,31 @@ if printf '%s\n' "$SERVICE" | grep -Fq 'npm run start'; then bad "dscos.service 
 printf '%s\n' "$SERVICE" | grep -Fq 'HOSTNAME=127.0.0.1' || bad "dscos.service does not bind 127.0.0.1"
 PREP=$(sed -n '/^t_prepare_standalone()/,/^}/p' "$SCRIPT")
 [[ -n $PREP ]] || bad "t_prepare_standalone function missing"
-for needle in '.next/static' 'public' 'drizzle' '.next/cache' 'drizzle-orm' 'better-sqlite3' \
-    'ln -s .next/standalone/node_modules'; do
-  printf '%s\n' "$PREP" | grep -Fq "$needle" || bad "t_prepare_standalone missing: $needle"
-done
+# Standalone preparation rules live in lib/kiosk/standalone.ts; the installer
+# delegates instead of duplicating copy/symlink logic.
+printf '%s\n' "$PREP" | grep -Fq 'lib/kiosk/standalone.ts' || bad "t_prepare_standalone does not call the shared standalone service"
+printf '%s\n' "$PREP" | grep -Fq 'prepareStandalone' || bad "t_prepare_standalone does not use prepareStandalone"
+printf '%s\n' "$PREP" | grep -Fq 'linkRuntimeNodeModules' || bad "t_prepare_standalone does not use linkRuntimeNodeModules"
+if printf '%s\n' "$PREP" | grep -Eq 'cp -a|cp -aL|ln -s \.next/standalone|mkdir -p "\$\{standalone'; then
+  bad "t_prepare_standalone still reimplements standalone preparation"
+fi
 BUILD=$(sed -n '/^t_build_app()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$BUILD" | grep -Fq 't_prepare_standalone' || bad "t_build_app does not prepare the standalone runtime"
 
-# D10: installer clears apt lists, npm and pnpm caches.
+# D10: installer clears apt lists, npm and pnpm caches through the shared
+# cleanPackageCaches service instead of a hand-maintained path list.
 CLEAN=$(sed -n '/^t_apt_clean()/,/^}/p' "$SCRIPT")
-for needle in '/var/lib/apt/lists' '/root/.npm' '/root/.local/share/pnpm' '/root/.cache' '/home/kiosk/.npm'; do
-  printf '%s\n' "$CLEAN" | grep -Fq "$needle" || bad "t_apt_clean missing: $needle"
-done
+printf '%s\n' "$CLEAN" | grep -Fq 'lib/kiosk/standalone.ts' || bad "t_apt_clean does not call the shared cache cleanup service"
+printf '%s\n' "$CLEAN" | grep -Fq 'cleanPackageCaches' || bad "t_apt_clean does not use cleanPackageCaches"
+if printf '%s\n' "$CLEAN" | grep -Fq '/var/lib/apt/lists'; then
+  bad "t_apt_clean still hardcodes cache paths"
+fi
+STAGE=$(sed -n '/^stage_app_source()/,/^}/p' "$SCRIPT")
+printf '%s\n' "$STAGE" | grep -Fq 'lib/storage/runtime-manifest.ts' || bad "stage_app_source does not read the shared exclusion manifest"
+printf '%s\n' "$STAGE" | grep -Fq 'deployExclusions' || bad "stage_app_source does not use deployExclusions"
+if printf '%s\n' "$STAGE" | grep -Fq -- '--exclude=docs'; then
+  bad "stage_app_source still hardcodes development exclusions"
+fi
 
 # D11: stale/legacy app dirs are backed up and a different checkout replaces the app source.
 DEPLOY=$(sed -n '/^t_deploy_app()/,/^}/p' "$SCRIPT")
@@ -78,16 +91,23 @@ printf '%s\n' "$BUILD" | grep -Fq 'restore_previous_app' || bad "t_build_app doe
 printf '%s\n' "$BUILD" | grep -Fq 'commit_previous_app' || bad "t_build_app does not commit the replacement after validation"
 
 # The compiled CLI resolves @/ aliases by bundling with esbuild and bundles
-# zod so standalone node_modules does not need a top-level zod package.
+# zod so standalone node_modules does not need a top-level zod package. The
+# bundling rules live in lib/release/cli-bundle.ts; the installer delegates.
 CLI_BUILD=$(sed -n '/^build_kiosk_cli()/,/^}/p' "$SCRIPT")
-printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--bundle' || bad "build_kiosk_cli does not bundle the CLI"
-printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--alias:@=' || bad "build_kiosk_cli does not resolve @/ aliases"
-if printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--packages=external'; then
-  bad "build_kiosk_cli still externalizes every package, including zod"
+printf '%s\n' "$CLI_BUILD" | grep -Fq 'lib/release/cli-bundle.ts' || bad "build_kiosk_cli does not call the shared CLI bundle service"
+printf '%s\n' "$CLI_BUILD" | grep -Fq 'bundleCli' || bad "build_kiosk_cli does not use bundleCli"
+if printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:'; then
+  bad "build_kiosk_cli still duplicates the bundle externals"
 fi
-printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:better-sqlite3' || bad "build_kiosk_cli does not keep better-sqlite3 external"
-printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:drizzle-orm' || bad "build_kiosk_cli does not keep drizzle-orm external"
-printf '%s\n' "$CLI_BUILD" | grep -Fq -- '--external:pg' || bad "build_kiosk_cli does not keep pg external"
+BUNDLE=$(cat "$REPO/lib/release/cli-bundle.ts")
+printf '%s\n' "$BUNDLE" | grep -Fq -- "'--bundle'" || bad "bundleCli does not bundle the CLI"
+printf '%s\n' "$BUNDLE" | grep -Fq -- '--alias:@=' || bad "bundleCli does not resolve @/ aliases"
+if printf '%s\n' "$BUNDLE" | grep -Fq -- '--packages=external'; then
+  bad "bundleCli still externalizes every package, including zod"
+fi
+printf '%s\n' "$BUNDLE" | grep -Fq -- '--external:better-sqlite3' || bad "bundleCli does not keep better-sqlite3 external"
+printf '%s\n' "$BUNDLE" | grep -Fq -- '--external:drizzle-orm' || bad "bundleCli does not keep drizzle-orm external"
+printf '%s\n' "$BUNDLE" | grep -Fq -- '--external:pg' || bad "bundleCli does not keep pg external"
 PUBLISH=$(sed -n '/^publish_kiosk_build()/,/^}/p' "$SCRIPT")
 [[ -n $PUBLISH ]] || bad "publish_kiosk_build function missing"
 for needle in 'mv "$target" "$prev"' 'mv "$prev" "$target"' 'return 1'; do
@@ -97,14 +117,8 @@ done
 if printf '%s\n' "$CLI_BUILD" | grep -Fq 'rm -rf /usr/local/lib/kiosk/.build.prev'; then
   bad "build_kiosk_cli deletes the previous build outside publish_kiosk_build"
 fi
-for needle in 'cp -a "${app_dir}/.next/static" "${standalone}/.next/static" ||' \
-    'cp -a "${app_dir}/public" "${standalone}/public" ||' \
-    'cp -a "${app_dir}/drizzle" "${standalone}/drizzle" ||' \
-    'cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm" ||' \
-    'ln -sfn "$rel" "${nm}/better-sqlite3" || return 1' \
-    'rm -rf "${app_dir}/node_modules" || return 1' \
-    'ln -s .next/standalone/node_modules "${app_dir}/node_modules" || return 1'; do
-  printf '%s\n' "$PREP" | grep -Fq "$needle" || bad "t_prepare_standalone does not propagate failure: $needle"
+for needle in 'prepareStandalone(appDir)' 'linkRuntimeNodeModules(appDir)' 'process.exit(1)'; do
+  printf '%s\n' "$PREP" | grep -Fq "$needle" || bad "t_prepare_standalone does not propagate service failure: $needle"
 done
 
 # Deploy probe: swapping source preserves configured device data, keeps the
@@ -169,34 +183,46 @@ else
 fi
 
 # Standalone preparation must stop on a failed copy before swapping the app's
-# node_modules symlink, so t_build_app can restore the previous tree.
+# node_modules symlink, so t_build_app can restore the previous tree. The probe
+# runs the extracted t_prepare_standalone against the real shared service.
 {
   printf '%s\n' 'set -Eeuo pipefail'
+  sed -n '/^find_tsx()/,/^}/p' "$SCRIPT"
   sed -n '/^t_prepare_standalone()/,/^}/p' "$SCRIPT"
   cat <<'PROBE'
 WORK=$1
-app="$WORK/prep-app"
-standalone="$app/.next/standalone"
-mkdir -p "$app/.next/static" "$standalone/.next" "$app/drizzle/sqlite" \
-  "$app/node_modules/drizzle-orm" \
-  "$standalone/node_modules/.pnpm/bs@1/node_modules/better-sqlite3"
-printf 'server\n' > "$standalone/server.js"
-printf 'migration\n' > "$app/drizzle/sqlite/0000_init.sql"
-printf '{}\n' > "$standalone/node_modules/.pnpm/bs@1/node_modules/better-sqlite3/package.json"
-printf 'asset\n' > "$app/.next/static/app.js"
-export DSCOS_APP_DIR="$app"
-cp() {
-  case "$*" in
-    *".next/static"*) return 1 ;;
-  esac
-  command cp "$@"
+REPO=$2
+make_app() {
+  local app=$1
+  local standalone="$app/.next/standalone"
+  mkdir -p "$app/.next/static" "$standalone/.next" "$app/drizzle/sqlite" \
+    "$app/node_modules/drizzle-orm" "$app/lib/kiosk" \
+    "$standalone/node_modules/.pnpm/better-sqlite3@13.0.0/node_modules/better-sqlite3"
+  cp "$REPO/lib/kiosk/standalone.ts" "$app/lib/kiosk/standalone.ts"
+  printf 'server\n' > "$standalone/server.js"
+  printf 'migration\n' > "$app/drizzle/sqlite/0000_init.sql"
+  printf '{}\n' > "$standalone/node_modules/.pnpm/better-sqlite3@13.0.0/node_modules/better-sqlite3/package.json"
+  printf 'module.exports = {}\n' > "$app/node_modules/drizzle-orm/index.cjs"
+  printf 'asset\n' > "$app/.next/static/app.js"
 }
+bad_app="$WORK/prep-bad"
+make_app "$bad_app"
+rm "$bad_app/.next/standalone/server.js"
+export DSCOS_APP_DIR="$bad_app"
 if t_prepare_standalone; then exit 10; fi
-[[ -d "$app/node_modules/drizzle-orm" && ! -L "$app/node_modules" ]] || exit 11
+[[ -d "$bad_app/node_modules/drizzle-orm" && ! -L "$bad_app/node_modules" ]] || exit 11
+
+good_app="$WORK/prep-good"
+make_app "$good_app"
+export DSCOS_APP_DIR="$good_app"
+t_prepare_standalone || exit 12
+[[ -L "$good_app/node_modules" ]] || exit 13
+[[ "$(readlink "$good_app/node_modules")" == ".next/standalone/node_modules" ]] || exit 14
+[[ -L "$good_app/.next/standalone/node_modules/better-sqlite3" ]] || exit 15
 PROBE
 } > "$WORK/standalone-probe.sh"
-if bash "$WORK/standalone-probe.sh" "$WORK"; then
-  ok "standalone preparation propagates copy failures before swapping node_modules"
+if PATH="$REPO/node_modules/.bin:$PATH" bash "$WORK/standalone-probe.sh" "$WORK" "$REPO"; then
+  ok "standalone preparation delegates to the shared service and swaps node_modules only after success"
 else
   bad "standalone preparation probe failed"
 fi

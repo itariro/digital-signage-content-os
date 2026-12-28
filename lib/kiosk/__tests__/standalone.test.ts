@@ -57,7 +57,7 @@ describe('prepareStandalone', () => {
     const appDir = makeRoot()
     makeBuild(appDir)
 
-    expect(prepareStandalone(appDir)).toEqual({ ok: true })
+    expect(prepareStandalone(appDir)).toMatchObject({ ok: true })
 
     const standalone = standaloneDir(appDir)
     expect(fs.readFileSync(path.join(standalone, '.next/static/chunks/app.js'), 'utf8')).toBe('chunk')
@@ -78,8 +78,8 @@ describe('prepareStandalone', () => {
   it('is idempotent and fails without a standalone server', () => {
     const appDir = makeRoot()
     makeBuild(appDir)
-    expect(prepareStandalone(appDir)).toEqual({ ok: true })
-    expect(prepareStandalone(appDir)).toEqual({ ok: true })
+    expect(prepareStandalone(appDir)).toMatchObject({ ok: true })
+    expect(prepareStandalone(appDir)).toMatchObject({ ok: true })
 
     const missing = makeRoot()
     const result = prepareStandalone(missing)
@@ -94,6 +94,23 @@ describe('prepareStandalone', () => {
     expect(result).toEqual({ ok: true })
     expect(fs.existsSync(path.join(standaloneDir(appDir), '.next/cache'))).toBe(true)
   })
+
+  it('reports the cache ownership it applied and stops before swapping node_modules on failure', () => {
+    const appDir = makeRoot()
+    makeBuild(appDir)
+    const uid = process.getuid?.() ?? 0
+    const gid = process.getgid?.() ?? 0
+    const prepared = prepareStandalone(appDir, { uid, gid })
+    expect(prepared).toEqual({ ok: true, cacheOwner: { uid, gid } })
+
+    const broken = makeRoot()
+    makeBuild(broken)
+    fs.rmSync(path.join(broken, '.next/standalone/.next'), { recursive: true, force: true })
+    fs.writeFileSync(path.join(broken, '.next/standalone/.next'), 'not a directory')
+    const failed = prepareStandalone(broken)
+    expect(failed.ok).toBe(false)
+    expect(fs.lstatSync(path.join(broken, 'node_modules')).isSymbolicLink()).toBe(false)
+  })
 })
 
 describe('linkRuntimeNodeModules', () => {
@@ -101,7 +118,7 @@ describe('linkRuntimeNodeModules', () => {
     const appDir = makeRoot()
     makeBuild(appDir)
     write(path.join(appDir, 'node_modules/dev-only/index.js'), 'x')
-    expect(prepareStandalone(appDir)).toEqual({ ok: true })
+    expect(prepareStandalone(appDir)).toMatchObject({ ok: true })
 
     expect(linkRuntimeNodeModules(appDir)).toEqual({ ok: true })
 

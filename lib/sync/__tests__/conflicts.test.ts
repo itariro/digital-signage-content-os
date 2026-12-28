@@ -55,6 +55,32 @@ describe('conflict protocol (server)', () => {
     expect((conflicts as any[])[0].remoteRevision).toBe(3)
   })
 
+  it('repeated stale pushes reuse the open conflict instead of opening duplicates', async () => {
+    await freshDb()
+    const { handlePush } = await import('@/lib/sync/server')
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const db = getDb()
+    const tables = getTables()
+    const now = new Date()
+    await db.insert(tables.frameDocuments).values({
+      id: 'f2', identifier: 'f2', name: 'f2', data: { rev: 'console-side' },
+      createdAt: now, updatedAt: now, revision: 4,
+    })
+    const push = (key: string) => handlePush('f2', [{
+      idempotencyKey: key, entityType: 'frame_document', entityId: 'f2',
+      operation: 'upsert', payload: { rev: 'instance-side' }, baseRevision: 1,
+    }])
+
+    const first = await push('dup-1')
+    const second = await push('dup-2')
+    expect(first.conflicts.length).toBe(1)
+    expect(second.conflicts.length).toBe(1)
+    const conflicts = await db.select().from(tables.syncConflicts)
+    expect((conflicts as any[]).length).toBe(1)
+    expect((conflicts as any[])[0].status).toBe('open')
+  })
+
   it('no conflict when remote advanced only via this instance own earlier push', async () => {
     await freshDb()
     const { handlePush } = await import('@/lib/sync/server')
@@ -142,6 +168,31 @@ describe('conflict protocol (client + queue)', () => {
     const pendingAfter = await getPending()
     expect(pendingAfter.length).toBe(0)
     expect(await conflictCount()).toBe(1)
+  })
+
+  it('resetFailed requeues failed rows but leaves conflicts terminal', async () => {
+    await freshDb()
+    const { enqueueChange, resetFailed, getPending, conflictCount } = await import('@/lib/sync/queue')
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { eq } = await import('drizzle-orm')
+    const db = getDb()
+    const tables = getTables()
+    await enqueueChange({ entityType: 'frame_document', entityId: 'f1', operation: 'upsert', payload: { v: 1 }, idempotencyKey: 'rk-fail', baseRevision: 5 })
+    await enqueueChange({ entityType: 'frame_document', entityId: 'f1', operation: 'upsert', payload: { v: 2 }, idempotencyKey: 'rk-conf', baseRevision: 5 })
+    const rows = await db.select().from(tables.syncQueue)
+    const failedRow = rows.find((r) => r.idempotencyKey === 'rk-fail')!
+    const conflictRow = rows.find((r) => r.idempotencyKey === 'rk-conf')!
+    await db.update(tables.syncQueue).set({ status: 'failed' }).where(eq(tables.syncQueue.id, failedRow.id))
+    await db.update(tables.syncQueue).set({ status: 'conflict' }).where(eq(tables.syncQueue.id, conflictRow.id))
+
+    // Only the exhausted failure is requeued; the conflict keeps its stale
+    // baseRevision out of the push loop until the console resolution arrives.
+    expect(await resetFailed()).toBe(1)
+    const pending = await getPending()
+    expect(pending.map((p) => p.idempotencyKey)).toEqual(['rk-fail'])
+    expect(await conflictCount()).toBe(1)
+    expect(await resetFailed()).toBe(0)
   })
 
   it('resolve local re-applies the instance payload; resolve remote keeps console doc', async () => {

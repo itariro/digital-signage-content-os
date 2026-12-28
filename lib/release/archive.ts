@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ReleaseError } from './version'
+import { bundleCli } from './cli-bundle'
 import { isAppleDouble, isDevelopmentOnly, pruneRuntimeExcludes } from '../storage/runtime-manifest'
 import { prepareStandalone } from '../kiosk/standalone'
 
@@ -296,63 +297,16 @@ export function createReleaseArchive(opts: {
   }
 }
 
-function findEsbuild(root: string): string | null {
-  for (const base of [root, process.cwd()]) {
-    const bin = path.join(base, 'node_modules', '.bin', 'esbuild')
-    if (fs.existsSync(bin)) return bin
-    const pnpm = path.join(base, 'node_modules', '.pnpm')
-    try {
-      for (const entry of fs.readdirSync(pnpm).sort().reverse()) {
-        if (!entry.startsWith('esbuild@')) continue
-        const candidate = path.join(pnpm, entry, 'node_modules', 'esbuild', 'bin', 'esbuild')
-        if (fs.existsSync(candidate)) return candidate
-      }
-    } catch {
-      // no pnpm store here
-    }
-  }
-  return null
-}
-
 // Compile the management CLI into the release tree so an updated frame can
 // refresh `kiosk` without keeping TypeScript and other build dependencies.
-// Bundle with esbuild so @/ path aliases and local imports resolve into a
-// single file. Zod is bundled too: Next traces it into server chunks without
-// leaving a top-level zod package in standalone node_modules, so an external
-// require("zod") fails on bare frames. Keep only native/heavy runtime packages
-// external, where the prepared standalone tree resolves them.
-const CLI_BUNDLE_EXTERNALS = [
-  '--external:better-sqlite3',
-  '--external:drizzle-orm',
-  '--external:drizzle-orm/*',
-  '--external:pg',
-]
-
 function buildPrebuiltCli(root: string, sourceDir: string): void {
-  const esbuild = findEsbuild(root)
-  const entry = path.join(root, 'lib', 'kiosk', 'cli.ts')
-  if (!esbuild || !fs.existsSync(entry)) return
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-cli-'))
   try {
-    fs.mkdirSync(path.join(out, 'kiosk'), { recursive: true })
-    const args = [
-      entry,
-      '--bundle',
-      '--platform=node',
-      '--target=node24',
-      '--format=cjs',
-      `--outfile=${path.join(out, 'kiosk', 'cli.js')}`,
-      ...CLI_BUNDLE_EXTERNALS,
-      `--alias:@=${root}`,
-    ]
-    const tsconfig = path.join(root, 'tsconfig.json')
-    if (fs.existsSync(tsconfig)) args.push(`--tsconfig=${tsconfig}`)
-    execFileSync(esbuild, args, { cwd: root, stdio: 'pipe' })
-    if (fs.existsSync(path.join(out, 'kiosk', 'cli.js'))) {
-      const dest = path.join(sourceDir, 'lib', 'kiosk', 'cli-build')
-      fs.rmSync(dest, { recursive: true, force: true })
-      fs.cpSync(out, dest, { recursive: true })
-    }
+    const bundled = bundleCli({ root, outDir: out })
+    if (!bundled.ok) return
+    const dest = path.join(sourceDir, 'lib', 'kiosk', 'cli-build')
+    fs.rmSync(dest, { recursive: true, force: true })
+    fs.cpSync(out, dest, { recursive: true })
   } finally {
     fs.rmSync(out, { recursive: true, force: true })
   }

@@ -1,11 +1,8 @@
 import Database from 'better-sqlite3'
 import fs from 'node:fs'
 import path from 'node:path'
-import { drizzle as sqliteDrizzle } from 'drizzle-orm/better-sqlite3'
-import { and, eq, ne } from 'drizzle-orm'
-import { getDb } from '@/lib/db'
+import { getSqliteRaw } from '@/lib/db/sqlite'
 import { getDatabaseMode } from '@/lib/db/mode'
-import { getTables } from '@/lib/db/tables'
 import { parseFrameEnv } from '@/lib/kiosk/frame-env'
 
 export interface ReconcileResult {
@@ -16,36 +13,40 @@ export interface ReconcileResult {
 
 const EMPTY: ReconcileResult = { removedQueue: 0, removedConflicts: 0, removedCheckpoints: 0 }
 
-type SqliteDb = ReturnType<typeof sqliteDrizzle>
-
-/**
- * Retire sync state that belongs to a previous frame identity. Queue rows,
- * conflicts, and pull checkpoints keyed by another instance can never be
- * accepted by the current console, so they would sit in conflict forever.
- * Canvas revision floors live in the same table under other keys and must
- * stay: they keep revisions climbing after canvas state rows are deleted.
- */
-export async function reconcileSyncState(instanceId: string): Promise<ReconcileResult> {
-  if (getDatabaseMode() !== 'sqlite') return { ...EMPTY }
-  // Narrow to the sqlite driver: the early return above guarantees it.
-  const db = getDb() as unknown as SqliteDb
-  const t = getTables()
-  const queue = db.delete(t.syncQueue).where(ne(t.syncQueue.entityId, instanceId)).run()
-  const conflicts = db.delete(t.syncConflicts).where(ne(t.syncConflicts.instanceId, instanceId)).run()
-  const checkpoints = db
-    .delete(t.syncCheckpoints)
-    .where(and(eq(t.syncCheckpoints.scope, 'pull'), ne(t.syncCheckpoints.id, instanceId)))
-    .run()
-  return {
-    removedQueue: Number(queue.changes ?? 0),
-    removedConflicts: Number(conflicts.changes ?? 0),
-    removedCheckpoints: Number(checkpoints.changes ?? 0),
-  }
-}
-
 function tableExists(db: Database.Database, table: string): boolean {
   const row = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)
   return Boolean(row)
+}
+
+/**
+ * Single definition of what retiring a previous frame identity removes.
+ * Queue rows belong to the identity that queued them (entity_id), conflicts
+ * to the instance that reported them (instance_id), and only pull checkpoints
+ * are retired. Canvas revision floors live in the checkpoint table under other
+ * scopes and must stay: they keep revisions climbing after canvas state rows
+ * are deleted. Both the live-app path and the post-enroll path call this so
+ * the rules cannot drift apart.
+ */
+function retireForeignSyncState(db: Database.Database, instanceId: string): ReconcileResult {
+  const result = { ...EMPTY }
+  if (tableExists(db, 'sync_queue')) {
+    result.removedQueue = Number(db.prepare('DELETE FROM sync_queue WHERE entity_id != ?').run(instanceId).changes ?? 0)
+  }
+  if (tableExists(db, 'sync_conflicts')) {
+    result.removedConflicts = Number(db.prepare('DELETE FROM sync_conflicts WHERE instance_id != ?').run(instanceId).changes ?? 0)
+  }
+  if (tableExists(db, 'sync_checkpoints')) {
+    result.removedCheckpoints = Number(
+      db.prepare("DELETE FROM sync_checkpoints WHERE scope = 'pull' AND id != ?").run(instanceId).changes ?? 0,
+    )
+  }
+  return result
+}
+
+/** Retire sync state that belongs to a previous frame identity in the live database. */
+export async function reconcileSyncState(instanceId: string): Promise<ReconcileResult> {
+  if (getDatabaseMode() !== 'sqlite') return { ...EMPTY }
+  return retireForeignSyncState(getSqliteRaw(), instanceId)
 }
 
 /**
@@ -73,19 +74,7 @@ export function reconcileAfterEnroll(
   const db = new Database(dbPath)
   try {
     db.pragma('busy_timeout = 5000')
-    const result = { ...EMPTY }
-    if (tableExists(db, 'sync_queue')) {
-      result.removedQueue = Number(db.prepare('DELETE FROM sync_queue WHERE entity_id != ?').run(instanceId).changes ?? 0)
-    }
-    if (tableExists(db, 'sync_conflicts')) {
-      result.removedConflicts = Number(db.prepare('DELETE FROM sync_conflicts WHERE instance_id != ?').run(instanceId).changes ?? 0)
-    }
-    if (tableExists(db, 'sync_checkpoints')) {
-      result.removedCheckpoints = Number(
-        db.prepare("DELETE FROM sync_checkpoints WHERE scope = 'pull' AND id != ?").run(instanceId).changes ?? 0,
-      )
-    }
-    return result
+    return retireForeignSyncState(db, instanceId)
   } finally {
     db.close()
   }

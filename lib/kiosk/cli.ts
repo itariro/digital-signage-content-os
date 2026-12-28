@@ -22,6 +22,8 @@ import {
   runtimeFiles,
   backupRuntimeFiles,
   restoreRuntimeFiles,
+  refreshRuntimeFiles,
+  displayRuntimeFiles,
   isRuntimeBackupIncomplete,
   markRuntimeBackupComplete,
   MANAGED_TIMERS,
@@ -33,7 +35,7 @@ import {
 } from './updater'
 import { parseOsRelease, isSupportedDebian, checkPrerequisites, formatBytes } from './device'
 import { normalizeBuildSymlinks } from '../release/archive'
-import { prepareStandalone, linkRuntimeNodeModules, ensureStandaloneCache, cleanPackageCaches } from './standalone'
+import { prepareStandalone, linkRuntimeNodeModules, cleanPackageCaches } from './standalone'
 import { buildStorageReport } from '../storage/report'
 import { buildGcPlan } from '../storage/plan'
 import { applyGc } from '../storage/apply'
@@ -776,8 +778,11 @@ function finalizeLegacyRuntime(ctx: Ctx, appDir: string, runtimeSnapshot: string
     return
   }
   // The purge removed the legacy display stack, so the rollback snapshot can
-  // no longer ask for it back. Record the committed display state instead.
+  // no longer ask for it back. Record the committed display state and keep the
+  // getty session's files in the snapshot so rollback does not delete them.
   if (runtimeSnapshot) {
+    const refreshedFiles = refreshRuntimeFiles(runtimeSnapshot, displayRuntimeFiles())
+    if (!refreshedFiles.ok) err(ctx, `warning: could not refresh saved display files: ${refreshedFiles.error}`)
     const refreshed = captureDisplayState(runtimeSnapshot)
     if (refreshed) err(ctx, `warning: could not refresh saved display state: ${refreshed}`)
   }
@@ -815,19 +820,6 @@ function restorePreviousCheckout(opts: {
   discardRuntimeSnapshot(opts.runtimeSnapshot)
   if (!health.ok) return { ok: false, error: 'rolled back but restored app failed its health check' }
   return { ok: true }
-}
-
-function kioskUserIds(): { uid: number; gid: number } | null {
-  try {
-    const entry = fs.readFileSync('/etc/passwd', 'utf8').split('\n').find((line) => line.startsWith('kiosk:'))
-    if (!entry) return null
-    const [, , uid, gid] = entry.split(':')
-    const parsed = { uid: Number(uid), gid: Number(gid) }
-    if (!Number.isInteger(parsed.uid) || !Number.isInteger(parsed.gid)) return null
-    return parsed
-  } catch {
-    return null
-  }
 }
 
 async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<number> {
@@ -917,16 +909,11 @@ async function applyUpdate(ctx: Ctx, args: string[], config: any): Promise<numbe
     err(ctx, `could not link runtime node_modules: ${linked.error}`)
     return 1
   }
-  // The dscos service runs as kiosk and writes into .next/cache. Prepare the
-  // staged cache with that user's ownership before switchRelease so the live
+  // The dscos service runs as kiosk and writes into .next/cache. prepareStandalone
+  // already applied that ownership; verify it before switchRelease so the live
   // app never starts with a root-owned cache directory.
-  const kioskIds = kioskUserIds()
+  const kioskIds = prepared.cacheOwner
   if (kioskIds) {
-    const cache = ensureStandaloneCache(staging, kioskIds)
-    if (!cache.ok) {
-      err(ctx, `could not prepare staged cache: ${cache.error}`)
-      return 1
-    }
     const stat = fs.statSync(path.join(staging, '.next', 'standalone', '.next', 'cache'))
     if (stat.uid !== kioskIds.uid || stat.gid !== kioskIds.gid) {
       err(ctx, `staged .next/cache is owned by ${stat.uid}:${stat.gid}, expected ${kioskIds.uid}:${kioskIds.gid}`)

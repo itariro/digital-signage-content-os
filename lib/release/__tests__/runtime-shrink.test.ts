@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createReleaseArchive, verifyReleaseArchive } from '../archive'
-import { pruneRuntimeExcludes, isDevelopmentOnly } from '../../storage/runtime-manifest'
+import { pruneRuntimeExcludes, isDevelopmentOnly, deployExclusions } from '../../storage/runtime-manifest'
 
 describe('runtime shrink packaging', () => {
   it('excludes development files from a release archive', () => {
@@ -49,6 +49,17 @@ describe('runtime shrink packaging', () => {
     expect(fs.existsSync(path.join(root, 'docs', 'a.md'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'lib', 'a.ts'))).toBe(true)
     expect(isDevelopmentOnly('lib/a.ts')).toBe(false)
+  })
+
+  it('derives deploy exclusions from the same manifest as release pruning', () => {
+    const exclusions = deployExclusions()
+    for (const dir of ['docs', 'tests', 'scripts', '.github', '.data', '.superpowers']) {
+      expect(exclusions).toContain(dir)
+      expect(isDevelopmentOnly(dir)).toBe(true)
+    }
+    expect(exclusions).toContain('.next')
+    expect(exclusions).toContain('node_modules')
+    expect(exclusions).toContain('AGENTS.md')
   })
 
   it('rejects development-only entries during verification', () => {

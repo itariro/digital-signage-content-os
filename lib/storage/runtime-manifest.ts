@@ -45,6 +45,12 @@ export function isDevelopmentOnly(relative: string): boolean {
   return false
 }
 
+/** Top-level paths a deployed source tree leaves out: build/install outputs
+ * plus every development-only path owned by this manifest. */
+export function deployExclusions(): string[] {
+  return ['.git', 'node_modules', '.next', ...DEVELOPMENT_TOP_LEVEL, ...DEVELOPMENT_FILES]
+}
+
 // Release archives drop node_modules, but an installed runtime needs its
 // production dependencies. Measure them; only prune them from archives.
 export function isRuntimeExcluded(relative: string): boolean {

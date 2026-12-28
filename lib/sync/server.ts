@@ -99,15 +99,28 @@ export async function handlePush(authedInstanceId: string, changes: PushChange[]
       // its edit builds on and the console must not have moved beyond it.
       // Clients without a baseRevision push authoritatively (legacy/dev).
       if (row && c.baseRevision !== undefined && remoteRev > c.baseRevision) {
-        const cf = await recordConflict({
-          instanceId: authedInstanceId,
-          entityType: c.entityType,
-          entityId: c.entityId,
-          localRevision: c.baseRevision,
-          remoteRevision: remoteRev,
-          localPayload: c.payload,
-          remotePayload: row.data,
-        })
+        // One open conflict per instance/entity: a client retrying the same
+        // stale edit reuses the existing conflict instead of opening a
+        // duplicate the operator has to resolve twice.
+        const existing = (await db.select().from(tables.syncConflicts).where(eq(tables.syncConflicts.entityId, c.entityId)))
+          .find((r) => r.instanceId === authedInstanceId && r.status === 'open')
+        let cf: { localRevision: number; remoteRevision: number }
+        if (existing) {
+          await db.update(tables.syncConflicts)
+            .set({ localRevision: c.baseRevision, remoteRevision: remoteRev, localPayload: c.payload ?? null, remotePayload: row.data })
+            .where(eq(tables.syncConflicts.id, existing.id))
+          cf = { localRevision: c.baseRevision, remoteRevision: remoteRev }
+        } else {
+          cf = await recordConflict({
+            instanceId: authedInstanceId,
+            entityType: c.entityType,
+            entityId: c.entityId,
+            localRevision: c.baseRevision,
+            remoteRevision: remoteRev,
+            localPayload: c.payload,
+            remotePayload: row.data,
+          })
+        }
         conflicts.push({ idempotencyKey: c.idempotencyKey, entityType: c.entityType, entityId: c.entityId, localRevision: cf.localRevision, remoteRevision: cf.remoteRevision })
         // Do not store the key for conflicted changes: the client must retry
         // after resolving; burning the key would silently drop the change.

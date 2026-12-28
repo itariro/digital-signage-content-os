@@ -106,8 +106,13 @@ describe('DashboardTab', () => {
 
     expect(screen.getByText('conflicts')).toBeTruthy()
     expect(screen.getByText('3 conflicts')).toBeTruthy()
-    expect(screen.getByText('pg').parentElement?.textContent).toBe('pg 8.23.1')
-    expect(screen.getByText('zod').parentElement?.textContent).toBe('zod 4.6.7')
+    expect(screen.getByText('3 sync conflicts detected')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: /Versions & Dependencies/i }))
+    await act(async () => { await Promise.resolve() })
+    expect(screen.getByText('pg').parentElement?.textContent).toBe('pg8.23.1')
+    expect(screen.getByText('zod').parentElement?.textContent).toBe('zod4.6.7')
+    expect(screen.getByText('Next.js').parentElement?.textContent).toBe('Next.js16.4.5')
     expect(screen.queryByText('next')).toBeNull()
   })
 

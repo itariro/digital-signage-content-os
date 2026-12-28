@@ -1172,30 +1172,22 @@ t_install_node() {
 # `node` instead of re-transpiling the TypeScript sources through tsx on
 # every invocation. The wrapper falls back to tsx when no build exists
 # (e.g. before the app tree has dependencies installed).
+# Locate tsx so shell steps can delegate to the TypeScript services in lib/
+# instead of reimplementing their rules. The installer installs tsx before it
+# deploys or builds; the app's own devDependencies are checked first.
+find_tsx() {
+    local app_dir=${1:-${DSCOS_APP_DIR:-/opt/dscos}}
+    if [[ -x "${app_dir}/node_modules/.bin/tsx" ]]; then
+        printf '%s\n' "${app_dir}/node_modules/.bin/tsx"
+        return 0
+    fi
+    command -v tsx 2>/dev/null
+}
+
 # The build publishes atomically: compile into a temp dir and swap it
 # into place only after success, so a power loss or compiler failure
 # never leaves `kiosk` pointing at a half-written build. The previous
 # build stays untouched when compilation fails.
-# pnpm keeps esbuild under its virtual store instead of linking a .bin entry
-# at the root unless it is a direct dependency. Check both places.
-find_esbuild() {
-    local app_dir=$1 base entry candidate=""
-    for base in "$app_dir" "$PWD"; do
-        if [[ -x "${base}/node_modules/.bin/esbuild" ]]; then
-            printf '%s\n' "${base}/node_modules/.bin/esbuild"
-            return 0
-        fi
-        for entry in "${base}"/node_modules/.pnpm/esbuild@*/node_modules/esbuild/bin/esbuild; do
-            [[ -x "$entry" ]] && candidate=$entry
-        done
-        if [[ -n $candidate ]]; then
-            printf '%s\n' "$candidate"
-            return 0
-        fi
-    done
-    return 1
-}
-
 # Swap a freshly compiled CLI into place without losing the previous build.
 # Called from conditional contexts where Bash errexit is disabled, so every
 # step has to check its own status. On failure the previous build is put back
@@ -1252,48 +1244,34 @@ build_kiosk_cli() {
         publish_kiosk_build "$tmp" || return 1
         return 0
     fi
-    # Bundle with esbuild so @/ imports resolve and the CLI is one file. The
-    # plain tsc entry path cannot follow tsconfig path aliases and leaves
-    # require("@/lib/...") calls that fail at runtime. Bundle zod as well:
-    # standalone node_modules does not expose a top-level zod package, so an
-    # external require("zod") breaks `kiosk enroll` on a frame.
-    local esbuild tmp
-    esbuild=$(find_esbuild "$app_dir" || true)
-    if [[ -n $esbuild && -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
+    # Bundle with esbuild through the shared service in
+    # lib/release/cli-bundle.ts so the installer and release packaging use the
+    # same externals, alias and output layout. The plain tsc entry path cannot
+    # follow tsconfig path aliases and leaves require("@/lib/...") calls that
+    # fail at runtime; it stays as the last resort when bundling is unavailable.
+    local tsx_bin tmp
+    tsx_bin=$(find_tsx "$app_dir" || true)
+    if [[ -n $tsx_bin && -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
         tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
-        mkdir -p "${tmp}/kiosk"
-        local -a esbuild_args=(
-            lib/kiosk/cli.ts
-            --bundle
-            --platform=node
-            --target=node24
-            --format=cjs
-            "--outfile=${tmp}/kiosk/cli.js"
-            --external:better-sqlite3
-            --external:drizzle-orm
-            "--external:drizzle-orm/*"
-            --external:pg
-            "--alias:@=${app_dir}"
-        )
-        if [[ -f "${app_dir}/tsconfig.json" ]]; then
-            esbuild_args+=("--tsconfig=${app_dir}/tsconfig.json")
-        fi
-        if ! ( cd "$app_dir" && "$esbuild" "${esbuild_args[@]}" ); then
-            rm -rf "$tmp"
+        if ( cd "$app_dir" && "$tsx_bin" -e '
+import { bundleCli } from "./lib/release/cli-bundle.ts"
+const result = bundleCli({ root: process.cwd(), outDir: process.argv[1] })
+if (!result.ok) { console.error(result.error); process.exit(1) }
+' "$tmp" ) && [[ -f "${tmp}/kiosk/cli.js" ]]; then
+            if [[ -n "$stage_dir" ]]; then
+                rm -rf "$stage_dir"
+                mkdir -p "$(dirname "$stage_dir")"
+                mv "$tmp" "$stage_dir" || { rm -rf "$tmp"; return 1; }
+                return 0
+            fi
+            if [[ "$publish" != "1" ]]; then
+                rm -rf "$tmp"
+                return 0
+            fi
+            publish_kiosk_build "$tmp" || return 1
             return 0
         fi
-        if [[ -n "$stage_dir" ]]; then
-            rm -rf "$stage_dir"
-            mkdir -p "$(dirname "$stage_dir")"
-            mv "$tmp" "$stage_dir" || { rm -rf "$tmp"; return 1; }
-            return 0
-        fi
-        if [[ "$publish" != "1" ]]; then
-            rm -rf "$tmp"
-            return 0
-        fi
-        publish_kiosk_build "$tmp" || return 1
-        return 0
+        rm -rf "$tmp"
     fi
     if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
         # No build possible from this tree. Keep any existing compiled CLI
@@ -1361,15 +1339,20 @@ is_dscos_source() {
 stage_app_source() {
     local src=$1 dest=$2
     mkdir -p "$dest"
-    # Keep exclusions in sync with DEVELOPMENT_TOP_LEVEL/DEVELOPMENT_FILES in lib/storage/runtime-manifest.ts.
-    tar -C "$src" \
-        --exclude=.git --exclude=node_modules --exclude=.next --exclude=.data \
-        --exclude=docs --exclude=tests --exclude=examples --exclude=.github \
-        --exclude=.superpowers --exclude=scripts --exclude=before-and-after \
-        --exclude=greploop --exclude=greploop-apps --exclude=unslop \
-        --exclude=evidence-driven-testing --exclude=new-feature --exclude=code-structure \
-        --exclude=AGENTS.md --exclude=CLAUDE.md --exclude=README.md \
-        -cf - . | tar -C "$dest" -xf -
+    # Exclusion rules live in lib/storage/runtime-manifest.ts so staged
+    # deployments and release archives prune the same development-only paths.
+    local tsx_bin list line
+    local -a exclusions=()
+    tsx_bin=$(find_tsx "$src" || true)
+    if [[ -z $tsx_bin ]]; then
+        echo "tsx is required to stage the application source" >&2
+        return 1
+    fi
+    list=$( cd "$src" && "$tsx_bin" -e 'import { deployExclusions } from "./lib/storage/runtime-manifest.ts"; for (const entry of deployExclusions()) console.log(entry)' ) || return 1
+    while IFS= read -r line; do
+        if [[ -n $line ]]; then exclusions+=(--exclude="$line"); fi
+    done <<<"$list"
+    tar -C "$src" "${exclusions[@]}" -cf - . | tar -C "$dest" -xf -
 }
 
 # Where the service stores frame data when FRAME_DATA_DIR overrides the
@@ -1585,69 +1568,25 @@ t_build_app() {
 # public files and SQL migrations live beside server.js, CLI runtime
 # dependencies are exposed from the standalone node_modules, and the root
 # node_modules becomes a symlink to the traced runtime dependencies so build
-# tooling can be removed from the 8 GB eMMC.
+# tooling can be removed from the 8 GB eMMC. The rules live in
+# lib/kiosk/standalone.ts (prepareStandalone + linkRuntimeNodeModules), shared
+# with the update and release-archive paths.
 t_prepare_standalone() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
-    local standalone="${app_dir}/.next/standalone"
-    if [[ ! -f "${standalone}/server.js" ]]; then
-        echo "standalone server missing at ${standalone}/server.js" >&2
+    local tsx_bin
+    tsx_bin=$(find_tsx "$app_dir" || true)
+    if [[ -z $tsx_bin ]]; then
+        echo "tsx is required to prepare the standalone runtime" >&2
         return 1
     fi
-    if [[ -d "${app_dir}/.next/static" ]]; then
-        rm -rf "${standalone}/.next/static" || return 1
-        mkdir -p "${standalone}/.next" || return 1
-        cp -a "${app_dir}/.next/static" "${standalone}/.next/static" || {
-            echo "could not copy .next/static into standalone runtime" >&2
-            return 1
-        }
-    fi
-    if [[ -d "${app_dir}/public" ]]; then
-        rm -rf "${standalone}/public" || return 1
-        cp -a "${app_dir}/public" "${standalone}/public" || {
-            echo "could not copy public into standalone runtime" >&2
-            return 1
-        }
-    fi
-    if [[ -d "${app_dir}/drizzle" ]]; then
-        rm -rf "${standalone}/drizzle" || return 1
-        cp -a "${app_dir}/drizzle" "${standalone}/drizzle" || {
-            echo "could not copy drizzle into standalone runtime" >&2
-            return 1
-        }
-    fi
-    [[ -f "${standalone}/drizzle/sqlite/0000_init.sql" ]] || {
-        echo "standalone runtime is missing drizzle/sqlite/0000_init.sql" >&2
-        return 1
-    }
-    mkdir -p "${standalone}/.next/cache" || return 1
-    local nm="${standalone}/node_modules"
-    mkdir -p "$nm" || return 1
-    if [[ ! -d "${nm}/drizzle-orm" ]]; then
-        if [[ -e "${app_dir}/node_modules/drizzle-orm" ]]; then
-            cp -aL "${app_dir}/node_modules/drizzle-orm" "${nm}/drizzle-orm" || {
-                echo "could not copy drizzle-orm into standalone node_modules" >&2
-                return 1
-            }
-        else
-            echo "drizzle-orm missing from app node_modules" >&2
-            return 1
-        fi
-    fi
-    if [[ ! -e "${nm}/better-sqlite3" ]]; then
-        local candidate rel
-        candidate=$(find "${nm}/.pnpm" -maxdepth 4 -path '*/node_modules/better-sqlite3/package.json' -print -quit 2>/dev/null || true)
-        if [[ -n "$candidate" ]]; then
-            rel=${candidate%/package.json}
-            rel=${rel#"${nm}/"}
-            ln -sfn "$rel" "${nm}/better-sqlite3" || return 1
-        else
-            echo "better-sqlite3 missing from standalone node_modules" >&2
-            return 1
-        fi
-    fi
-    chown -R kiosk:kiosk "${standalone}/.next/cache" 2>/dev/null || true
-    rm -rf "${app_dir}/node_modules" || return 1
-    ln -s .next/standalone/node_modules "${app_dir}/node_modules" || return 1
+    ( cd "$app_dir" && "$tsx_bin" -e '
+import { prepareStandalone, linkRuntimeNodeModules } from "./lib/kiosk/standalone.ts"
+const appDir = process.cwd()
+const prepared = prepareStandalone(appDir)
+if (!prepared.ok) { console.error(prepared.error); process.exit(1) }
+const linked = linkRuntimeNodeModules(appDir)
+if (!linked.ok) { console.error(linked.error); process.exit(1) }
+' )
 }
 
 # A chromium-born frame that updates to the surf runtime has no surf
@@ -1990,10 +1929,13 @@ t_enable_boot() {
 t_apt_clean() {
     apt-get clean
     apt-get autoremove --purge -y
-    # Keep in sync with cleanPackageCaches() in lib/kiosk/standalone.ts.
-    rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* 2>/dev/null || true
-    rm -rf /root/.npm /root/.local/share/pnpm /root/.pnpm-store /root/.cache \
-           /home/kiosk/.npm /home/kiosk/.local/share/pnpm /home/kiosk/.cache 2>/dev/null || true
+    # The cache paths live in lib/kiosk/standalone.ts (cleanPackageCaches),
+    # shared with the post-update cleanup in the kiosk CLI.
+    local app_dir="${DSCOS_APP_DIR:-/opt/dscos}" tsx_bin
+    tsx_bin=$(find_tsx "$app_dir" || true)
+    if [[ -n $tsx_bin && -f "${app_dir}/lib/kiosk/standalone.ts" ]]; then
+        ( cd "$app_dir" && "$tsx_bin" -e 'import { cleanPackageCaches } from "./lib/kiosk/standalone.ts"; cleanPackageCaches()' ) || true
+    fi
 }
 
 # ==========================================================================
