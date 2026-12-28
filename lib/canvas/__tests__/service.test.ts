@@ -478,6 +478,37 @@ describe('releaseCanvas and identifyCanvas', () => {
     expect(row?.data.pending?.revision).toBe(third.revision)
   })
 
+  it('keeps an earlier automatic releaseAt when release is clicked just before it', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    const automaticCutoff = Date.now() + 5_000
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        active: null,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 1_000,
+          releaseAt: automaticCutoff,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBeGreaterThan(automaticCutoff)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.releaseAt).toBe(automaticCutoff)
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
   it('identifies a draft canvas and clears identification with zero seconds', async () => {
     const { layoutId } = await seed()
     const started = await identifyCanvas({ layoutId, seconds: 10, actor: 'op' })

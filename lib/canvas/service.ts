@@ -378,7 +378,12 @@ async function releaseCanvasNow(input: {
     const activeCurrent = Boolean(ownsActive && state.active)
       && (state.active!.releaseAt === null || state.active!.releaseAt > now)
     const nextActive = activeCurrent
-      ? { ...state.active!, releaseAt }
+      ? {
+          ...state.active!,
+          releaseAt: state.active!.releaseAt === null
+            ? releaseAt
+            : Math.min(state.active!.releaseAt, releaseAt),
+        }
       : ownsActive ? null : state.active
     const ownsPending = state.pending?.canvasId === layout.id
     const nextPending = ownsActive || ownsPending ? null : state.pending
