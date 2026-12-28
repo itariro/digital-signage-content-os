@@ -473,7 +473,7 @@ lib/
 
 ### Requirements
 
-- Node.js 24 LTS is recommended, and the kiosk installer provisions it. Next.js 16 requires 20.9 or newer, but SQLite instance mode needs 22 or newer for better-sqlite3 13.
+- Use Node.js 24 LTS, which the kiosk installer provisions. Next.js 16 requires 20.9 or newer, but SQLite instance mode needs 22 or newer for better-sqlite3 13.
 - pnpm 12, activated through the bundled Corepack (`corepack enable`). The version is pinned in `package.json` under `packageManager`. `pnpm-lock.yaml` is the only lockfile; npm or yarn lockfiles are ignored and unsupported.
 - PostgreSQL for console persistence, or SQLite in instance mode.
 - API access to the public artwork providers if artwork search is used.
