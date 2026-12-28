@@ -608,7 +608,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 
 - Default frame URL: `http://127.0.0.1:3000/frame/home`
 - The application runs as `dscos.service` on port 3000 from the standalone server (`node .next/standalone/server.js`) and stores data under `/var/lib/dscos/data`.
-- The installer provisions Node.js 24 LTS and the Surf browser. `getty@tty1` starts Xorg and `/usr/local/lib/kiosk/session.sh` as the `kiosk` user, then Surf opens the frame URL fullscreen. Legacy lightdm and Chromium installs are removed.
+- The installer provisions Node.js 24 LTS and the Surf browser. `getty@tty1` starts Xorg and `/usr/local/lib/kiosk/session.sh` as the `kiosk` user, then Surf opens the frame URL fullscreen. The installer removes legacy lightdm and Chromium installs.
 - The kiosk browser launches after the configured local URL responds.
 - Overnight standby defaults to 22:00-06:00 (device local time) via systemd timers.
 - Management is performed with the `kiosk` and `mural` CLIs: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings, `kiosk enroll <console-url> <CODE>` to pair with a console, and `kiosk update apply` to update the app and runtime. `mural storage report` and `mural storage gc` handle disk cleanup. Full lifecycle reference: `docs/kiosk-cli.md`; operational details: `docs/operations.md`.
@@ -616,7 +616,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 
 ### Hosted console
 
-The console deployment targets the Vercel project `lockscreen-editor-design`. Configure `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CONSOLE_ADMIN_TOKEN`, and the PostgreSQL connection variables in Vercel. Clerk sign-in only enables when both Clerk keys are present. Load the Production environment before migrating (`vercel env pull`) and take a database snapshot first, because `drizzle-kit` falls back to localhost when `DATABASE_URL` is not exported. The production runbook in `docs/vercel-console-deployment.md` covers preconditions, environment setup, database snapshot and migration, smoke checks, evidence, and rollback.
+The console deployment targets the Vercel project `lockscreen-editor-design`. Configure `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CONSOLE_ADMIN_TOKEN`, and the PostgreSQL connection variables in Vercel. Clerk sign-in only enables when both Clerk keys are present. Console migrations do not run at startup; follow the production runbook in `docs/vercel-console-deployment.md`. The runbook pulls a Production-scoped environment file with `vercel env pull --environment production`, exports `DATABASE_URL`, takes a PostgreSQL 18 snapshot, applies `pnpm exec drizzle-kit migrate`, runs smoke checks, and includes rollback.
 
 Release maintainers: `docs/releasing.md` covers the release PR, the Release
 workflow, dry runs, and draft publication. Release archives ship the standalone

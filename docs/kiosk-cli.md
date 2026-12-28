@@ -125,7 +125,7 @@ The product is in beta until a polished release earns `v1.0`. Until then:
 | Kiosk user | `kiosk` | No password, no interactive sudo; owns the browser session |
 | Application service | `dscos.service` | Runs `/usr/bin/node .next/standalone/server.js` on port 3000, restarts always, data in `/var/lib/dscos/data` |
 | Display session | `getty@tty1` + `/usr/local/bin/kiosk-xinit` + `/usr/local/lib/kiosk/session.sh` | Auto-login on tty1 starts Xorg as root, then the session as `kiosk`; Surf opens the frame URL fullscreen, rotation is applied and re-checked, and the browser is supervised and restarted on exit |
-| Browser lockdown | Surf session configuration | Surf is a minimal WebKitGTK viewer with no extensions or sign-in; the session enforces a single fullscreen URL. Legacy Chromium policies are removed |
+| Browser lockdown | Surf session configuration | Surf is a minimal WebKitGTK viewer with no extensions or sign-in; the session enforces a single fullscreen URL. The installer removes legacy Chromium policies |
 | Remote action helper | `/usr/local/bin/dscos-remote-action` + `/etc/sudoers.d/dscos-remote` | Fixed privileged action vocabulary for console remote commands; the only sudo grant for `kiosk` |
 | Config file | `/etc/kiosk/kiosk.conf` | Root-owned, mode 0644 (the kiosk user's browser session reads it at runtime); secrets stored as `KIOSK_SECRET_*` and redacted in CLI output |
 | Management CLI | `/usr/local/bin/kiosk`, `/usr/local/bin/mural` | This document; `mural` adds storage commands |
@@ -418,10 +418,10 @@ Backups live under `/var/lib/dscos-updates/backup/` and
 `/var/lib/dscos-updates/runtime-backup/`, and update state is in
 `/var/lib/dscos-updates/state.json`.
 
-After an update that purges the legacy Chromium display stack, rollback to a
-Chromium-era runtime is refused. The command removes the old backup and
-snapshot and tells the operator to run `kiosk update apply --yes`. Surf-era
-rollback stays available.
+The updater refuses rollback to a Chromium-era runtime after it purges the
+legacy Chromium display stack. The command removes the old backup and snapshot
+and tells the operator to run `kiosk update apply --yes`. Surf-era rollback
+stays available.
 
 An apply that stops during the runtime refresh leaves its snapshot marked
 incomplete. The next apply restores that snapshot before it takes a new one, so
@@ -493,7 +493,7 @@ The dashboard can queue these actions:
 | `display_reload` | Send `SIGHUP` to Surf to reload the page |
 | `db_checkpoint` | Run SQLite `integrity_check` and truncate the WAL |
 | `clear_sync_errors` | Re-queue failed sync items; conflicts stay open on the console |
-| `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal |
+| `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal. Fresh installs must add `kiosk` to `systemd-journal` first (see below) |
 
 Frames claim pending commands on `POST /api/sync/telemetry`, mark delivery, and
 post the result back to the console. Commands ride the sync cycle, so latency

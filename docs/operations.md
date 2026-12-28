@@ -11,7 +11,7 @@
 - Enrollment requires an https console URL. Plain http is accepted only for loopback development (`localhost`, `127.0.0.1`, `::1`).
 - Rotating a code invalidates every older code for that instance. Use the newest code.
 - `sudo kiosk password <secret>` writes `FRAME_ADMIN_SECRET` and `FRAME_ADMIN_HASH` together in one atomic file update. It keeps a valid stored secret, otherwise uses a valid `FRAME_ADMIN_SECRET` from the environment, otherwise generates one. An invalid stored secret is replaced with a warning.
-- Enrollment reconciles stale sync state: old queue rows, conflicts, and pull checkpoints from a previous pairing are retired before the new pairing syncs.
+- Enrollment retires stale sync state: old queue rows, conflicts, and pull checkpoints from a previous pairing, then the new pairing syncs.
 - A valid `FRAME_ADMIN_SECRET` is 32-128 base64url characters. If `FRAME_ADMIN_HASH` is set without a valid secret, the management surface stays read-only, login returns 401, and the display keeps running.
 - Set `TRUST_PROXY=1` only behind a proxy that overwrites `x-forwarded-for`. Leave it unset on frames; unset means every client shares one rate-limit bucket.
 - Invalid `KIOSK_MGMT_PORT` or `PORT` values are logged. No forwarder starts and the display is unaffected.
@@ -38,7 +38,7 @@
 ## Updating a frame
 - Use `sudo kiosk update apply --yes` or the daily timer. The updater requires 2 GiB of free space (see Storage GC), verifies the staging tree has the standalone runtime, snapshots the installed runtime files and unit states, refreshes them, switches `/opt/dscos`, restarts `dscos`, and checks `/api/health`.
 - The app service runs `/usr/bin/node .next/standalone/server.js`; frames need Node 24. The release archive ships a prebuilt CLI bundle and production dependencies, and `better-sqlite3` must match Node 24.
-- After an update purges the legacy lightdm/Chromium display stack, rollback to a Chromium-era runtime is refused. Reapply the latest release with `sudo kiosk update apply --yes`; Surf-era rollback remains available.
+- After an update purges the legacy lightdm/Chromium display stack, the updater refuses rollback to a Chromium-era runtime. Reapply the latest release with `sudo kiosk update apply --yes`; Surf-era rollback remains available.
 - Console commands `app_update_apply` and `app_update_rollback` run the same updater through the privileged helper.
 
 ## Service worker (kiosk displays)

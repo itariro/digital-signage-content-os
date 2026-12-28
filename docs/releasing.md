@@ -62,10 +62,10 @@ asset, SHA-256, and the notes. No tag or release is created.
 
 The workflow attaches `dscos-X.Y.Z.tar.gz`. It contains the standalone server
 (`.next/standalone/server.js`), the prebuilt management CLI bundle, production
-dependencies, and `install-kiosk.sh`. Development paths, tests, caches, and
-AppleDouble files are excluded. Every symlink in the archive must be relative
-and stay inside the tree, and the smoke test requires `/api/health` to return
-200 before it passes.
+dependencies, and `install-kiosk.sh`. The archive excludes development paths,
+tests, caches, and AppleDouble files. Every symlink in the archive must be
+relative and stay inside the tree, and the smoke test requires `/api/health` to
+return 200 before it passes.
 
 ## 3. Run the release
 
