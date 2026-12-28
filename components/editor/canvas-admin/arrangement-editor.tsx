@@ -1,14 +1,12 @@
 'use client'
 
 import { useMemo } from 'react'
-import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, CheckCircle2, Plus, Trash2 } from 'lucide-react'
 import { ColorField, EditorButton, IconButton, SelectField, SliderField } from '@/components/editor/controls'
 import { resolveGeometry, validateGeometry, type FrameScreenSize } from '@/lib/canvas/geometry'
 import { nanoid } from 'nanoid'
 import type { Album, CanvasConfig, CanvasSlot, FrameStore, Layout } from '@/lib/types'
 import type { CanvasFrame } from '@/hooks/use-canvas-library'
-import { WallPreview } from './wall-preview'
-import { CanvasExtrasPanel } from './canvas-extras-panel'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -19,6 +17,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { ConsolePanel } from '../frame-admin/console-panel'
+import { StatusBadge } from '../frame-admin/status-badge'
+import { WallPreview } from './wall-preview'
+import { CanvasExtrasPanel } from './canvas-extras-panel'
 
 const ALIGN_OPTIONS = [
   { value: 'start', label: 'Start' },
@@ -48,6 +50,10 @@ export function ArrangementEditor({
   const issues = useMemo(() => validateGeometry(geometry), [geometry])
   const canvasAlbums = store.albums.filter((album) => album.theme === 'canvas')
   const album: Album | null = canvasAlbums.find((entry) => entry.id === layout.settings.albumId) ?? null
+  const hasEmptySlot = config.slots.some((slot) => !slot.frameId)
+  const hasAlbum = Boolean(layout.settings.albumId)
+  const readyToDeploy = issues.length === 0 && !hasEmptySlot && hasAlbum
+  const problemCount = issues.length + (hasEmptySlot ? 1 : 0) + (hasAlbum ? 0 : 1)
 
   function updateConfig(next: CanvasConfig) {
     onChange({ ...layout, canvas: next })
@@ -75,161 +81,261 @@ export function ArrangementEditor({
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-2 text-xs">
-        <span aria-live="polite" className={dirty ? 'text-amber-600' : 'text-muted-foreground'}>
-          {dirty ? 'Unpublished changes' : 'All changes saved'}
-        </span>
-      </div>
-
-      <Field className="gap-1">
-        <FieldLabel htmlFor="canvas-layout-name">Layout name</FieldLabel>
-        <Input
-          id="canvas-layout-name"
-          value={layout.name}
-          maxLength={80}
-          onChange={(e) => onChange({ ...layout, name: e.target.value })}
-        />
-      </Field>
-
-      <SelectField
-        label="Arrangement"
-        value={config.arrangement}
-        options={[
-          { value: 'row', label: 'Row' },
-          { value: 'column', label: 'Column' },
-          { value: 'grid', label: 'Grid' },
-        ]}
-        onChange={(v) => updateConfig({ ...config, arrangement: v as CanvasConfig['arrangement'] })}
-      />
-      {config.arrangement === 'grid' && (
-        <SliderField label="Grid columns" value={config.gridColumns ?? 2} min={1} max={8} step={1} onChange={(v) => updateConfig({ ...config, gridColumns: v })} />
-      )}
-      <SliderField label="Gap" value={config.gap} min={0} max={600} step={2} suffix="px" onChange={(v) => updateConfig({ ...config, gap: v })} />
-      <CanvasExtrasPanel config={config} frames={frameSizes} onChange={updateConfig} />
-      <SelectField label="Alignment" value={config.align} options={ALIGN_OPTIONS} onChange={(v) => updateConfig({ ...config, align: v as CanvasConfig['align'] })} />
-
-      <section aria-label="Frames" className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Frames ({config.slots.length})</h3>
-          <EditorButton type="button" variant="secondary" onClick={() => addSlot(null)}>
-            <Plus className="size-4" aria-hidden /> Empty slot
-          </EditorButton>
+    <div className="flex flex-col gap-4">
+      <ConsolePanel
+        title="Arrangement"
+        subtitle="How the assigned frames are laid out on the wall"
+        meta={
+          <StatusBadge tone={dirty ? 'warning' : 'neutral'} dot>
+            {dirty ? 'Unpublished changes' : 'All changes saved'}
+          </StatusBadge>
+        }
+      >
+        <div className="grid gap-4 p-4 @xl:grid-cols-2">
+          <Field className="gap-1.5 @xl:col-span-2">
+            <FieldLabel htmlFor="canvas-layout-name">Layout name</FieldLabel>
+            <Input
+              id="canvas-layout-name"
+              value={layout.name}
+              maxLength={80}
+              onChange={(e) => onChange({ ...layout, name: e.target.value })}
+              className="h-9"
+            />
+          </Field>
+          <SelectField
+            label="Arrangement"
+            value={config.arrangement}
+            options={[
+              { value: 'row', label: 'Row' },
+              { value: 'column', label: 'Column' },
+              { value: 'grid', label: 'Grid' },
+            ]}
+            onChange={(v) => updateConfig({ ...config, arrangement: v as CanvasConfig['arrangement'] })}
+          />
+          <SelectField
+            label="Alignment"
+            value={config.align}
+            options={ALIGN_OPTIONS}
+            onChange={(v) => updateConfig({ ...config, align: v as CanvasConfig['align'] })}
+          />
+          <SliderField
+            label="Gap"
+            value={config.gap}
+            min={0}
+            max={600}
+            step={2}
+            suffix="px"
+            onChange={(v) => updateConfig({ ...config, gap: v })}
+          />
+          {config.arrangement === 'grid' ? (
+            <SliderField
+              label="Grid columns"
+              value={config.gridColumns ?? 2}
+              min={1}
+              max={8}
+              step={1}
+              onChange={(v) => updateConfig({ ...config, gridColumns: v })}
+            />
+          ) : null}
         </div>
-        <ul className="flex flex-col gap-2">
-          {config.slots.map((slot, index) => {
-            const frame = frames.find((entry) => entry.id === slot.frameId)
-            const busy = frame?.inCanvas && frame.inCanvas.canvasId !== layout.id
-            return (
-              <li key={slot.id} className="rounded-lg border border-border bg-card p-2">
-                <div className="flex items-center gap-2">
-                  <span className="flex size-6 shrink-0 items-center justify-center rounded bg-primary/10 text-xs text-primary">{index + 1}</span>
-                  <Select
-                    items={[{ value: 'none', label: 'Empty slot' }, ...frames.map((entry) => ({
-                      value: entry.id,
-                      label: `${entry.name}${entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}`,
-                    }))]}
-                    value={slot.frameId ?? 'none'}
-                    onValueChange={(next) => next !== null && updateSlot(slot.id, (s) => ({ ...s, frameId: next === 'none' ? null : String(next) }))}
-                  >
-                    <SelectTrigger aria-label={`Frame for slot ${index + 1}`} className="h-9 min-w-0 flex-1">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent alignItemWithTrigger={false}>
-                      <SelectGroup>
-                        <SelectItem value="none">Empty slot</SelectItem>
-                        {frames.map((entry) => (
-                          <SelectItem
-                            key={entry.id}
-                            value={entry.id}
-                            disabled={Boolean(entry.inCanvas && entry.inCanvas.canvasId !== layout.id)}
-                          >
-                            {entry.name}{entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    </SelectContent>
-                  </Select>
-                  <IconButton label={`Move slot ${index + 1} earlier`} disabled={index === 0} onClick={() => moveSlot(slot.id, -1)}>
-                    <ArrowUp className="size-4" aria-hidden />
-                  </IconButton>
-                  <IconButton label={`Move slot ${index + 1} later`} disabled={index === config.slots.length - 1} onClick={() => moveSlot(slot.id, 1)}>
-                    <ArrowDown className="size-4" aria-hidden />
-                  </IconButton>
-                  <IconButton label={`Remove slot ${index + 1}`} onClick={() => updateConfig({ ...config, slots: config.slots.filter((s) => s.id !== slot.id) })} className="hover:text-destructive">
-                    <Trash2 className="size-4" aria-hidden />
-                  </IconButton>
-                </div>
-                {busy && <p className="mt-1 text-[11px] text-amber-700">Already used by another canvas.</p>}
-                <div className="mt-2 grid grid-cols-3 gap-2">
-                  <Field className="gap-1">
-                    <FieldLabel htmlFor={`slot-x-${slot.id}`} className="text-[11px] text-muted-foreground">Offset X</FieldLabel>
-                    <Input id={`slot-x-${slot.id}`} type="number" aria-label={`Offset X slot ${index + 1}`} value={slot.offset.x} onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, offset: { ...s.offset, x: Number(e.target.value) } }))} />
-                  </Field>
-                  <Field className="gap-1">
-                    <FieldLabel htmlFor={`slot-y-${slot.id}`} className="text-[11px] text-muted-foreground">Offset Y</FieldLabel>
-                    <Input id={`slot-y-${slot.id}`} type="number" aria-label={`Offset Y slot ${index + 1}`} value={slot.offset.y} onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, offset: { ...s.offset, y: Number(e.target.value) } }))} />
-                  </Field>
-                  <Field className="gap-1">
-                    <FieldLabel htmlFor={`slot-scale-${slot.id}`} className="text-[11px] text-muted-foreground">Scale</FieldLabel>
-                    <Input id={`slot-scale-${slot.id}`} type="number" aria-label={`Scale slot ${index + 1}`} min={0.25} max={2} step={0.05} value={slot.scale} onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, scale: Math.max(0.25, Math.min(2, Number(e.target.value))) }))} />
-                  </Field>
-                </div>
-              </li>
-            )
-          })}
-        </ul>
-      </section>
+      </ConsolePanel>
 
-      <SelectField
-        label="Canvas album"
-        value={layout.settings.albumId ?? ''}
-        options={[{ value: '', label: 'None' }, ...canvasAlbums.map((entry) => ({ value: entry.id, label: entry.name }))]}
-        onChange={(v) => onChange({ ...layout, settings: { ...layout.settings, albumId: v || null } })}
-      />
-
-      <section aria-label="Display options" className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2">
-        <h3 className="text-sm font-semibold">Display options</h3>
-        <ColorField label="Canvas colour" value={config.background} onChange={(v) => updateConfig({ ...config, background: v })} />
-        <SelectField label="Markers" value={config.markers} options={[
-          { value: 'identify', label: 'During identification' },
-          { value: 'always', label: 'Always' },
-          { value: 'never', label: 'Never' },
-        ]} onChange={(v) => updateConfig({ ...config, markers: v as CanvasConfig['markers'] })} />
-        <SelectField label="Notifications" value={config.notifications} options={[
-          { value: 'suppress', label: 'Suppress' },
-          { value: 'show', label: 'Show' },
-        ]} onChange={(v) => updateConfig({ ...config, notifications: v as CanvasConfig['notifications'] })} />
-        <SelectField label="Night mode" value={config.nightMode} options={[
-          { value: 'inherit', label: 'Inherit from frame' },
-          { value: 'ignore', label: 'Ignore' },
-        ]} onChange={(v) => updateConfig({ ...config, nightMode: v as CanvasConfig['nightMode'] })} />
-        <SelectField label="Max FPS" value={String(config.maxFps)} options={['15', '24', '30', '60'].map((value) => ({ value, label: `${value} fps` }))} onChange={(v) => updateConfig({ ...config, maxFps: Number(v) as CanvasConfig['maxFps'] })} />
-      </section>
-
-      <section aria-label="Preview" className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2">
-        <h3 className="text-sm font-semibold">Wall preview</h3>
-        <WallPreview layout={layout} frames={frameSizes} album={album ? {
-          id: album.id,
-          name: album.name,
-          scenes: album.scenes ?? [],
-          order: album.slideshow.order,
-          crossfadeMs: album.slideshow.canvas?.crossfadeMs ?? 400,
-        } : null} />
-      </section>
-
-      <section aria-label="Problems" className="rounded-lg border border-border bg-card p-2">
-        <h3 className="mb-1 text-sm font-semibold">Problems</h3>
-        {issues.length === 0 && config.slots.every((slot) => slot.frameId) && layout.settings.albumId ? (
-          <p className="text-xs text-muted-foreground">Ready to deploy.</p>
+      <ConsolePanel
+        title="Frames"
+        subtitle="Assign each slot to a physical frame and fine-tune its position"
+        meta={
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {config.slots.length} slot{config.slots.length === 1 ? '' : 's'}
+          </span>
+        }
+        actions={
+          <EditorButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => addSlot(null)}
+            className="h-8 text-xs"
+          >
+            <Plus className="mr-1.5 size-3.5" aria-hidden />
+            Empty slot
+          </EditorButton>
+        }
+      >
+        {config.slots.length === 0 ? (
+          <p className="px-4 py-6 text-xs leading-relaxed text-muted-foreground">
+            No slots yet. Add an empty slot, then assign a frame to it.
+          </p>
         ) : (
-          <ul className="list-disc pl-4 text-xs text-amber-700">
-            {issues.map((issue) => <li key={issue.code + (issue.slotIds?.join(',') ?? '')}>{issue.message}</li>)}
-            {config.slots.some((slot) => !slot.frameId) && <li>Assign every slot before deploying.</li>}
-            {!layout.settings.albumId && <li>Choose a canvas album.</li>}
+          <ul className="divide-y divide-border">
+            {config.slots.map((slot, index) => {
+              const frame = frames.find((entry) => entry.id === slot.frameId)
+              const busy = frame?.inCanvas && frame.inCanvas.canvasId !== layout.id
+              return (
+                <li key={slot.id} className="flex flex-col gap-3 px-4 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[11px] tabular-nums text-muted-foreground">
+                      {index + 1}
+                    </span>
+                    <Select
+                      items={[{ value: 'none', label: 'Empty slot' }, ...frames.map((entry) => ({
+                        value: entry.id,
+                        label: `${entry.name}${entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}`,
+                      }))]}
+                      value={slot.frameId ?? 'none'}
+                      onValueChange={(next) => next !== null && updateSlot(slot.id, (s) => ({ ...s, frameId: next === 'none' ? null : String(next) }))}
+                    >
+                      <SelectTrigger aria-label={`Frame for slot ${index + 1}`} className="h-8 min-w-0 flex-1 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent alignItemWithTrigger={false}>
+                        <SelectGroup>
+                          <SelectItem value="none">Empty slot</SelectItem>
+                          {frames.map((entry) => (
+                            <SelectItem
+                              key={entry.id}
+                              value={entry.id}
+                              disabled={Boolean(entry.inCanvas && entry.inCanvas.canvasId !== layout.id)}
+                            >
+                              {entry.name}{entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                    <div className="flex items-center gap-0.5">
+                      <IconButton label={`Move slot ${index + 1} earlier`} disabled={index === 0} onClick={() => moveSlot(slot.id, -1)}>
+                        <ArrowUp className="size-4" aria-hidden />
+                      </IconButton>
+                      <IconButton label={`Move slot ${index + 1} later`} disabled={index === config.slots.length - 1} onClick={() => moveSlot(slot.id, 1)}>
+                        <ArrowDown className="size-4" aria-hidden />
+                      </IconButton>
+                      <IconButton
+                        label={`Remove slot ${index + 1}`}
+                        onClick={() => updateConfig({ ...config, slots: config.slots.filter((s) => s.id !== slot.id) })}
+                        className="hover:text-destructive"
+                      >
+                        <Trash2 className="size-4" aria-hidden />
+                      </IconButton>
+                    </div>
+                  </div>
+                  {busy ? <p className="text-[11px] text-warning">Already used by another canvas.</p> : null}
+                  <div className="grid grid-cols-3 gap-2">
+                    <Field className="gap-1">
+                      <FieldLabel htmlFor={`slot-x-${slot.id}`} className="text-[11px] font-normal text-muted-foreground">Offset X</FieldLabel>
+                      <Input
+                        id={`slot-x-${slot.id}`}
+                        type="number"
+                        aria-label={`Offset X slot ${index + 1}`}
+                        value={slot.offset.x}
+                        onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, offset: { ...s.offset, x: Number(e.target.value) } }))}
+                        className="h-8 font-mono text-xs tabular-nums"
+                      />
+                    </Field>
+                    <Field className="gap-1">
+                      <FieldLabel htmlFor={`slot-y-${slot.id}`} className="text-[11px] font-normal text-muted-foreground">Offset Y</FieldLabel>
+                      <Input
+                        id={`slot-y-${slot.id}`}
+                        type="number"
+                        aria-label={`Offset Y slot ${index + 1}`}
+                        value={slot.offset.y}
+                        onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, offset: { ...s.offset, y: Number(e.target.value) } }))}
+                        className="h-8 font-mono text-xs tabular-nums"
+                      />
+                    </Field>
+                    <Field className="gap-1">
+                      <FieldLabel htmlFor={`slot-scale-${slot.id}`} className="text-[11px] font-normal text-muted-foreground">Scale</FieldLabel>
+                      <Input
+                        id={`slot-scale-${slot.id}`}
+                        type="number"
+                        aria-label={`Scale slot ${index + 1}`}
+                        min={0.25}
+                        max={2}
+                        step={0.05}
+                        value={slot.scale}
+                        onChange={(e) => updateSlot(slot.id, (s) => ({ ...s, scale: Math.max(0.25, Math.min(2, Number(e.target.value))) }))}
+                        className="h-8 font-mono text-xs tabular-nums"
+                      />
+                    </Field>
+                  </div>
+                </li>
+              )
+            })}
           </ul>
         )}
-      </section>
+      </ConsolePanel>
+
+      <CanvasExtrasPanel config={config} onChange={updateConfig} />
+
+      <ConsolePanel title="Album" subtitle="Canvas album played across this wall">
+        <div className="flex flex-col gap-2 p-4">
+          <SelectField
+            label="Canvas album"
+            value={layout.settings.albumId ?? ''}
+            options={[{ value: '', label: 'None' }, ...canvasAlbums.map((entry) => ({ value: entry.id, label: entry.name }))]}
+            onChange={(v) => onChange({ ...layout, settings: { ...layout.settings, albumId: v || null } })}
+          />
+          {canvasAlbums.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">No canvas albums yet. Create one in the Albums tab.</p>
+          ) : null}
+        </div>
+      </ConsolePanel>
+
+      <ConsolePanel title="Display options" subtitle="Appearance and behaviour on the wall">
+        <div className="grid gap-4 p-4 @xl:grid-cols-2">
+          <div className="@xl:col-span-2">
+            <ColorField label="Canvas colour" value={config.background} onChange={(v) => updateConfig({ ...config, background: v })} />
+          </div>
+          <SelectField label="Markers" value={config.markers} options={[
+            { value: 'identify', label: 'During identification' },
+            { value: 'always', label: 'Always' },
+            { value: 'never', label: 'Never' },
+          ]} onChange={(v) => updateConfig({ ...config, markers: v as CanvasConfig['markers'] })} />
+          <SelectField label="Notifications" value={config.notifications} options={[
+            { value: 'suppress', label: 'Suppress' },
+            { value: 'show', label: 'Show' },
+          ]} onChange={(v) => updateConfig({ ...config, notifications: v as CanvasConfig['notifications'] })} />
+          <SelectField label="Night mode" value={config.nightMode} options={[
+            { value: 'inherit', label: 'Inherit from frame' },
+            { value: 'ignore', label: 'Ignore' },
+          ]} onChange={(v) => updateConfig({ ...config, nightMode: v as CanvasConfig['nightMode'] })} />
+          <SelectField label="Max FPS" value={String(config.maxFps)} options={['15', '24', '30', '60'].map((value) => ({ value, label: `${value} fps` }))} onChange={(v) => updateConfig({ ...config, maxFps: Number(v) as CanvasConfig['maxFps'] })} />
+        </div>
+      </ConsolePanel>
+
+      <ConsolePanel title="Wall preview" subtitle="Live render using the console clock">
+        <div className="p-4">
+          <WallPreview layout={layout} frames={frameSizes} album={album ? {
+            id: album.id,
+            name: album.name,
+            scenes: album.scenes ?? [],
+            order: album.slideshow.order,
+            crossfadeMs: album.slideshow.canvas?.crossfadeMs ?? 400,
+          } : null} />
+        </div>
+      </ConsolePanel>
+
+      <ConsolePanel
+        title="Readiness"
+        subtitle="Checks that gate deployment"
+        meta={
+          <StatusBadge tone={readyToDeploy ? 'success' : 'warning'} dot>
+            {readyToDeploy ? 'Ready to deploy' : `${problemCount} to resolve`}
+          </StatusBadge>
+        }
+      >
+        {readyToDeploy ? (
+          <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+            Ready to deploy.
+          </p>
+        ) : (
+          <ul className="flex list-disc flex-col gap-1 px-8 py-3 text-xs text-foreground marker:text-warning">
+            {issues.map((issue) => <li key={issue.code + (issue.slotIds?.join(',') ?? '')}>{issue.message}</li>)}
+            {hasEmptySlot ? <li>Assign every slot before deploying.</li> : null}
+            {!hasAlbum ? <li>Choose a canvas album.</li> : null}
+          </ul>
+        )}
+      </ConsolePanel>
     </div>
   )
 }

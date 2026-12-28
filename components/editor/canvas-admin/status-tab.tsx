@@ -6,6 +6,8 @@ import {
   canvasProblems,
   type CanvasStatusRow,
 } from '@/lib/canvas/problems'
+import { Alert, AlertDescription } from '@/components/ui/alert'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -14,6 +16,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { ConsolePanel } from '../frame-admin/console-panel'
+import { StatusBadge } from '../frame-admin/status-badge'
 
 type StatusResponse = {
   rows: CanvasStatusRow[]
@@ -71,6 +75,9 @@ function groupRows(rows: CanvasStatusRow[]): CanvasGroup[] {
   return groups
 }
 
+const HEAD_CLASS = 'h-8 px-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground'
+const SUMMARY_CLASS = 'rounded-lg border border-border bg-card px-3 py-2.5'
+
 export function StatusTab({ layoutId }: { layoutId?: string }) {
   const query = layoutId ? `?layoutId=${encodeURIComponent(layoutId)}` : ''
   const { data, error, isLoading } = useSWR<StatusResponse>(
@@ -79,61 +86,134 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
     { refreshInterval: STATUS_POLL_MS, revalidateOnFocus: true },
   )
 
-  if (error instanceof Error) return <p className="text-sm text-destructive">{error.message}</p>
-  if (isLoading || !data) return <p className="text-sm text-muted-foreground">Loading canvas status…</p>
+  if (error instanceof Error) {
+    return (
+      <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+        <AlertDescription className="text-xs">{error.message}</AlertDescription>
+      </Alert>
+    )
+  }
+  if (isLoading || !data) {
+    return (
+      <div role="status" aria-label="Loading canvas status" className="flex flex-col gap-3">
+        <Skeleton className="h-24 w-full rounded-lg bg-muted" />
+        <Skeleton className="h-40 w-full rounded-lg bg-muted" />
+      </div>
+    )
+  }
 
   const now = data.serverNow
   const groups = groupRows(data.rows)
 
   if (groups.length === 0) {
-    return <p className="text-sm text-muted-foreground">No deployed canvases are reporting yet.</p>
+    return (
+      <ConsolePanel title="Wall status" subtitle="Live reports from deployed canvases">
+        <p className="px-4 py-6 text-xs text-muted-foreground">No deployed canvases are reporting yet.</p>
+      </ConsolePanel>
+    )
   }
+
+  const problemCount = data.rows.filter((row) => canvasProblems(row, now, STATUS_POLL_MS).length > 0).length
+  const pollSeconds = Math.max(1, Math.round(STATUS_POLL_MS / 1000))
 
   return (
     <div className="flex flex-col gap-4" aria-live="polite">
-      {groups.map((group) => (
-        <section key={group.canvasId} className="flex flex-col gap-2">
-          <h3 className="text-sm font-semibold tracking-tight text-foreground">{group.canvasName}</h3>
-          <div className="rounded-lg border border-border">
-            <Table className="text-xs">
-              <TableHeader>
-                <TableRow className="bg-muted/30 text-muted-foreground hover:bg-muted/30">
-                  <TableHead className="px-3 py-2 font-medium">Marker</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Frame</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Last seen</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Delivered</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Rendering</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Clock</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Viewport</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">FPS</TableHead>
-                  <TableHead className="px-3 py-2 font-medium">Problems</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {group.rows.map((row) => {
-                  const problems = canvasProblems(row, now, STATUS_POLL_MS)
-                  return (
-                    <TableRow key={`${row.canvasId}:${row.slotId}`} className="align-top">
-                      <TableCell className="px-3 py-2 font-medium text-foreground">{row.marker || 'Unassigned'}</TableCell>
-                      <TableCell className="px-3 py-2">
-                        <span className="block text-foreground">{(row.frameName ?? row.frameId) || 'Unassigned'}</span>
-                        {row.frameId ? <span className="block font-mono text-[11px] text-muted-foreground">{row.frameId}</span> : null}
-                      </TableCell>
-                      <TableCell className="px-3 py-2 text-muted-foreground">{formatSeen(row.reportedAtMs, now)}</TableCell>
-                      <TableCell className="px-3 py-2">{formatNumber(row.revision)}</TableCell>
-                      <TableCell className="px-3 py-2">{formatNumber(row.reportedRevision)}</TableCell>
-                      <TableCell className="px-3 py-2">{formatClock(row)}</TableCell>
-                      <TableCell className="px-3 py-2">{row.viewportW === null || row.viewportH === null ? '—' : `${row.viewportW}×${row.viewportH}`}</TableCell>
-                      <TableCell className="px-3 py-2">{formatFps(row.fpsAvg)}</TableCell>
-                      <TableCell className="px-3 py-2">{problems.length === 0 ? <span className="text-emerald-600 dark:text-emerald-400">OK</span> : <span className="text-destructive">{problems.join(', ')}</span>}</TableCell>
-                    </TableRow>
-                  )
-                })}
-              </TableBody>
-            </Table>
-          </div>
-        </section>
-      ))}
+      <dl className="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2.5">
+        <div className={SUMMARY_CLASS}>
+          <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Canvases</dt>
+          <dd className="mt-1 font-mono text-lg font-semibold leading-none tabular-nums text-foreground">{groups.length}</dd>
+        </div>
+        <div className={SUMMARY_CLASS}>
+          <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Slots reporting</dt>
+          <dd className="mt-1 font-mono text-lg font-semibold leading-none tabular-nums text-foreground">{data.rows.length}</dd>
+        </div>
+        <div className={SUMMARY_CLASS}>
+          <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">With problems</dt>
+          <dd className={`mt-1 font-mono text-lg font-semibold leading-none tabular-nums ${problemCount === 0 ? 'text-foreground' : 'text-destructive'}`}>
+            {problemCount}
+          </dd>
+        </div>
+      </dl>
+
+      {groups.map((group) => {
+        const groupProblems = group.rows.filter((row) => canvasProblems(row, now, STATUS_POLL_MS).length > 0).length
+        const slotLabel = `${group.rows.length} slot${group.rows.length === 1 ? '' : 's'}`
+        return (
+          <ConsolePanel
+            key={group.canvasId}
+            title={group.canvasName}
+            subtitle={`${slotLabel} · polled every ${pollSeconds}s`}
+            meta={
+              <StatusBadge tone={groupProblems === 0 ? 'success' : 'danger'} dot>
+                {groupProblems === 0 ? 'All healthy' : `${groupProblems} with problems`}
+              </StatusBadge>
+            }
+          >
+            <div className="overflow-x-auto">
+              <Table className="text-xs">
+                <TableHeader>
+                  <TableRow className="border-border hover:bg-transparent">
+                    <TableHead className={`${HEAD_CLASS} pl-4`}>Marker</TableHead>
+                    <TableHead className={HEAD_CLASS}>Frame</TableHead>
+                    <TableHead className={HEAD_CLASS}>Last seen</TableHead>
+                    <TableHead className={HEAD_CLASS}>Delivered</TableHead>
+                    <TableHead className={HEAD_CLASS}>Rendering</TableHead>
+                    <TableHead className={HEAD_CLASS}>Clock</TableHead>
+                    <TableHead className={HEAD_CLASS}>Viewport</TableHead>
+                    <TableHead className={`${HEAD_CLASS} text-right`}>FPS</TableHead>
+                    <TableHead className={`${HEAD_CLASS} pr-4`}>Problems</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {group.rows.map((row) => {
+                    const problems = canvasProblems(row, now, STATUS_POLL_MS)
+                    return (
+                      <TableRow key={`${row.canvasId}:${row.slotId}`} className="border-border/70 align-top hover:bg-muted/30">
+                        <TableCell className="py-2 pl-4 font-mono text-[11px] font-medium text-foreground">
+                          {row.marker || 'Unassigned'}
+                        </TableCell>
+                        <TableCell className="py-2">
+                          <span className="block text-[11px] font-medium text-foreground">
+                            {(row.frameName ?? row.frameId) || 'Unassigned'}
+                          </span>
+                          {row.frameId ? (
+                            <span className="block break-all font-mono text-[10px] text-muted-foreground">{row.frameId}</span>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {formatSeen(row.reportedAtMs, now)}
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-[11px] tabular-nums text-foreground">
+                          {formatNumber(row.revision)}
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-[11px] tabular-nums text-foreground">
+                          {formatNumber(row.reportedRevision)}
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+                          {formatClock(row)}
+                        </TableCell>
+                        <TableCell className="py-2 font-mono text-[11px] tabular-nums text-foreground">
+                          {row.viewportW === null || row.viewportH === null ? '—' : `${row.viewportW}×${row.viewportH}`}
+                        </TableCell>
+                        <TableCell className="py-2 text-right font-mono text-[11px] tabular-nums text-foreground">
+                          {formatFps(row.fpsAvg)}
+                        </TableCell>
+                        <TableCell className="whitespace-normal py-2 pr-4">
+                          {problems.length === 0 ? (
+                            <StatusBadge tone="success" dot>OK</StatusBadge>
+                          ) : (
+                            <span className="text-[11px] font-medium text-destructive">{problems.join(', ')}</span>
+                          )}
+                        </TableCell>
+                      </TableRow>
+                    )
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+          </ConsolePanel>
+        )
+      })}
     </div>
   )
 }

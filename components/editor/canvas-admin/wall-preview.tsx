@@ -78,9 +78,11 @@ export function WallPreview({ layout, album, frames = [] }: { layout: Layout; al
   const scale = Math.min(1, 320 / geometry.width, 180 / geometry.height)
 
   return (
-    <div className="flex flex-col gap-2">
-      <ToggleField label="Show bezels" checked={showBezels} onChange={setShowBezels} />
-      <div className="relative overflow-hidden rounded border border-border bg-black" style={{ width: geometry.width * scale, height: geometry.height * scale }}>
+    <div className="flex flex-col gap-3">
+      <div className="max-w-xs">
+        <ToggleField label="Show bezels" checked={showBezels} onChange={setShowBezels} />
+      </div>
+      <div className="relative overflow-hidden rounded-md border border-border bg-black" style={{ width: geometry.width * scale, height: geometry.height * scale }}>
         <div
           className="absolute left-0 top-0 origin-top-left"
           style={{ width: geometry.width, height: geometry.height, transform: `scale(${scale})` }}
@@ -146,7 +148,7 @@ export function WallPreview({ layout, album, frames = [] }: { layout: Layout; al
           <CanvasBezelOverlay mode={bezel.mode} gaps={bezel.gaps} />
         </div>
       </div>
-      <p className="text-[11px] text-muted-foreground">
+      <p className="font-mono text-[11px] leading-snug text-muted-foreground">
         {consoleStart === null ? 'Reading console clock…' : `${plan?.scene.name ?? 'No active scene'} · t+${Math.round(Math.max(0, now - consoleStart) / 1000)}s`}
       </p>
     </div>
