@@ -637,7 +637,7 @@ t_verify_cmds() {
 t_create_user() {
     local g extra=() groups_csv
     getent group "$KIOSK_GROUP" >/dev/null || groupadd "$KIOSK_GROUP"
-    for g in video render audio; do
+    for g in video render audio systemd-journal; do
         if getent group "$g" >/dev/null; then extra+=("$g"); fi
     done
     groups_csv=$(IFS=,; echo "${extra[*]}")
@@ -2074,6 +2074,8 @@ fi
 if (( UPDATE_RUNTIME )); then
     # Reinstall only the generated runtime files. Settings in
     # /etc/kiosk/kiosk.conf and /etc/dscos/frame.env stay untouched.
+    # Refresh group membership so remote log retrieval can read the journal.
+    t_create_user
     # The new bundle needs Node >=24 at /usr/bin/node|npm (the service path),
     # so ensure it before refreshing the helpers that will run against it.
     t_install_node

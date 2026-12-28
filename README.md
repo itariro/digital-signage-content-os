@@ -611,7 +611,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 - The installer provisions Node.js 24 LTS and the Surf browser. `getty@tty1` starts Xorg and `/usr/local/lib/kiosk/session.sh` as the `kiosk` user, then Surf opens the frame URL fullscreen. The installer removes legacy lightdm and Chromium installs.
 - The kiosk browser launches after the configured local URL responds.
 - Overnight standby defaults to 22:00-06:00 (device local time) via systemd timers.
-- Management is performed with the `kiosk` and `mural` CLIs: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings, `kiosk enroll <console-url> <CODE>` to pair with a console, and `kiosk update apply` to update the app and runtime. `mural storage report` and `mural storage gc` handle disk cleanup. Full lifecycle reference: `docs/kiosk-cli.md`; operational details: `docs/operations.md`.
+- Operators manage the frame with the `kiosk` and `mural` CLIs: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings, `sudo kiosk enroll <console-url> <CODE>` to pair with a console, and `sudo kiosk update apply` to update the app and runtime. `mural storage report` and `mural storage gc` handle disk cleanup. Full lifecycle reference: `docs/kiosk-cli.md`; operational details: `docs/operations.md`.
 - Console remote commands run through `/usr/local/bin/dscos-remote-action`, the only binary the `kiosk` user may run with sudo. It accepts update apply, update rollback, app restart, and device reboot.
 
 ### Hosted console
