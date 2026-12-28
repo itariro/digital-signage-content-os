@@ -9,11 +9,18 @@ import { Input } from '@/components/ui/input'
 import { emptyCanvasConfig } from '@/lib/canvas/defaults'
 import { useCanvasLibrary, type CanvasFrame } from '@/hooks/use-canvas-library'
 import type { Layout } from '@/lib/types'
-import { cn } from '@/lib/utils'
 import { ConsolePanel } from '../frame-admin/console-panel'
 import type { StatusTone } from '../frame-admin/format'
 import { StatusBadge } from '../frame-admin/status-badge'
 import { ArrangementEditor } from './arrangement-editor'
+import {
+  CanvasDetail,
+  CanvasSidebar,
+  CanvasSidebarEmpty,
+  CanvasSidebarItem,
+  CanvasSidebarLayout,
+  CanvasSidebarList,
+} from './canvas-sidebar'
 
 function errorMessage(e: unknown) {
   return e instanceof Error ? e.message : 'Something went wrong'
@@ -98,74 +105,55 @@ export function LayoutsTab() {
   const selectedAlbum = draft ? store.albums.find((album) => album.id === draft.settings.albumId) ?? null : null
 
   return (
-    <div className="@container">
-      <div className="grid gap-4 @3xl:grid-cols-[minmax(220px,260px)_minmax(0,1fr)]">
-        <ConsolePanel
-          title="Canvas layouts"
-          subtitle="Walls deployed to frames"
-          meta={
-            <span className="text-[11px] tabular-nums text-muted-foreground">{canvasLayouts.length}</span>
-          }
-          actions={
-            <EditorButton
-              type="button"
-              variant="primary"
-              size="sm"
-              onClick={() => void create()}
-              disabled={busy}
-              className="h-8 text-xs"
-            >
-              <Plus className="mr-1.5 size-3.5" aria-hidden />
-              {busy ? 'Working…' : 'New layout'}
-            </EditorButton>
-          }
-        >
-          {canvasLayouts.length === 0 ? (
-            <p className="px-4 py-6 text-xs leading-relaxed text-muted-foreground">
-              No canvas layouts yet. Create one to arrange frames into a wall.
-            </p>
-          ) : (
-            <ul className="flex flex-col gap-2 p-3">
-              {canvasLayouts.map((layout) => {
-                const { users, label, tone } = layoutState(layout, frames)
-                const selected = layout.id === openId
-                const slotCount = layout.canvas?.slots.length ?? 0
-                return (
-                  <li key={layout.id}>
-                    <button
-                      type="button"
-                      onClick={() => selectLayout(layout.id)}
-                      aria-current={selected ? 'true' : undefined}
-                      className={cn(
-                        'w-full rounded-md border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring',
-                        selected
-                          ? 'border-primary bg-muted/60 ring-1 ring-primary/50'
-                          : 'border-border bg-card hover:border-primary/50 hover:bg-muted/30',
-                      )}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate text-[13px] font-semibold leading-tight text-foreground">
-                            {layout.name || 'Untitled canvas'}
-                          </p>
-                          <p className="mt-1 font-mono text-[11px] leading-tight text-muted-foreground">
-                            {slotCount} slot{slotCount === 1 ? '' : 's'} · {users.length} frame{users.length === 1 ? '' : 's'}
-                          </p>
-                        </div>
-                        <StatusBadge tone={tone} dot>
-                          {label}
-                        </StatusBadge>
-                      </div>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-        </ConsolePanel>
+    <CanvasSidebarLayout>
+      <CanvasSidebar
+        title="Canvas layouts"
+        count={canvasLayouts.length}
+        actions={
+          <EditorButton
+            type="button"
+            variant="primary"
+            size="sm"
+            onClick={() => void create()}
+            disabled={busy}
+            className="h-8 w-full justify-start text-xs"
+          >
+            <Plus className="mr-1.5 size-3.5" aria-hidden />
+            {busy ? 'Working…' : 'New layout'}
+          </EditorButton>
+        }
+      >
+        {canvasLayouts.length === 0 ? (
+          <CanvasSidebarEmpty>
+            No canvas layouts yet. Create one to arrange frames into a wall.
+          </CanvasSidebarEmpty>
+        ) : (
+          <CanvasSidebarList>
+            {canvasLayouts.map((layout) => {
+              const { users, label, tone } = layoutState(layout, frames)
+              const slotCount = layout.canvas?.slots.length ?? 0
+              return (
+                <CanvasSidebarItem
+                  key={layout.id}
+                  selected={layout.id === openId}
+                  onSelect={() => selectLayout(layout.id)}
+                  title={layout.name || 'Untitled canvas'}
+                  meta={`${slotCount} slot${slotCount === 1 ? '' : 's'} · ${users.length} frame${users.length === 1 ? '' : 's'}`}
+                  badge={
+                    <StatusBadge tone={tone} dot>
+                      {label}
+                    </StatusBadge>
+                  }
+                />
+              )
+            })}
+          </CanvasSidebarList>
+        )}
+      </CanvasSidebar>
 
+      <CanvasDetail>
         {draft && openLayout ? (
-          <div className="flex min-w-0 flex-col gap-4">
+          <>
             <header className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
@@ -299,9 +287,9 @@ export function LayoutsTab() {
               dirty={dirty}
               onChange={setDraft}
             />
-          </div>
+          </>
         ) : (
-          <div className="flex min-h-72 items-center justify-center rounded-lg border border-dashed border-border bg-card/40 p-6 text-center">
+          <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-card/40 p-6 text-center">
             <div className="flex max-w-xs flex-col items-center gap-2">
               <LayoutTemplate className="size-5 text-muted-foreground" aria-hidden />
               <h2 className="text-sm font-semibold text-foreground">
@@ -315,7 +303,7 @@ export function LayoutsTab() {
             </div>
           </div>
         )}
-      </div>
-    </div>
+      </CanvasDetail>
+    </CanvasSidebarLayout>
   )
 }

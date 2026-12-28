@@ -9,6 +9,7 @@ const sources = {
   panel: read('components/editor/canvas-admin/canvas-admin-panel.tsx'),
   layouts: read('components/editor/canvas-admin/layouts-tab.tsx'),
   albums: read('components/editor/canvas-admin/albums-tab.tsx'),
+  sidebar: read('components/editor/canvas-admin/canvas-sidebar.tsx'),
   arrangement: read('components/editor/canvas-admin/arrangement-editor.tsx'),
   extras: read('components/editor/canvas-admin/canvas-extras-panel.tsx'),
   albumEditor: read('components/editor/canvas-admin/album-editor.tsx'),
@@ -19,7 +20,7 @@ const sources = {
 
 describe('canvas admin console design', () => {
   it('uses the shared console panel shell across every canvas surface', () => {
-    for (const key of ['layouts', 'albums', 'arrangement', 'extras', 'albumEditor', 'options', 'picker', 'status'] as const) {
+    for (const key of ['layouts', 'arrangement', 'extras', 'albumEditor', 'options', 'picker', 'status'] as const) {
       expect(sources[key], key).toContain('<ConsolePanel')
       expect(sources[key], key).toContain("from '../frame-admin/console-panel'")
     }
@@ -41,19 +42,36 @@ describe('canvas admin console design', () => {
     }
   })
 
-  it('presents layouts and albums as a master-detail console with explicit empty states', () => {
-    expect(sources.layouts).toContain('@container')
-    expect(sources.layouts).toContain('@3xl:grid-cols-[minmax(220px,260px)_minmax(0,1fr)]')
+  it('presents layouts and albums in a sidebar split from the selected editor by a vertical rule', () => {
+    for (const source of [sources.layouts, sources.albums]) {
+      expect(source).toContain('<CanvasSidebarLayout')
+      expect(source).toContain('<CanvasSidebar')
+      expect(source).toContain('<CanvasDetail')
+      expect(source).not.toContain('grid-cols-[minmax(220px,260px)')
+    }
+
+    // The list lives in a sidebar whose right border runs the full height of the panel.
+    expect(sources.sidebar).toContain('aria-label={title}')
+    expect(sources.sidebar).toContain('bg-sidebar')
+    expect(sources.sidebar).toContain('lg:h-full')
+    expect(sources.sidebar).toContain('lg:border-r')
+    expect(sources.sidebar).toContain('overflow-y-auto')
+    expect(sources.sidebar).toContain('aria-current={selected ? \'true\' : undefined}')
+    expect(sources.sidebar).toContain('@container')
+    expect(sources.sidebar).not.toContain('rounded-lg border border-border bg-card')
+
+    expect(sources.layouts).toContain('title="Canvas layouts"')
     expect(sources.layouts).toContain('No canvas layouts yet')
     expect(sources.layouts).toContain('Select a canvas layout')
-    expect(sources.layouts).toContain('aria-current={selected ? \'true\' : undefined}')
-    expect(sources.layouts).toContain('Select a canvas layout')
-
-    expect(sources.albums).toContain('@container')
-    expect(sources.albums).toContain('@3xl:grid-cols-[minmax(220px,260px)_minmax(0,1fr)]')
+    expect(sources.albums).toContain('title="Canvas albums"')
     expect(sources.albums).toContain('No canvas albums yet')
     expect(sources.albums).toContain('Select a canvas album')
-    expect(sources.albums).toContain('aria-current={selected ? \'true\' : undefined}')
+  })
+
+  it('gives layouts and albums the full drawer height so the sidebar rule reaches top to bottom', () => {
+    expect(sources.panel).toContain('h-full min-h-0')
+    expect(sources.panel).toContain('min-h-0 flex-1')
+    expect(sources.sidebar).toContain('flex min-h-0 flex-1 flex-col lg:flex-row')
   })
 
   it('groups deployment actions separately from the arrangement editor', () => {

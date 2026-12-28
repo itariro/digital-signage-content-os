@@ -28,7 +28,7 @@ export function CanvasAdminPanel() {
     <Tabs
       value={activeTab}
       onValueChange={(value) => setActiveTab(value as CanvasAdminTab)}
-      className="flex min-h-full flex-col gap-0 bg-background text-foreground"
+      className="flex h-full min-h-0 flex-col gap-0 bg-background text-foreground"
     >
       <div className="sticky top-0 z-10 shrink-0 bg-background/95 backdrop-blur">
         <TabsList variant="line" aria-label="Canvas administration sections" className="flex h-10 w-full shrink-0 items-stretch rounded-none border-b border-border p-0 group-data-horizontal/tabs:h-10">
@@ -48,17 +48,18 @@ export function CanvasAdminPanel() {
         </TabsList>
       </div>
 
-      <div className="min-h-0 flex-1 p-4 lg:p-5">
-        <TabsContent value="layouts" className="mt-0 focus-visible:outline-none">
-          <LayoutsTab />
-        </TabsContent>
-        <TabsContent value="albums" className="mt-0 focus-visible:outline-none">
-          <AlbumsTab />
-        </TabsContent>
-        <TabsContent value="status" className="mt-0 focus-visible:outline-none">
-          <StatusTab />
-        </TabsContent>
-      </div>
+      <TabsContent value="layouts" className="mt-0 flex min-h-0 flex-1 flex-col focus-visible:outline-none">
+        <LayoutsTab />
+      </TabsContent>
+      <TabsContent value="albums" className="mt-0 flex min-h-0 flex-1 flex-col focus-visible:outline-none">
+        <AlbumsTab />
+      </TabsContent>
+      <TabsContent
+        value="status"
+        className="mt-0 min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 lg:p-5 focus-visible:outline-none"
+      >
+        <StatusTab />
+      </TabsContent>
     </Tabs>
   )
 }
