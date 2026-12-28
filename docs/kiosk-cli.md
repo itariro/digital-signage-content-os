@@ -503,7 +503,9 @@ not claim other commands early.
 `fetch_logs` calls `/usr/local/bin/dscos-remote-action logs <lines>` through
 `sudo -n`. The helper validates the numeric line count (10-300) and runs
 `journalctl -u dscos` as root, so the frame keeps `kiosk` out of the
-`systemd-journal` group and can read only the app service journal.
+`systemd-journal` group and can read only the app service journal. If the
+helper is missing or predates the `logs` action, such as on a source checkout,
+the command falls back to running `journalctl -u dscos` directly as `kiosk`.
 
 Privileged actions call `/usr/local/bin/dscos-remote-action` through `sudo -n`.
 That helper accepts update apply, update rollback, app restart, device reboot,

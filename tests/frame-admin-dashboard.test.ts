@@ -225,6 +225,25 @@ describe('remote command guards', () => {
     const low = await executeRemoteCommand({ id: '2', action: 'fetch_logs', payload: { lines: 1 } }, { platform: 'linux', execFile })
     expect(low.ok).toBe(true)
     expect(calls[1]).toEqual({ cmd: 'sudo', args: ['-n', REMOTE_ACTION_HELPER, 'logs', '10'] })
+
+    const fallbackCalls: Array<{ cmd: string; args: string[] }> = []
+    const fallback = await executeRemoteCommand(
+      { id: '3', action: 'fetch_logs', payload: { lines: 20 } },
+      {
+        platform: 'linux',
+        execFile: (cmd: string, args: string[]) => {
+          fallbackCalls.push({ cmd, args })
+          if (cmd === 'sudo') return { status: 2, stdout: '', stderr: 'usage: dscos-remote-action' }
+          return { status: 0, stdout: 'direct log', stderr: '' }
+        },
+      },
+    )
+    expect(fallback.ok).toBe(true)
+    expect(fallback.stdout).toBe('direct log')
+    expect(fallbackCalls).toEqual([
+      { cmd: 'sudo', args: ['-n', REMOTE_ACTION_HELPER, 'logs', '20'] },
+      { cmd: 'journalctl', args: ['-u', 'dscos', '-n', '20', '--no-pager'] },
+    ])
   })
 
   it('treats postgres mode as skipped for frame queue resets', async () => {
