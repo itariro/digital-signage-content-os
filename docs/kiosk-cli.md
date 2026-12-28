@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 | `-r, --rotate DIR` | Screen rotation: `normal`, `left`, `right`, `inverted`. `left` and `right` give portrait | `left` |
 | `-o, --output NAME` | xrandr output, e.g. `DP-1` | first connected output |
 | `-m, --mode WxH` | Force a resolution, e.g. `1440x2560` | monitor's preferred mode |
-| `--scale FACTOR` | Kept for compatibility; Surf has no scale factor, and `session.sh` ignores the value | empty |
+| `--scale FACTOR` | The installer accepts this flag for compatibility; Surf has no scale factor, and `session.sh` ignores the value | empty |
 | `--touch` | Rotate touchscreen input to match the display | off |
 | `--console-url URL` | Console base URL for frame enrollment | empty |
 | `--enroll-code CODE` | One-time enrollment code; pulls per-frame keys from the console | empty |
