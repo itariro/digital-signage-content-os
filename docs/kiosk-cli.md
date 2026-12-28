@@ -496,11 +496,20 @@ The dashboard can queue these actions:
 | `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal |
 
 Frames claim pending commands on `POST /api/sync/telemetry`, mark delivery, and
-post the result back to the console. Privileged actions call
-`/usr/local/bin/dscos-remote-action` through `sudo -n`. That helper accepts
-only update apply, update rollback, app restart, and device reboot. The other
-actions run inside the app service as `kiosk`. Pending commands can be cancelled
-from the dashboard. A frame with sync disabled does not claim commands.
+post the result back to the console. Commands ride the sync cycle, so latency
+follows `SYNC_INTERVAL_MINUTES`. `sync_now` runs a cycle after delivery but does
+not claim other commands early.
+
+`fetch_logs` runs `journalctl -u dscos` as `kiosk`. Fresh installs add `kiosk`
+only to the video, render, and audio groups, so give it journal read access with
+`sudo usermod -aG systemd-journal kiosk` and `kiosk app restart` when the command
+returns a permission error.
+
+Privileged actions call `/usr/local/bin/dscos-remote-action` through `sudo -n`.
+That helper accepts only update apply, update rollback, app restart, and device
+reboot. The other actions run inside the app service as `kiosk`. Pending commands
+can be cancelled from the dashboard. A frame with sync disabled does not claim
+commands.
 
 ## Low-level session helper: `kiosk-ctl`
 
@@ -509,12 +518,15 @@ kiosk user. It stops the autologin session, removes the tty1 override, reloads
 systemd, then enables and restarts `getty@tty1` so the regular console login
 prompt returns. To take a frame back manually: stop and disable
 `dscos.service`, `kiosk-update.timer`, and the two standby timer units; stop
-`getty@tty1` (keep it enabled); delete `/etc/kiosk`, `/usr/local/bin/kiosk`,
-`/usr/local/bin/mural`, `/usr/local/bin/kiosk-ctl`,
+`getty@tty1` while keeping it enabled; remove the `kiosk-xinit` hook lines from
+`/root/.profile` and `/root/.bash_profile`; delete `/etc/kiosk`,
+`/usr/local/bin/kiosk`, `/usr/local/bin/mural`, `/usr/local/bin/kiosk-ctl`,
 `/usr/local/bin/kiosk-xinit`, `/usr/local/bin/dscos-remote-action`,
 `/etc/sudoers.d/dscos-remote`, `/usr/local/lib/kiosk`,
 `/etc/systemd/system/getty@tty1.service.d/override.conf`,
-`/var/lib/dscos-updates`, `/opt/dscos`, and the `kiosk` user.
+`/var/lib/dscos-updates`, and `/opt/dscos`; run
+`sudo systemctl daemon-reload`; enable and restart `getty@tty1` so the login
+prompt returns; then remove the `kiosk` user.
 
 For browser-session problems that the `kiosk` CLI does not cover:
 

@@ -32,7 +32,7 @@
 - Actions: `sync_now`, `app_diagnostics` (pass `{"fix": true}` to checkpoint the WAL, re-queue failed sync items, and clear a stale update lock), `app_restart`, `app_update_check`, `app_update_apply` (optional `payload.version`), `app_update_rollback`, `device_reboot`, `display_reload`, `db_checkpoint`, `clear_sync_errors`, and `fetch_logs` (`payload.lines` 10 to 300, default 80).
 - `app_restart`, `app_update_apply`, `app_update_rollback`, and `device_reboot` call `/usr/local/bin/dscos-remote-action` through `sudo -n`. That helper is the only sudo grant for the `kiosk` user and accepts only those four fixed actions.
 - `clear_sync_errors` re-queues only exhausted failures. Open conflict rows stay on the console and a repeated stale push reuses the existing open conflict.
-- Commands ride the sync cycle, so dispatch latency follows `SYNC_INTERVAL_MINUTES` unless someone runs `sync_now` or triggers a sync. A frame with sync disabled does not claim commands.
+- Commands ride the sync cycle, so dispatch latency follows `SYNC_INTERVAL_MINUTES`. `sync_now` runs a cycle after the frame receives it, but it cannot claim other commands early. A frame with sync disabled does not claim commands.
 - Operators can discard all rejected conflicts from the Conflicts tab through the bulk discard API.
 
 ## Updating a frame
