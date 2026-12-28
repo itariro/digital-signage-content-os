@@ -343,7 +343,10 @@ Presets provide reusable widget compositions for quickly starting a layout. Cust
 | `/api/canvas/library` | Console library of canvas layouts and albums. |
 | `/api/canvas/assets` | Content-addressed canvas asset upload and delivery. |
 | `/api/canvas/demo` | Local demo wall seeding (gated by `CANVAS_DEMO`). |
-| `/api/instances` | Console enrollment, rotation, config push, and deletion for frames. |
+| `/api/instances` | List instances and issue enrollment codes. |
+| `/api/instances/[id]` | Delete an instance (`DELETE`). |
+| `/api/instances/[id]/rotate` | Rotate an instance enrollment code (`POST`). |
+| `/api/instances/[id]/config` | Push a validated config patch to an instance (`POST`). |
 | `/api/instances/fleet` | Console fleet summaries with connection state and resource use. |
 | `/api/instances/[id]/status` | Console per-frame dashboard: telemetry, canvas state, conflicts, and recent commands. |
 | `/api/instances/[id]/actions` | Queue and list remote commands for an instance. |
@@ -385,7 +388,7 @@ Artwork search uses a canonicalized query key so equivalent advanced JSON input 
 
 ### Server-side data and persistence
 
-The persistence layer uses Drizzle ORM with two dialects. Console deployments use PostgreSQL through `DATABASE_URL`; instance deployments set `FRAME_MODE=instance` and use SQLite through better-sqlite3. Schema definitions live in `lib/db/schema.pg.ts` and `lib/db/schema.sqlite.ts`, and migrations run automatically at startup. Console migrations reach `0008_command_delivery`; instance databases start from `drizzle/sqlite/0000_init.sql`.
+The persistence layer uses Drizzle ORM with two dialects. Console deployments use PostgreSQL through `DATABASE_URL`; instance deployments set `FRAME_MODE=instance` and use SQLite through better-sqlite3. Schema definitions live in `lib/db/schema.pg.ts` and `lib/db/schema.sqlite.ts`. Instance databases apply `drizzle/sqlite/0000_init.sql` automatically at startup. Console PostgreSQL migrations run separately with `pnpm exec drizzle-kit migrate` and reach `0008_command_delivery`.
 
 The core database tables are:
 
@@ -613,7 +616,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 
 ### Hosted console
 
-The console deployment targets the Vercel project `lockscreen-editor-design`. Configure `CLERK_SECRET_KEY`, `CONSOLE_ADMIN_TOKEN`, and the PostgreSQL connection variables in Vercel, then apply migrations with `pnpm exec drizzle-kit migrate`. The production runbook in `docs/vercel-console-deployment.md` covers preconditions, environment setup, database snapshot and migration, smoke checks, evidence, and rollback.
+The console deployment targets the Vercel project `lockscreen-editor-design`. Configure `CLERK_SECRET_KEY`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CONSOLE_ADMIN_TOKEN`, and the PostgreSQL connection variables in Vercel. Clerk sign-in only enables when both Clerk keys are present. Load the Production environment before migrating (`vercel env pull`) and take a database snapshot first, because `drizzle-kit` falls back to localhost when `DATABASE_URL` is not exported. The production runbook in `docs/vercel-console-deployment.md` covers preconditions, environment setup, database snapshot and migration, smoke checks, evidence, and rollback.
 
 Release maintainers: `docs/releasing.md` covers the release PR, the Release
 workflow, dry runs, and draft publication. Release archives ship the standalone

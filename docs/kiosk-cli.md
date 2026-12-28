@@ -567,7 +567,7 @@ Where to look for logs: `kiosk app logs` (application), `sudo kiosk-ctl logs`
 
 ## Housekeeping commands
 
-- `kiosk version` — show app, installer, and OS versions.
-- `kiosk logs [--lines N] [--unit dscos|getty@tty1]` — tail the journal.
-- `kiosk reset --yes` — reset config to defaults (backup kept as `kiosk.conf.bak`).
-- `kiosk uninstall --yes` — stop/disable services, remove units, config, and the kiosk user.
+- `kiosk version`: show app, installer, and OS versions.
+- `kiosk logs [--lines N] [--unit dscos|getty@tty1]`: tail the journal.
+- `kiosk reset --yes`: reset config to defaults (backup kept as `kiosk.conf.bak`).
+- `kiosk uninstall --yes`: stop/disable services, remove units, config, and the kiosk user.
