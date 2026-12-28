@@ -16,10 +16,27 @@ const MAX_SAMPLES = 16
 const RECENT = 8
 
 /** `offsetMs` is console time minus local time. */
+export function sampleFromExchange(
+  t0: number,
+  t1: number,
+  serverReceiveTime: number,
+  serverSendTime: number,
+): ClockSample | null {
+  if (![t0, t1, serverReceiveTime, serverSendTime].every((value) => Number.isFinite(value))) return null
+  const total = t1 - t0
+  const serverTurn = serverSendTime - serverReceiveTime
+  const rtt = total - serverTurn
+  if (!(total >= 0 && total <= MAX_RTT_MS)) return null
+  if (!(serverTurn >= 0) || !(rtt >= 0 && rtt <= MAX_RTT_MS)) return null
+  return {
+    at: t1,
+    rttMs: rtt,
+    offsetMs: ((serverReceiveTime - t0) + (serverSendTime - t1)) / 2,
+  }
+}
+
 export function sampleFrom(t0: number, t1: number, serverTime: number): ClockSample | null {
-  const rtt = t1 - t0
-  if (!(rtt >= 0 && rtt <= MAX_RTT_MS)) return null
-  return { at: t1, rttMs: rtt, offsetMs: serverTime + rtt / 2 - t1 }
+  return sampleFromExchange(t0, t1, serverTime, serverTime)
 }
 
 function standardDeviation(values: number[]): number {

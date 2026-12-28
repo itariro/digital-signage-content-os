@@ -8,10 +8,12 @@ import { fontStack } from '@/lib/fonts'
 export function IdentifyOverlay({
   model,
   clock,
+  syncedNow,
   frameId,
 }: {
   model: CanvasRenderModel
   clock: CanvasClock
+  syncedNow: () => number
   frameId: string
 }) {
   const identify = model.identify
@@ -20,12 +22,13 @@ export function IdentifyOverlay({
   useEffect(() => {
     setVisible(true)
     if (!identify) return
-    const id = window.setTimeout(
-      () => setVisible(false),
-      Math.max(0, identify.until - (Date.now() + clock.offsetMs)),
-    )
-    return () => window.clearTimeout(id)
-  }, [identify?.until, clock.offsetMs])
+    const check = () => {
+      if (syncedNow() >= identify.until) setVisible(false)
+    }
+    check()
+    const id = window.setInterval(check, 250)
+    return () => window.clearInterval(id)
+  }, [identify?.until, syncedNow])
 
   if (!identify || !visible) return null
 

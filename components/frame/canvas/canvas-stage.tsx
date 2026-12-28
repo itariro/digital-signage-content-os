@@ -5,7 +5,7 @@ import type { NightMode } from '@/lib/types'
 import type { CanvasClock } from '@/lib/canvas/clock'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
 import { layerRendersAt } from '@/lib/canvas/render-model'
-import { canvasLoopKey, fitScale } from '@/lib/canvas/stage'
+import { canvasLoopKey, fitScale, quantizeSceneTimeMs } from '@/lib/canvas/stage'
 import { rotatedSlotStyle } from '@/lib/canvas/geometry'
 import { sceneAt } from '@/lib/canvas/scheduler'
 import { seedFromString } from '@/lib/canvas/prng'
@@ -36,12 +36,14 @@ function useViewport() {
 export function CanvasStage({
   model,
   clock,
+  syncedNow,
   night,
   frameId,
   onFps,
 }: {
   model: CanvasRenderModel
   clock: CanvasClock
+  syncedNow: () => number
   night: NightMode | null
   frameId: string
   onFps?: (fpsAvg: number) => void
@@ -56,13 +58,13 @@ export function CanvasStage({
   const takeover = model.takeover
   const takeoverRef = useRef(takeover)
   takeoverRef.current = takeover
-  const clockRef = useRef(clock.offsetMs)
-  clockRef.current = clock.offsetMs
+  const syncedNowRef = useRef(syncedNow)
+  syncedNowRef.current = syncedNow
   const sceneRef = useRef(scene)
   sceneRef.current = scene
   const modelRef = useRef(model)
   modelRef.current = model
-  const loopKey = canvasLoopKey(takeover, clock.offsetMs)
+  const loopKey = canvasLoopKey(takeover)
 
   useEffect(() => {
     const current = takeoverRef.current
@@ -88,7 +90,8 @@ export function CanvasStage({
       last = timestamp
       frames += 1
 
-      const t = Date.now() + clockRef.current - deployment.effectiveAt
+      const rawT = syncedNowRef.current() - deployment.effectiveAt
+      const t = rawT >= 0 ? quantizeSceneTimeMs(rawT, deployment.config.maxFps) : -1
       const plan = album && t >= 0 ? sceneAt(album, seed, t, album.crossfadeMs) : null
       const plans = album && t >= 0 ? layerRendersAt(album, seed, Math.max(0, t), geometry, slot) : []
       const key = layerChangeKey(plans)
@@ -129,7 +132,7 @@ export function CanvasStage({
   if (!takeover) {
     return (
       <div className="relative h-dvh w-screen overflow-hidden bg-black" data-canvas-frame={frameId}>
-        <IdentifyOverlay model={model} clock={clock} frameId={frameId} />
+        <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
         {night && <NightOverlay night={night} />}
       </div>
     )
@@ -203,7 +206,7 @@ export function CanvasStage({
           </div>
         )}
 
-        <IdentifyOverlay model={model} clock={clock} frameId={frameId} />
+        <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
         {night && <NightOverlay night={night} />}
         {config.notifications === 'show' && <FrameNoticeLayer />}
       </div>

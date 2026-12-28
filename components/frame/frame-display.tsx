@@ -12,6 +12,7 @@ import { useNow } from '@/hooks/use-now'
 import { useWeather } from '@/hooks/use-frame-store'
 import { FrameScene } from './frame-scene'
 import { CanvasStage } from './canvas/canvas-stage'
+import { useCanvasClock } from './canvas/use-canvas-clock'
 import { FrameNoticeLayer } from '@/components/notifications/frame-notice-layer'
 import { NotificationProvider } from '@/components/notifications/notification-provider'
 
@@ -74,16 +75,17 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
     refreshWhenHidden: false,
   })
 
-  const clockOffsetMs = canvasData?.clock.offsetMs ?? 0
+  const syncedClock = useCanvasClock(canvasData?.clock ?? SYSTEM_CLOCK)
+  const syncedNow = syncedClock.now
   const canvasFrames = canvasData?.frames?.length
     ? canvasData.frames
     : canvasData?.frame
       ? [{ id: frameId, screenWidthMm: canvasData.frame.screenWidthMm ?? null, screenHeightMm: canvasData.frame.screenHeightMm ?? null }]
       : [{ id: frameId, screenWidthMm: null, screenHeightMm: null }]
   const canvasModel = canvasData
-    ? canvasRenderModel(canvasData.state, Date.now(), clockOffsetMs, canvasFrames)
+    ? canvasRenderModel(canvasData.state, syncedNow(), 0, canvasFrames)
     : null
-  const nextDeadline = nextCanvasDeadlineMs(canvasData?.state ?? null, Date.now() + clockOffsetMs)
+  const nextDeadline = nextCanvasDeadlineMs(canvasData?.state ?? null, syncedNow())
   const [, bumpCanvasDeadline] = useState(0)
   const revision = canvasData?.revision ?? null
   const fpsRef = useRef(0)
@@ -93,10 +95,10 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
 
   useEffect(() => {
     if (nextDeadline === null) return
-    const delay = Math.max(0, nextDeadline - (Date.now() + clockOffsetMs))
+    const delay = Math.max(0, nextDeadline - syncedNow())
     const id = window.setTimeout(() => bumpCanvasDeadline((value) => value + 1), delay)
     return () => window.clearTimeout(id)
-  }, [nextDeadline, clockOffsetMs])
+  }, [nextDeadline, syncedNow])
 
   useEffect(() => {
     if (!hasCanvas) return
@@ -137,6 +139,7 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
           <CanvasStage
             model={canvasModel}
             clock={canvasData?.clock ?? SYSTEM_CLOCK}
+            syncedNow={syncedNow}
             night={canvasNight}
             frameId={frameId}
             onFps={onCanvasFps}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimate, sampleFrom, slewOffset, type ClockSample } from '@/lib/canvas/clock'
+import { estimate, sampleFrom, sampleFromExchange, slewOffset, type ClockSample } from '@/lib/canvas/clock'
 
 function sample(offsetMs: number, rttMs: number, at: number): ClockSample {
   return { at, rttMs, offsetMs }
@@ -13,6 +13,20 @@ describe('sampleFrom', () => {
   it('drops negative and absurd round trips', () => {
     expect(sampleFrom(1100, 1000, 0)).toBeNull()
     expect(sampleFrom(0, 3001, 0)).toBeNull()
+  })
+})
+
+describe('sampleFromExchange', () => {
+  it('removes server processing time from the offset and delay', () => {
+    // Request transit 100 ms, server work 300 ms, response transit 100 ms.
+    // Console time runs 500 ms ahead of local time.
+    expect(sampleFromExchange(0, 500, 600, 900)).toEqual({ at: 500, rttMs: 200, offsetMs: 500 })
+  })
+
+  it('rejects negative server turns and absurd network delays', () => {
+    expect(sampleFromExchange(0, 1_000, 600, 400)).toBeNull()
+    expect(sampleFromExchange(0, 100, 100, 300)).toBeNull()
+    expect(sampleFromExchange(0, 4_000, 0, 0)).toBeNull()
   })
 })
 

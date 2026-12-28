@@ -68,6 +68,8 @@ export async function initInstance() {
       startSyncWorker(config, Number(process.env.SYNC_INTERVAL_MINUTES) || 15)
       const { startCanvasPoll } = await import('@/lib/canvas/poll')
       startCanvasPoll(config)
+      const { startClockProbe } = await import('@/lib/canvas/clock-probe')
+      startClockProbe(config)
     } catch (e: unknown) {
       console.error('sync worker failed to start:', e)
     }
@@ -86,6 +88,12 @@ export async function shutdownInstance() {
     stopSyncWorker()
   } catch (e: unknown) {
     console.error('sync worker stop failed:', e)
+  }
+  try {
+    const { stopClockProbe } = await import('@/lib/canvas/clock-probe')
+    stopClockProbe()
+  } catch (e: unknown) {
+    console.error('clock probe stop failed:', e)
   }
   if (getDatabaseMode() === 'sqlite') {
     try {
