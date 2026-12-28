@@ -36,6 +36,70 @@ describe('GET /api/time', () => {
   })
 })
 
+describe('GET /api/sync/time', () => {
+  beforeEach(async () => {
+    await freshDb()
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { hashToken } = await import('@/lib/sync/auth')
+    const db = getDb()
+    const tables = getTables()
+    await db.insert(tables.instances).values({
+      id: 'inst-time',
+      deviceTokenHash: hashToken('time-token'),
+      createdAt: new Date(),
+    })
+  })
+
+  it('returns server times for an authenticated instance', async () => {
+    const { GET } = await import('@/app/api/sync/time/route')
+    const before = Date.now()
+    const res = await GET(new NextRequest('http://localhost/api/sync/time', {
+      headers: { Authorization: 'Bearer time-token' },
+    }))
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body.receivedAt).toBeGreaterThanOrEqual(before)
+    expect(body.sentAt).toBeGreaterThanOrEqual(body.receivedAt)
+    expect(body.t).toBe(body.sentAt)
+    expect(res.headers.get('cache-control')).toContain('no-store')
+  })
+
+  it('rejects requests without a valid bearer token', async () => {
+    const { GET } = await import('@/app/api/sync/time/route')
+    const res = await GET(new NextRequest('http://localhost/api/sync/time'))
+    expect(res.status).toBe(401)
+    const bad = await GET(new NextRequest('http://localhost/api/sync/time', {
+      headers: { Authorization: 'Bearer wrong' },
+    }))
+    expect(bad.status).toBe(401)
+  })
+
+  it('keeps probe rate-limit buckets separate per instance', async () => {
+    const { __resetLimits } = await import('@/lib/rate-limit')
+    __resetLimits()
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { hashToken } = await import('@/lib/sync/auth')
+    const db = getDb()
+    const tables = getTables()
+    await db.insert(tables.instances).values({
+      id: 'inst-time-other',
+      deviceTokenHash: hashToken('other-time-token'),
+      createdAt: new Date(),
+    })
+    const { GET } = await import('@/app/api/sync/time/route')
+    const request = (token: string) => new NextRequest('http://localhost/api/sync/time', {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    for (let i = 0; i < 600; i++) {
+      expect((await GET(request('time-token'))).status).toBe(200)
+    }
+    expect((await GET(request('time-token'))).status).toBe(429)
+    expect((await GET(request('other-time-token'))).status).toBe(200)
+  })
+})
+
 describe('GET /api/canvas/state', () => {
   beforeEach(freshDb)
 

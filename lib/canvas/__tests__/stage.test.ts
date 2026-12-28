@@ -53,7 +53,7 @@ describe('scheduleCanvasDeadline', () => {
 
   it('clamps deadlines beyond the browser timer limit and re-arms the remainder', () => {
     const scheduled: number[] = []
-    let callback: (() => void) | null = null
+    const callbacks: Array<() => void> = []
     let now = 0
     const deadline = 2_147_483_647 + 1_000
     let due = 0
@@ -61,20 +61,25 @@ describe('scheduleCanvasDeadline', () => {
       deadline,
       syncedNow: () => now,
       setTimer: (cb, delayMs) => {
-        callback = cb
+        callbacks.push(cb)
         scheduled.push(delayMs)
         return scheduled.length
       },
       clearTimer: () => {},
       onDue: () => { due++ },
     })
+    const fireLatest = () => {
+      const callback = callbacks.at(-1)
+      if (!callback) throw new Error('timer was not set')
+      callback()
+    }
 
     expect(scheduled).toEqual([2_147_483_647])
     now = 2_147_483_647
-    callback!()
+    fireLatest()
     expect(scheduled).toEqual([2_147_483_647, 1_000])
     now = deadline
-    callback!()
+    fireLatest()
     expect(due).toBe(1)
     cancel()
   })

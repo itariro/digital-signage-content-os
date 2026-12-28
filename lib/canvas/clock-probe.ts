@@ -8,6 +8,7 @@ export type ClockProbeOptions = {
   fetchImpl?: typeof fetch
   now?: () => number
   timeoutMs?: number
+  token?: string
 }
 
 export type ClockProbeTimerOptions = ClockProbeOptions & {
@@ -26,31 +27,44 @@ export async function probeConsoleClock(endpoint: string, options: ClockProbeOpt
   const fetchImpl = options.fetchImpl ?? fetch
   const now = options.now ?? Date.now
   const timeoutMs = options.timeoutMs ?? CLOCK_PROBE_TIMEOUT_MS
-  const t0 = now()
-  try {
-    const res = await fetchImpl(`${endpoint.replace(/\/$/, '')}/api/time`, {
-      cache: 'no-store',
-      headers: { 'Cache-Control': 'no-cache' },
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    if (!res.ok) return null
-    const body = await res.json() as TimeResponse
-    const t1 = now()
-    if (typeof body.receivedAt === 'number' && typeof body.sentAt === 'number') {
-      return sampleFromExchange(t0, t1, body.receivedAt, body.sentAt)
+  const base = endpoint.replace(/\/$/, '')
+
+  const probe = async (path: string, token?: string): Promise<{ retry: boolean; sample: ClockSample | null }> => {
+    const t0 = now()
+    try {
+      const headers: Record<string, string> = { 'Cache-Control': 'no-cache' }
+      if (token) headers.Authorization = `Bearer ${token}`
+      const res = await fetchImpl(`${base}${path}`, {
+        cache: 'no-store',
+        headers,
+        signal: AbortSignal.timeout(timeoutMs),
+      })
+      if (token && (res.status === 404 || res.status === 405)) return { retry: true, sample: null }
+      if (!res.ok) return { retry: false, sample: null }
+      const body = await res.json() as TimeResponse
+      const t1 = now()
+      if (typeof body.receivedAt === 'number' && typeof body.sentAt === 'number') {
+        return { retry: false, sample: sampleFromExchange(t0, t1, body.receivedAt, body.sentAt) }
+      }
+      if (typeof body.t === 'number') return { retry: false, sample: sampleFrom(t0, t1, body.t) }
+      return { retry: false, sample: null }
+    } catch {
+      return { retry: false, sample: null }
     }
-    if (typeof body.t === 'number') return sampleFrom(t0, t1, body.t)
-    return null
-  } catch {
-    return null
   }
+
+  if (options.token) {
+    const authenticated = await probe('/api/sync/time', options.token)
+    if (!authenticated.retry) return authenticated.sample
+  }
+  return (await probe('/api/time')).sample
 }
 
 let timer: ReturnType<typeof setTimeout> | null = null
 let runningToken: number | null = null
 let generation = 0
 
-export function startClockProbe(config: { endpoint: string }, options: ClockProbeTimerOptions = {}): void {
+export function startClockProbe(config: { endpoint: string; token?: string }, options: ClockProbeTimerOptions = {}): void {
   if (timer !== null || runningToken !== null) return
   const token = generation
   const intervalMs = Math.max(1, options.intervalMs ?? CLOCK_PROBE_INTERVAL_MS)
@@ -59,6 +73,7 @@ export function startClockProbe(config: { endpoint: string }, options: ClockProb
     fetchImpl: options.fetchImpl,
     now: options.now,
     timeoutMs: options.timeoutMs,
+    token: options.token ?? config.token,
   }
 
   const tick = async () => {
