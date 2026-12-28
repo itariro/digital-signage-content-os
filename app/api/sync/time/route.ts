@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { authenticateInstance, hashToken } from '@/lib/sync/auth'
+import { authenticateInstance, bearerToken, hashToken } from '@/lib/sync/auth'
 import { clientKey } from '@/lib/request-ip'
 import {
   allowCanvasTimeIngress,
@@ -14,10 +14,8 @@ export async function GET(request: NextRequest) {
   if (!allowCanvasTimeIngress(clientKey(request))) {
     return NextResponse.json({ error: 'rate limited' }, { status: 429 })
   }
-  const auth = request.headers.get('authorization') || ''
-  const match = auth.match(/^Bearer\s+(.+)$/i)
-  if (!match) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
-  const token = match[1].trim()
+  const token = bearerToken(request)
+  if (!token) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const limit = checkCanvasTimeLimit(hashToken(token))
   if (!limit.ok) return NextResponse.json({ error: 'rate limited' }, { status: 429 })
   const instanceId = await authenticateInstance(request)
