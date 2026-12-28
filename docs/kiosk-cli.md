@@ -52,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 | `-r, --rotate DIR` | Screen rotation: `normal`, `left`, `right`, `inverted`. `left` and `right` give portrait | `left` |
 | `-o, --output NAME` | xrandr output, e.g. `DP-1` | first connected output |
 | `-m, --mode WxH` | Force a resolution, e.g. `1440x2560` | monitor's preferred mode |
-| `--scale FACTOR` | Kept for compatibility; Surf has no scale factor, so the value is ignored | empty |
+| `--scale FACTOR` | Kept for compatibility; Surf has no scale factor, and `session.sh` ignores the value | empty |
 | `--touch` | Rotate touchscreen input to match the display | off |
 | `--console-url URL` | Console base URL for frame enrollment | empty |
 | `--enroll-code CODE` | One-time enrollment code; pulls per-frame keys from the console | empty |
@@ -126,7 +126,7 @@ The product is in beta until a polished release earns `v1.0`. Until then:
 | Application service | `dscos.service` | Runs `/usr/bin/node .next/standalone/server.js` on port 3000, restarts always, data in `/var/lib/dscos/data` |
 | Display session | `getty@tty1` + `/usr/local/bin/kiosk-xinit` + `/usr/local/lib/kiosk/session.sh` | Auto-login on tty1 starts Xorg as root, then `session.sh` runs as `kiosk`, opens the frame URL fullscreen in Surf, applies and re-checks rotation, and supervises and restarts the browser on exit |
 | Browser lockdown | Surf session configuration | Surf is a minimal WebKitGTK viewer with no extensions or sign-in; the session enforces a single fullscreen URL. The installer removes legacy Chromium policies |
-| Remote action helper | `/usr/local/bin/dscos-remote-action` + `/etc/sudoers.d/dscos-remote` | Fixed privileged action vocabulary for console remote commands; the only sudo grant for `kiosk` |
+| Remote action helper | `/usr/local/bin/dscos-remote-action` + `/etc/sudoers.d/dscos-remote` | Fixed privileged action vocabulary for console remote commands, including a bounded `dscos` journal reader; the only sudo grant for `kiosk` |
 | Config file | `/etc/kiosk/kiosk.conf` | Root-owned, mode 0644 (the kiosk user's browser session reads it at runtime); secrets stored as `KIOSK_SECRET_*` and redacted in CLI output |
 | Management CLI | `/usr/local/bin/kiosk`, `/usr/local/bin/mural` | This document; `mural` adds storage commands |
 | Session helper | `/usr/local/bin/kiosk-ctl` | Low-level browser/session control (see below) |
@@ -493,23 +493,23 @@ The dashboard can queue these actions:
 | `display_reload` | Send `SIGHUP` to Surf to reload the page |
 | `db_checkpoint` | Run SQLite `integrity_check` and truncate the WAL |
 | `clear_sync_errors` | Re-queue failed sync items; conflicts stay open on the console |
-| `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal. The installer adds `kiosk` to `systemd-journal` |
+| `fetch_logs` | Read the last `payload.lines` (10-300, default 80) lines of the `dscos` journal through the privileged helper |
 
 Frames claim pending commands on `POST /api/sync/telemetry`, mark delivery, and
 post the result back to the console. Commands ride the sync cycle, so latency
 follows `SYNC_INTERVAL_MINUTES`. `sync_now` runs a cycle after delivery but does
 not claim other commands early.
 
-`fetch_logs` runs `journalctl -u dscos` as `kiosk`. The installer and runtime
-updates add `kiosk` to `systemd-journal` so it can read the service journal.
-Frames installed by an older release can grant it with
-`sudo usermod -aG systemd-journal kiosk` and `sudo kiosk app restart`.
+`fetch_logs` calls `/usr/local/bin/dscos-remote-action logs <lines>` through
+`sudo -n`. The helper validates the numeric line count (10-300) and runs
+`journalctl -u dscos` as root, so the frame keeps `kiosk` out of the
+`systemd-journal` group and can read only the app service journal.
 
 Privileged actions call `/usr/local/bin/dscos-remote-action` through `sudo -n`.
-That helper accepts only update apply, update rollback, app restart, and device
-reboot. The other actions run inside the app service as `kiosk`. Operators can
-cancel pending commands from the dashboard. A frame with sync disabled does not
-claim commands.
+That helper accepts update apply, update rollback, app restart, device reboot,
+and the bounded `logs` read. The other actions run inside the app service as
+`kiosk`. Operators can cancel pending commands from the dashboard. A frame with
+sync disabled does not claim commands.
 
 ## Low-level session helper: `kiosk-ctl`
 
@@ -565,8 +565,9 @@ Where to look for logs: `kiosk app logs` (application), `sudo kiosk-ctl logs`
   reconfigure the system. Surf is a minimal WebKitGTK viewer with no extensions
   or sign-in, and the session enforces a single fullscreen URL.
 - The `kiosk` user has exactly one sudo grant, `/usr/local/bin/dscos-remote-action`,
-  which accepts update apply, update rollback, app restart, and device reboot.
-  Console remote commands call it through `sudo -n`.
+  which accepts update apply, update rollback, app restart, device reboot, and a
+  bounded 10-300 line read of the `dscos` journal. Console remote commands call
+  it through `sudo -n`.
 - `/etc/kiosk/kiosk.conf` is root-owned at mode 0644 because the kiosk
   user's browser session reads it at runtime. That means `KIOSK_SECRET_*`
   values in the file are readable by any local user ID on the device; the

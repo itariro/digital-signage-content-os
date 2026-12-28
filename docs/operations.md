@@ -24,13 +24,13 @@
 - Asset upload/delete/list require a credential (Clerk session, admin token, or device bearer). Asset files are served without credentials (frames embed them) but content types are derived from bytes and sanitized: unsanctioned types download as `application/octet-stream`, SVG renders as `text/plain`, everything carries `X-Content-Type-Options: nosniff`. Limits: 10 MiB/file, `ASSET_MAX_COUNT`, `ASSET_MAX_TOTAL_BYTES`.
 
 ## Fleet, telemetry, and remote commands
-- Frames POST telemetry to `/api/sync/telemetry` during each sync cycle. The console stores the latest report in `instance_telemetry`. The report interval is the frame's `SYNC_INTERVAL_MINUTES`, default 15 and capped at 60 for connection state.
+- Frames POST telemetry to `/api/sync/telemetry` during each sync cycle. The console stores the latest report in `instance_telemetry`. Connection state uses the frame's `SYNC_INTERVAL_MINUTES`, default 15, and caps it at 60.
 - Connection state derives from `lastSeenAt`: `online` within the report interval plus 2 minutes, `stale` within twice that, then `offline`. A frame with no report is `never_seen`.
 - The console Fleet tab reads `/api/instances/fleet`. The per-frame dashboard reads `/api/instances/[id]/status`, which combines frame details, telemetry, canvas state, open conflict count, and the 25 most recent commands.
 - Queue a command with `POST /api/instances/[id]/actions` and cancel a pending one with `POST /api/instances/[id]/actions/[commandId]/cancel`. Listing the actions route returns the 30 most recent commands. Every queued action writes an audit entry.
 - Frames claim pending commands in the telemetry response, mark delivery through `/api/sync/commands/delivery`, and post results to `/api/sync/commands/[commandId]/result`. Claims recover stale running commands before handing out new work.
 - Actions: `sync_now`, `app_diagnostics` (set `payload.fix` to `true` to checkpoint the WAL, re-queue failed sync items, and clear a stale update lock), `app_restart`, `app_update_check`, `app_update_apply` (optional `payload.version`), `app_update_rollback`, `device_reboot`, `display_reload`, `db_checkpoint`, `clear_sync_errors`, and `fetch_logs` (`payload.lines` 10 to 300, default 80).
-- `app_restart`, `app_update_apply`, `app_update_rollback`, and `device_reboot` call `/usr/local/bin/dscos-remote-action` through `sudo -n`. That helper is the only sudo grant for the `kiosk` user and accepts only those four fixed actions.
+- `app_restart`, `app_update_apply`, `app_update_rollback`, `device_reboot`, and `fetch_logs` call `/usr/local/bin/dscos-remote-action` through `sudo -n`. That helper is the only sudo grant for the `kiosk` user and accepts only those fixed actions plus a bounded 10-300 line `dscos` journal read.
 - `clear_sync_errors` re-queues only exhausted failures. Open conflict rows stay on the console and a repeated stale push reuses the existing open conflict.
 - Commands ride the sync cycle, so dispatch latency follows `SYNC_INTERVAL_MINUTES`. `sync_now` runs a cycle after the frame receives it, but it cannot claim other commands early. A frame with sync disabled does not claim commands.
 - Operators can discard all rejected conflicts from the Conflicts tab through the bulk discard API.
@@ -70,7 +70,7 @@
 
 ## Rollback
 - Restore previous build + DB backup. Keep last-known-good.
-- On a frame, `sudo kiosk update rollback` restores the app and the runtime snapshot saved by the last successful apply. It refuses a Chromium-era rollback after the legacy display stack was removed.
+- On a frame, `sudo kiosk update rollback` restores the app and the runtime snapshot saved by the last successful apply. The updater refuses a Chromium-era rollback after it removes the legacy display stack.
 
 ## Troubleshooting
 - `SQLite integrity check failed`: restore from backup.

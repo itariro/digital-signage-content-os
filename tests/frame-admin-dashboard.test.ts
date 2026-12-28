@@ -210,6 +210,23 @@ describe('remote command guards', () => {
     expect(executed).toBe(false)
   })
 
+  it('fetches logs through the privileged helper with clamped line counts', async () => {
+    const { executeRemoteCommand, REMOTE_ACTION_HELPER } = await import('@/lib/kiosk/remote-commands')
+    const calls: Array<{ cmd: string; args: string[] }> = []
+    const execFile = (cmd: string, args: string[]) => {
+      calls.push({ cmd, args })
+      return { status: 0, stdout: 'log line', stderr: '' }
+    }
+
+    const high = await executeRemoteCommand({ id: '1', action: 'fetch_logs', payload: { lines: 500 } }, { platform: 'linux', execFile })
+    expect(high.ok).toBe(true)
+    expect(calls[0]).toEqual({ cmd: 'sudo', args: ['-n', REMOTE_ACTION_HELPER, 'logs', '300'] })
+
+    const low = await executeRemoteCommand({ id: '2', action: 'fetch_logs', payload: { lines: 1 } }, { platform: 'linux', execFile })
+    expect(low.ok).toBe(true)
+    expect(calls[1]).toEqual({ cmd: 'sudo', args: ['-n', REMOTE_ACTION_HELPER, 'logs', '10'] })
+  })
+
   it('treats postgres mode as skipped for frame queue resets', async () => {
     const originalMode = env.FRAME_MODE
     env.FRAME_MODE = 'console'

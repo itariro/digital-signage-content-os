@@ -314,10 +314,10 @@ export async function executeRemoteCommand(
           }, null, 2),
         }
       }
-      const r = exec('journalctl', ['-u', 'dscos', '-n', String(lines), '--no-pager'])
+      const r = exec('sudo', ['-n', REMOTE_ACTION_HELPER, 'logs', String(lines)], 20_000)
       return {
         ok: r.status === 0,
-        summary: r.status === 0 ? `Fetched last ${lines} log lines from dscos.service` : 'Failed to read journalctl logs',
+        summary: r.status === 0 ? `Fetched last ${lines} log lines from dscos.service` : 'Failed to read dscos logs',
         stdout: r.stdout.slice(-16_000),
         stderr: r.stderr.slice(-2_000),
       }

@@ -637,7 +637,7 @@ t_verify_cmds() {
 t_create_user() {
     local g extra=() groups_csv
     getent group "$KIOSK_GROUP" >/dev/null || groupadd "$KIOSK_GROUP"
-    for g in video render audio systemd-journal; do
+    for g in video render audio; do
         if getent group "$g" >/dev/null; then extra+=("$g"); fi
     done
     groups_csv=$(IFS=,; echo "${extra[*]}")
@@ -1077,8 +1077,25 @@ case "$action" in
         fi
         set -- /bin/systemctl reboot
         ;;
+    logs)
+        if [ "$#" -ne 2 ]; then
+            echo "usage: dscos-remote-action logs <lines>" >&2
+            exit 2
+        fi
+        case "$version" in
+            ''|*[!0-9]*)
+                echo "invalid line count: $version" >&2
+                exit 2
+                ;;
+        esac
+        if [ "$version" -lt 10 ] || [ "$version" -gt 300 ]; then
+            echo "line count must be between 10 and 300" >&2
+            exit 2
+        fi
+        exec /usr/bin/journalctl -u dscos -n "$version" --no-pager
+        ;;
     *)
-        echo "usage: dscos-remote-action {update-apply|update-rollback|app-restart|device-reboot}" >&2
+        echo "usage: dscos-remote-action {update-apply|update-rollback|app-restart|device-reboot|logs}" >&2
         exit 2
         ;;
 esac
@@ -2074,8 +2091,6 @@ fi
 if (( UPDATE_RUNTIME )); then
     # Reinstall only the generated runtime files. Settings in
     # /etc/kiosk/kiosk.conf and /etc/dscos/frame.env stay untouched.
-    # Refresh group membership so remote log retrieval can read the journal.
-    t_create_user
     # The new bundle needs Node >=24 at /usr/bin/node|npm (the service path),
     # so ensure it before refreshing the helpers that will run against it.
     t_install_node

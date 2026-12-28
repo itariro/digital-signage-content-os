@@ -612,7 +612,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 - The kiosk browser launches after the configured local URL responds.
 - Overnight standby defaults to 22:00-06:00 (device local time) via systemd timers.
 - Operators manage the frame with the `kiosk` and `mural` CLIs: `kiosk status` for a quick check, `kiosk doctor` for diagnostics, `kiosk config set <key> <value>` to change settings, `sudo kiosk enroll <console-url> <CODE>` to pair with a console, and `sudo kiosk update apply` to update the app and runtime. `mural storage report` and `mural storage gc` handle disk cleanup. Full lifecycle reference: `docs/kiosk-cli.md`; operational details: `docs/operations.md`.
-- Console remote commands run through `/usr/local/bin/dscos-remote-action`, the only binary the `kiosk` user may run with sudo. It accepts update apply, update rollback, app restart, and device reboot.
+- Console remote commands run through `/usr/local/bin/dscos-remote-action`, the only binary the `kiosk` user may run with sudo. It accepts update apply, update rollback, app restart, device reboot, and a bounded 10-300 line read of the `dscos` journal.
 
 ### Hosted console
 
