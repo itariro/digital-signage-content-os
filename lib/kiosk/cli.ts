@@ -686,7 +686,13 @@ function restoreUnitState(
         add(timerCommandError(execCmd('systemctl', ['mask', '--now', entry.unit]), entry.unit, 'mask', tolerateMissing))
         break
       case 'disabled':
-        add(timerCommandError(execCmd('systemctl', ['disable', '--now', entry.unit]), entry.unit, 'disable', true))
+        if (entry.active === 'active') {
+          // Keep the saved activation but leave the unit disabled.
+          add(timerCommandError(execCmd('systemctl', ['disable', entry.unit]), entry.unit, 'disable', true))
+          add(timerCommandError(execCmd('systemctl', ['restart', entry.unit]), entry.unit, 'restart', tolerateMissing))
+        } else {
+          add(timerCommandError(execCmd('systemctl', ['disable', '--now', entry.unit]), entry.unit, 'disable', true))
+        }
         break
       case 'absent':
         // The file is gone again; just drop the enablement symlink an update
@@ -1409,6 +1415,25 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
   // Stop the autologin session so the kiosk user can be removed, but keep
   // getty@tty1 enabled: it is the normal primary-console login service.
   run('systemctl', ['stop', KIOSK_SERVICE])
+  const cleanProfileHook = (profile: string) => {
+    try {
+      if (!fs.existsSync(profile)) return
+      const text = fs.readFileSync(profile, 'utf8')
+      const next = text
+        .split('\n')
+        .filter((line: string) => {
+          const trimmed = line.trim()
+          return trimmed !== '# Kiosk: start X + Surf on tty1'
+            && trimmed !== 'if [ "$(tty)" = /dev/tty1 ]; then exec /usr/local/bin/kiosk-xinit; fi'
+        })
+        .join('\n')
+      if (next !== text) fs.writeFileSync(profile, next)
+    } catch (e: unknown) {
+      failures.push(`clean ${profile}: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  cleanProfileHook('/root/.profile')
+  cleanProfileHook('/root/.bash_profile')
   const files = [
     '/etc/systemd/system/dscos.service',
     '/etc/systemd/system/kiosk-update.service',
@@ -1421,6 +1446,7 @@ async function cmdUninstall(ctx: Ctx): Promise<number> {
     '/usr/share/xsessions/kiosk.desktop',
     '/etc/chromium/policies/managed/kiosk.json',
     '/etc/systemd/system/getty@tty1.service.d/override.conf',
+    '/usr/local/bin/kiosk-xinit',
   ]
   for (const f of files) {
     try { fs.rmSync(f, { force: true }) } catch (e: unknown) { failures.push(`rm ${f}: ${e instanceof Error ? e.message : String(e)}`) }

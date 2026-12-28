@@ -63,75 +63,78 @@ export const MANAGED_TIMERS = [
   'kiosk-standby-off.timer',
 ]
 
-export interface TimerStateEntry {
+export interface UnitStateEntry {
   unit: string
   enabled: string
   active: string
 }
 
-export function timerStatePath(dest: string): string {
-  return path.join(dest, 'timers.json')
-}
+export type TimerStateEntry = UnitStateEntry
+export type DisplayStateEntry = UnitStateEntry
 
 // Display services touched by the legacy session migration. Their enablement
 // and activation live in systemd, not in the runtime file list, so a failed
 // update must replay them along with the restored helper files.
 export const DISPLAY_UNITS = ['getty@tty1', 'lightdm']
 
-export interface DisplayStateEntry {
-  unit: string
-  enabled: string
-  active: string
+interface UnitStateStore {
+  file: string
+  key: string
+  units: string[]
+}
+
+const TIMER_STATE_STORE: UnitStateStore = { file: 'timers.json', key: 'timers', units: MANAGED_TIMERS }
+const DISPLAY_STATE_STORE: UnitStateStore = { file: 'display.json', key: 'units', units: DISPLAY_UNITS }
+
+function unitStatePath(dest: string, file: string): string {
+  return path.join(dest, file)
+}
+
+export function timerStatePath(dest: string): string {
+  return unitStatePath(dest, TIMER_STATE_STORE.file)
 }
 
 export function displayStatePath(dest: string): string {
-  return path.join(dest, 'display.json')
+  return unitStatePath(dest, DISPLAY_STATE_STORE.file)
+}
+
+function readUnitState(dest: string, store: UnitStateStore): UnitStateEntry[] {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(unitStatePath(dest, store.file), 'utf8'))
+    const entries = Array.isArray(parsed?.[store.key]) ? parsed[store.key] : []
+    return entries.filter((e: any): e is UnitStateEntry =>
+      typeof e?.unit === 'string' &&
+      store.units.includes(e.unit) &&
+      typeof e?.enabled === 'string' &&
+      typeof e?.active === 'string')
+  } catch {
+    return []
+  }
+}
+
+function writeUnitState(dest: string, store: UnitStateStore, entries: UnitStateEntry[]): RuntimeFileResult {
+  try {
+    fs.writeFileSync(unitStatePath(dest, store.file), JSON.stringify({ [store.key]: entries }, null, 2), { mode: 0o600 })
+    return { ok: true }
+  } catch (e: unknown) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
 }
 
 export function readDisplayState(dest: string): DisplayStateEntry[] {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(displayStatePath(dest), 'utf8'))
-    const entries = Array.isArray(parsed?.units) ? parsed.units : []
-    return entries.filter((e: any): e is DisplayStateEntry =>
-      typeof e?.unit === 'string' &&
-      DISPLAY_UNITS.includes(e.unit) &&
-      typeof e?.enabled === 'string' &&
-      typeof e?.active === 'string')
-  } catch {
-    return []
-  }
+  return readUnitState(dest, DISPLAY_STATE_STORE)
 }
 
 export function writeDisplayState(dest: string, entries: DisplayStateEntry[]): RuntimeFileResult {
-  try {
-    fs.writeFileSync(displayStatePath(dest), JSON.stringify({ units: entries }, null, 2), { mode: 0o600 })
-    return { ok: true }
-  } catch (e: unknown) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
-  }
+  return writeUnitState(dest, DISPLAY_STATE_STORE, entries)
 }
 
 export function readTimerState(dest: string): TimerStateEntry[] {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(timerStatePath(dest), 'utf8'))
-    const entries = Array.isArray(parsed?.timers) ? parsed.timers : []
-    return entries.filter((e: any): e is TimerStateEntry =>
-      typeof e?.unit === 'string' &&
-      MANAGED_TIMERS.includes(e.unit) &&
-      typeof e?.enabled === 'string' &&
-      typeof e?.active === 'string')
-  } catch {
-    return []
-  }
+  return readUnitState(dest, TIMER_STATE_STORE)
 }
 
 export function writeTimerState(dest: string, entries: TimerStateEntry[]): RuntimeFileResult {
-  try {
-    fs.writeFileSync(timerStatePath(dest), JSON.stringify({ timers: entries }, null, 2), { mode: 0o600 })
-    return { ok: true }
-  } catch (e: unknown) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) }
-  }
+  return writeUnitState(dest, TIMER_STATE_STORE, entries)
 }
 
 function runtimePath(file: string): string {

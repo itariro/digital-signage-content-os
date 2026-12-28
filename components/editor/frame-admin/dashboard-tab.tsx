@@ -318,6 +318,7 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
   const [dispatch, setDispatch] = useState<DispatchState>({})
   const [cmdError, setCmdError] = useState<string | null>(null)
   const [versionsOpen, setVersionsOpen] = useState(false)
+  const [confirmUpdate, setConfirmUpdate] = useState<'app_update_apply' | 'app_update_rollback' | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pollNowRef = useRef<() => void>(() => {})
 
@@ -527,23 +528,41 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
               )}
             />
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => void dispatchAction('app_diagnostics', { fix: false })}>
+              <DropdownMenuItem
+                disabled={dispatch.app_diagnostics === 'sending'}
+                onClick={() => void dispatchAction('app_diagnostics', { fix: false })}
+              >
                 Run Diagnostics
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void dispatchAction('app_diagnostics', { fix: true })}>
+              <DropdownMenuItem
+                disabled={dispatch.app_diagnostics === 'sending'}
+                onClick={() => void dispatchAction('app_diagnostics', { fix: true })}
+              >
                 Fix &amp; Diagnose
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void dispatchAction('display_reload')}>
+              <DropdownMenuItem
+                disabled={dispatch.display_reload === 'sending'}
+                onClick={() => void dispatchAction('display_reload')}
+              >
                 Reload Display
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void dispatchAction('fetch_logs', { lines: 100 })}>
+              <DropdownMenuItem
+                disabled={dispatch.fetch_logs === 'sending'}
+                onClick={() => void dispatchAction('fetch_logs', { lines: 100 })}
+              >
                 Fetch Logs
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={() => void dispatchAction('db_checkpoint')}>
+              <DropdownMenuItem
+                disabled={dispatch.db_checkpoint === 'sending'}
+                onClick={() => void dispatchAction('db_checkpoint')}
+              >
                 DB Checkpoint
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void dispatchAction('clear_sync_errors')}>
+              <DropdownMenuItem
+                disabled={dispatch.clear_sync_errors === 'sending'}
+                onClick={() => void dispatchAction('clear_sync_errors')}
+              >
                 Clear Sync Errors
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -559,16 +578,22 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
               )}
             />
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={() => void dispatchAction('app_update_check')}>
+              <DropdownMenuItem
+                disabled={dispatch.app_update_check === 'sending'}
+                onClick={() => void dispatchAction('app_update_check')}
+              >
                 Check for Update
               </DropdownMenuItem>
               <DropdownMenuItem
-                disabled={!t?.updateAvailable}
-                onClick={() => void dispatchAction('app_update_apply')}
+                disabled={!t?.updateAvailable || dispatch.app_update_apply === 'sending'}
+                onClick={() => setConfirmUpdate('app_update_apply')}
               >
                 Apply Update
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => void dispatchAction('app_update_rollback')}>
+              <DropdownMenuItem
+                disabled={dispatch.app_update_rollback === 'sending'}
+                onClick={() => setConfirmUpdate('app_update_rollback')}
+              >
                 Rollback Update
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -616,6 +641,7 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
               size="sm"
               variant="outline"
               className="h-7 text-xs"
+              disabled={dispatch.clear_sync_errors === 'sending'}
               onClick={() => void dispatchAction('clear_sync_errors')}
             >
               Clear Sync Errors
@@ -816,6 +842,35 @@ export function DashboardTab({ instanceId, onBack }: DashboardTabProps) {
           onDispatch={dispatchAction}
         />
       </div>
+
+      {confirmUpdate && (
+        <AlertDialog open onOpenChange={(open) => { if (!open) setConfirmUpdate(null) }}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                {confirmUpdate === 'app_update_apply' ? 'Apply the available update?' : 'Roll back the update?'}
+              </AlertDialogTitle>
+              <AlertDialogDescription>
+                {confirmUpdate === 'app_update_apply'
+                  ? 'The frame will download and install the update, then restart its app.'
+                  : 'The frame will restore its previous app version and runtime.'}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  const action = confirmUpdate
+                  setConfirmUpdate(null)
+                  void dispatchAction(action)
+                }}
+              >
+                Confirm
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
     </div>
   )
 }

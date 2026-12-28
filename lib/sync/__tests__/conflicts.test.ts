@@ -81,6 +81,76 @@ describe('conflict protocol (server)', () => {
     expect((conflicts as any[])[0].status).toBe('open')
   })
 
+  it('keeps the newer local snapshot when an older or same-base stale edit arrives', async () => {
+    await freshDb()
+    const { handlePush } = await import('@/lib/sync/server')
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const db = getDb() as any
+    const tables = getTables() as any
+    const now = new Date()
+    await db.insert(tables.frameDocuments).values({
+      id: 'f3', identifier: 'f3', name: 'f3', data: { rev: 'console-side' },
+      createdAt: now, updatedAt: now, revision: 4,
+    })
+    const push = (key: string, payload: unknown, baseRevision: number, queuedAt?: string) => handlePush('f3', [{
+      idempotencyKey: key, entityType: 'frame_document', entityId: 'f3',
+      operation: 'upsert', payload, baseRevision,
+      ...(queuedAt ? { queuedAt } : {}),
+    }])
+
+    await push('new-2', { rev: 'newer' }, 2, '2026-12-28T00:00:02.000Z')
+    const older = await push('old-1', { rev: 'older' }, 1)
+    expect(older.conflicts[0].localRevision).toBe(2)
+    const sameBaseOlder = await push('same-old', { rev: 'older-same-base' }, 2, '2026-12-28T00:00:01.000Z')
+    expect(sameBaseOlder.conflicts[0].localRevision).toBe(2)
+
+    let rows = await db.select().from(tables.syncConflicts)
+    expect(rows.length).toBe(1)
+    expect(rows[0].localPayload).toEqual({ rev: 'newer' })
+
+    const sameBaseNewer = await push('same-new', { rev: 'newest' }, 2, '2026-12-28T00:00:03.000Z')
+    expect(sameBaseNewer.conflicts[0].localRevision).toBe(2)
+    rows = await db.select().from(tables.syncConflicts)
+    expect(rows.length).toBe(1)
+    expect(rows[0].localPayload).toEqual({ rev: 'newest' })
+  })
+
+  it('opens a new conflict when a stale push arrives while resolution has claimed the row', async () => {
+    await freshDb()
+    const { handlePush } = await import('@/lib/sync/server')
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { eq } = await import('drizzle-orm')
+    const db = getDb() as any
+    const tables = getTables() as any
+    const now = new Date()
+    await db.insert(tables.frameDocuments).values({
+      id: 'f5', identifier: 'f5', name: 'f5', data: { rev: 'console-side' },
+      createdAt: now, updatedAt: now, revision: 4,
+    })
+    const push = (key: string, payload: unknown, baseRevision: number) => handlePush('f5', [{
+      idempotencyKey: key, entityType: 'frame_document', entityId: 'f5',
+      operation: 'upsert', payload, baseRevision,
+    }])
+
+    await push('claim-1', { rev: 'resolution-payload' }, 1)
+    const first = await db.select().from(tables.syncConflicts)
+    await db.update(tables.syncConflicts)
+      .set({ status: 'resolving' })
+      .where(eq(tables.syncConflicts.id, first[0].id))
+
+    const late = await push('claim-2', { rev: 'late-payload' }, 2)
+    expect(late.conflicts.length).toBe(1)
+    const rows = await db.select().from(tables.syncConflicts)
+    const resolving = rows.find((r: any) => r.id === first[0].id)
+    expect(resolving.localPayload).toEqual({ rev: 'resolution-payload' })
+    expect(resolving.status).toBe('resolving')
+    const open = rows.filter((r: any) => r.status === 'open')
+    expect(open.length).toBe(1)
+    expect(open[0].localPayload).toEqual({ rev: 'late-payload' })
+  })
+
   it('no conflict when remote advanced only via this instance own earlier push', async () => {
     await freshDb()
     const { handlePush } = await import('@/lib/sync/server')

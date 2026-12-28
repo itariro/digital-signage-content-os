@@ -176,9 +176,8 @@ describe('editor visual system', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
     expect(panel).toContain('<Tabs')
-    expect(panel).toContain('<TabsTrigger')
-    expect(panel).toContain('key={tab.id}')
-    expect(panel).toContain('value={tab.id}')
+    expect(panel).toMatch(/<TabsTrigger\b[^>]*\skey=\{tab\.id\}[^>]*>/)
+    expect(panel).toMatch(/<TabsTrigger\b[^>]*\svalue=\{tab\.id\}[^>]*>/)
     expect(panel).toContain('<TabsList')
     expect(panel).toContain('variant="line"')
 
@@ -204,12 +203,9 @@ describe('editor visual system', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
     expect(panel).toContain('onValueChange={(value) => setActiveTab(value as AdminTab)}')
-    expect(panel).toContain('value="frames"')
-    expect(panel).toContain('<FramesTab />')
-    expect(panel).toContain('value="conflicts"')
-    expect(panel).toContain('<ConflictsTab />')
-    expect(panel).toContain('value="audit"')
-    expect(panel).toContain('<AuditTab />')
+    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="frames"[^>]*>\s*<FramesTab\s*\/>\s*<\/TabsContent>/)
+    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="conflicts"[^>]*>\s*<ConflictsTab\s*\/>\s*<\/TabsContent>/)
+    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="audit"[^>]*>\s*<AuditTab\s*\/>\s*<\/TabsContent>/)
 
     expect(frames).toContain('onClick={() => void issueCode()}')
     expect(frames).toContain('onClick={() => void issueCode(instance.id)}')

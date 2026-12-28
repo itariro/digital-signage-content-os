@@ -73,6 +73,24 @@ describe('release archive', () => {
     expect(source).not.toContain('require("@/')
   })
 
+  it('aborts packaging when CLI bundling fails', () => {
+    const root = makeRepo()
+    fs.writeFileSync(path.join(root, 'lib/kiosk/cli.ts'), 'import { missing } from "./missing"\nexport const x = missing\n')
+    git(root, ['add', '-A'])
+    git(root, ['commit', '-qm', 'broken cli fixture'])
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    expect(() => createReleaseArchive({ root, version: '0.9.0', outDir: out })).toThrow(/could not bundle CLI/i)
+  })
+
+  it('excludes AppleDouble metadata from copied build output', () => {
+    const root = makeRepo()
+    fs.writeFileSync(path.join(root, '.next', '._BUILD_ID'), 'x')
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-release-out-'))
+    const archive = createReleaseArchive({ root, version: '0.9.0', outDir: out })
+    expect(archive.entries.some((entry) => entry.includes('._'))).toBe(false)
+    expect(() => verifyReleaseArchive({ path: archive.path, version: '0.9.0' })).not.toThrow()
+  })
+
   it('bundles zod into the CLI instead of requiring it from standalone node_modules', () => {
     const root = makeRepo()
     fs.mkdirSync(path.join(root, 'node_modules/zod'), { recursive: true })

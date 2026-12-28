@@ -13,7 +13,7 @@ import { MAX_DURATION_MS, MAX_RULE_SCORE, MIN_RULE_SCORE } from './schema'
 import { getDb } from './db'
 import { getDatabaseMode } from './db/mode'
 import { getTables } from './db/tables'
-import { isPairedForSync, remoteEntityId } from './sync/ids'
+import { remoteEntityId } from './sync/ids'
 // Call-time table access: no mode freeze at import time.
 function frameDocumentsTable() { return getTables().frameDocuments }
 import { createTtlCache } from './ttl-cache'
@@ -391,15 +391,16 @@ export function mutateStore(
       ? await persist(frameId, next, opts?.revision)
       : await createDoc(frameId, next, opts?.revision)
     storeCache.set(frameId, next)
-    // Enqueue synchronization work in local-first (sqlite) mode — resolved
-    // via getDatabaseMode so sync is never silently off when FRAME_MODE is
-    // unset but the mode resolves to sqlite. Use the shared pairing check so
-    // SYNC_ENABLED=false and missing credentials both stop queueing.
-    // Remote applies are by definition already known to the console — no
-    // re-enqueue (that echo loop was churning revisions on every pull).
+    // Enqueue synchronization work in local-first (sqlite) mode, resolved via
+    // getDatabaseMode so sync is never silently off when FRAME_MODE is unset
+    // but the mode resolves to sqlite. Gate on pairing credentials only, not
+    // SYNC_ENABLED: a paused sync worker must still retain local edits in the
+    // durable queue so the next resumed cycle pushes them before pulling.
+    // Remote applies are already known to the console so they do not enqueue.
     // baseRevision is the doc revision this edit builds on (mutations are
     // serialized per frame, so the pre-persist revision was newRevision - 1).
-    if (getDatabaseMode() === 'sqlite' && opts?.source !== 'remote' && isPairedForSync()) {
+    const canEnqueue = Boolean(process.env.SYNC_ENDPOINT && process.env.SYNC_TOKEN && process.env.INSTANCE_ID)
+    if (getDatabaseMode() === 'sqlite' && opts?.source !== 'remote' && canEnqueue) {
       try {
         const { enqueueChange } = await import('./sync/queue')
         await enqueueChange({ entityType: 'frame_document', entityId: remoteEntityId(frameId), operation: 'upsert', payload: next, idempotencyKey: nanoid(16), baseRevision: newRevision ? newRevision - 1 : undefined })

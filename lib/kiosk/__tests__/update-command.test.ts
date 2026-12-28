@@ -636,6 +636,29 @@ describe('update command', () => {
     expect(log).toContain('systemctl restart lightdm')
   })
 
+  it('restarts a disabled but active unit without stopping it during rollback', async () => {
+    h = setupHarness()
+    const snapshot = path.join(h.updateRoot, 'runtime-backup', '0.9.0')
+    expect(backupRuntimeFiles([runtimeKiosk(h)], snapshot)).toEqual({ ok: true })
+    expect(writeDisplayState(snapshot, [
+      { unit: 'getty@tty1', enabled: 'disabled', active: 'active' },
+    ])).toEqual({ ok: true })
+    fs.writeFileSync(runtimeKiosk(h), 'mixed runtime\n')
+    fs.mkdirSync(path.dirname(h.statePath), { recursive: true })
+    fs.writeFileSync(h.statePath, JSON.stringify({
+      lastBackup: null,
+      runtimeBackup: snapshot,
+      installedVersion: '0.8.0',
+    }))
+
+    const result = await runCli(['update', 'rollback', '--yes'])
+    expect(result.exitCode).toBe(0)
+    const log = fs.readFileSync(h.logPath, 'utf8')
+    expect(log).toContain('systemctl disable getty@tty1')
+    expect(log).toContain('systemctl restart getty@tty1')
+    expect(log).not.toContain('systemctl disable --now getty@tty1')
+  })
+
   it('keeps the runtime snapshot when finishing recovery fails', async () => {
     h = setupHarness()
     const snapshot = path.join(h.updateRoot, 'runtime-backup', '0.9.0')

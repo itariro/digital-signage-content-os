@@ -113,6 +113,7 @@ function copyBuildOutput(root: string, destination: string): void {
         relative !== 'cache' &&
         !relative.startsWith(`cache${path.sep}`) &&
         !normalized.startsWith('standalone/.next/cache') &&
+        !isAppleDouble(relative) &&
         (!isDevelopmentOnly(relative) || shim)
       )
     },
@@ -303,7 +304,7 @@ function buildPrebuiltCli(root: string, sourceDir: string): void {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'dscos-cli-'))
   try {
     const bundled = bundleCli({ root, outDir: out })
-    if (!bundled.ok) return
+    if (!bundled.ok) throw new ReleaseError(`could not bundle CLI: ${bundled.error}`)
     const dest = path.join(sourceDir, 'lib', 'kiosk', 'cli-build')
     fs.rmSync(dest, { recursive: true, force: true })
     fs.cpSync(out, dest, { recursive: true })

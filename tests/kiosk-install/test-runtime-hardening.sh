@@ -86,6 +86,7 @@ printf '%s\n' "$ACTIVATE" | grep -Fq 'preserve_device_data' || bad "activate_sta
 if printf '%s\n' "$ACTIVATE" | grep -Fq 'rm -rf "$old"'; then bad "activate_staged_app deletes the previous runtime"; fi
 COMMIT=$(sed -n '/^commit_previous_app()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$COMMIT" | grep -Fq 'rm -rf' || bad "commit_previous_app does not remove the previous runtime after validation"
+printf '%s\n' "$DEPLOY" | grep -Fq '! -L "$app_dir/node_modules"' || bad "t_deploy_app restores .old from a partial build without checking the prepared node_modules link"
 BUILD=$(sed -n '/^t_build_app()/,/^}/p' "$SCRIPT")
 printf '%s\n' "$BUILD" | grep -Fq 'restore_previous_app' || bad "t_build_app does not restore the previous runtime on failure"
 printf '%s\n' "$BUILD" | grep -Fq 'commit_previous_app' || bad "t_build_app does not commit the replacement after validation"
@@ -117,6 +118,12 @@ done
 if printf '%s\n' "$CLI_BUILD" | grep -Fq 'rm -rf /usr/local/lib/kiosk/.build.prev'; then
   bad "build_kiosk_cli deletes the previous build outside publish_kiosk_build"
 fi
+NO_BUILD=$(sed -n '/^no_kiosk_cli_build()/,/^}/p' "$SCRIPT")
+[[ -n $NO_BUILD ]] || bad "no_kiosk_cli_build function missing"
+for needle in 'return 1' 'rm -rf /usr/local/lib/kiosk/build'; do
+  printf '%s\n' "$NO_BUILD" | grep -Fq "$needle" || bad "no_kiosk_cli_build missing: $needle"
+done
+[[ $(printf '%s\n' "$CLI_BUILD" | grep -Fc 'no_kiosk_cli_build "$stage_dir" "$publish" "$required"') -ge 3 ]] || bad "build_kiosk_cli does not fail staged or required rebuilds without a replacement"
 for needle in 'prepareStandalone(appDir)' 'linkRuntimeNodeModules(appDir)' 'process.exit(1)'; do
   printf '%s\n' "$PREP" | grep -Fq "$needle" || bad "t_prepare_standalone does not propagate service failure: $needle"
 done
@@ -174,6 +181,24 @@ activate_staged_app "$empty" "$stage"
 [[ ! -d "$empty/app.stage.3" ]] || exit 41
 restore_previous_app "$empty"
 [[ -d "$empty" && -z "$(ls -A "$empty")" ]] || exit 42
+
+retains_quoted() {
+  local name=$1 line=$2
+  local base="$WORK/$name"
+  local qapp="$base/app" qstage="$base/app.stage.1"
+  mkdir -p "$qapp/.data" "$qstage"
+  printf 'old-db\n' > "$qapp/.data/frame.db"
+  printf 'v1\n' > "$qapp/package.json"
+  printf 'new\n' > "$qstage/package.json"
+  printf '%s\n' "$line" > "$base/frame.env"
+  export FRAME_ENV_PATH="$base/frame.env"
+  activate_staged_app "$qapp" "$qstage" || return 1
+  [[ -f "$qapp/.data/frame.db" ]] || return 1
+  commit_previous_app "$qapp"
+  [[ ! -d "$qapp.old" ]] || return 1
+}
+retains_quoted double "FRAME_DATA_DIR=\"$WORK/double/app/.data\"" || exit 50
+retains_quoted single "FRAME_DATA_DIR='$WORK/single/app/.data'" || exit 51
 PROBE
 } > "$WORK/probe.sh"
 if bash "$WORK/probe.sh" "$WORK"; then

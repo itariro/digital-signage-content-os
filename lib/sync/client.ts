@@ -50,6 +50,7 @@ export async function pushPending(config: SyncConfig) {
     operation: p.operation,
     payload: p.payload,
     baseRevision: p.baseRevision ?? undefined,
+    queuedAt: p.createdAt.toISOString(),
   }))
   try {
     const res = await fetch(`${config.endpoint.replace(/\/$/, '')}/api/sync/push`, {

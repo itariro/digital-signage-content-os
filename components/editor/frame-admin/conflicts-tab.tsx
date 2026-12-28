@@ -148,16 +148,19 @@ export function ConflictsTab() {
       }
       if (!response.ok) {
         setActionError({ id: 'discard-all', message: `Request error (${response.status}) discarding rejected conflicts.` })
+        await loadConflicts()
         return
       }
       const body: unknown = await response.json()
       if (!isRecord(body) || body.ok !== true || typeof body.discarded !== 'number') {
         setActionError({ id: 'discard-all', message: 'Request error: the server returned an invalid result.' })
+        await loadConflicts()
         return
       }
       await loadConflicts()
     } catch {
       setActionError({ id: 'discard-all', message: 'Request error: could not discard rejected conflicts.' })
+      await loadConflicts()
     } finally {
       setBusyId(null)
     }

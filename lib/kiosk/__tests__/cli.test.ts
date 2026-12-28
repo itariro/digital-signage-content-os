@@ -108,6 +108,9 @@ describe('cli', () => {
     expect(body).toContain("run('systemctl', ['enable', KIOSK_SERVICE])")
     expect(body).toContain("run('systemctl', ['restart', KIOSK_SERVICE])")
     expect(body.indexOf("['restart', KIOSK_SERVICE]")).toBeGreaterThan(body.indexOf("['daemon-reload']"))
+    expect(body).toContain("cleanProfileHook('/root/.profile')")
+    expect(body).toContain("cleanProfileHook('/root/.bash_profile')")
+    expect(body).toContain('/usr/local/bin/kiosk-xinit')
   })
 
   it('reset requires --yes', async () => {

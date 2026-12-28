@@ -1217,12 +1217,29 @@ publish_kiosk_build() {
     return 0
 }
 
+# Called when no replacement CLI build could be produced. Staged builds and
+# --build-cli are required rebuilds: fail them so the caller restores the
+# previous app, and drop a stale live build when --build-cli cannot match the
+# active app so the wrapper falls back to its TypeScript CLI.
+no_kiosk_cli_build() {
+    local stage_dir=$1 publish=$2 required=$3
+    if [[ -n $stage_dir ]]; then
+        return 1
+    fi
+    if [[ "$publish" == "1" && "$required" == "1" ]]; then
+        rm -rf /usr/local/lib/kiosk/build
+        return 1
+    fi
+    return 0
+}
+
 build_kiosk_cli() {
     local app_dir="${DSCOS_APP_DIR:-/opt/dscos}"
     local tsc="${app_dir}/node_modules/.bin/tsc"
     local prebuilt="${app_dir}/lib/kiosk/cli-build"
     local publish="${KIOSK_CLI_PUBLISH:-1}"
     local stage_dir="${KIOSK_CLI_STAGE_DIR:-}"
+    local required="${BUILD_CLI:-0}"
     install -d -m 0755 /usr/local/lib/kiosk || return 1
     if [[ -f "${prebuilt}/kiosk/cli.js" ]]; then
         local tmp
@@ -1252,7 +1269,10 @@ build_kiosk_cli() {
     local tsx_bin tmp
     tsx_bin=$(find_tsx "$app_dir" || true)
     if [[ -n $tsx_bin && -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
-        tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 0
+        if ! tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX); then
+            no_kiosk_cli_build "$stage_dir" "$publish" "$required"
+            return $?
+        fi
         if ( cd "$app_dir" && "$tsx_bin" -e '
 import { bundleCli } from "./lib/release/cli-bundle.ts"
 const result = bundleCli({ root: process.cwd(), outDir: process.argv[1] })
@@ -1274,9 +1294,11 @@ if (!result.ok) { console.error(result.error); process.exit(1) }
         rm -rf "$tmp"
     fi
     if [[ ! -x "$tsc" || ! -f "${app_dir}/lib/kiosk/cli.ts" ]]; then
-        # No build possible from this tree. Keep any existing compiled CLI
-        # instead of deleting the working management command.
-        return 0
+        # No build possible from this tree. Required rebuilds either fail so
+        # the caller restores the previous app, or drop a stale live build so
+        # the wrapper falls back to the active app's TypeScript CLI.
+        no_kiosk_cli_build "$stage_dir" "$publish" "$required"
+        return $?
     fi
     tmp=$(mktemp -d /usr/local/lib/kiosk/.build.XXXXXX) || return 1
     if ! ( cd "$app_dir" && "$tsc" lib/kiosk/cli.ts \
@@ -1284,10 +1306,9 @@ if (!result.ok) { console.error(result.error); process.exit(1) }
         --module commonjs --target es2022 \
         --moduleResolution node --esModuleInterop --skipLibCheck \
         --declaration false --sourceMap false ); then
-        # Keep the previous build: the failure may be transient (disk
-        # full, power loss), and the old CLI stays safe to run.
         rm -rf "$tmp"
-        return 0
+        no_kiosk_cli_build "$stage_dir" "$publish" "$required"
+        return $?
     fi
     if [[ -n "$stage_dir" ]]; then
         rm -rf "$stage_dir"
@@ -1359,18 +1380,25 @@ stage_app_source() {
 # default /var/lib/dscos/data. Read only the single key so a malformed file
 # cannot execute shell code.
 configured_data_dir() {
-    local file=${FRAME_ENV_PATH:-/etc/dscos/frame.env} line
+    local file=${FRAME_ENV_PATH:-/etc/dscos/frame.env} line value="" found=0
     if [[ -f $file ]]; then
         while IFS= read -r line || [[ -n $line ]]; do
             line=${line%$'\r'}
             case "$line" in
-                FRAME_DATA_DIR=*) printf '%s\n' "${line#FRAME_DATA_DIR=}"; return 0 ;;
+                FRAME_DATA_DIR=*) value=${line#FRAME_DATA_DIR=}; found=1; break ;;
             esac
         done <"$file"
     fi
-    if [[ -n "${FRAME_DATA_DIR:-}" ]]; then
-        printf '%s\n' "$FRAME_DATA_DIR"
+    if (( found == 0 )) && [[ -n "${FRAME_DATA_DIR:-}" ]]; then
+        value=$FRAME_DATA_DIR
+        found=1
     fi
+    if (( found == 0 )); then return 0; fi
+    local first=${value:0:1} last=${value: -1}
+    if [[ ${#value} -ge 2 && $first == "$last" && ( $first == '"' || $first == "'" ) ]]; then
+        value=${value:1:${#value}-2}
+    fi
+    printf '%s\n' "$value"
 }
 
 # Copy a configured data directory that lives inside the logical app tree from
@@ -1427,7 +1455,10 @@ t_deploy_app() {
     # ${app_dir}.old before the replacement was built. Put the last working
     # tree back before deploying again.
     if [[ -d "${app_dir}.old" ]]; then
-        if [[ ! -f "$app_dir/.next/standalone/server.js" ]]; then
+        # A prepared tree has both the standalone server and the linked
+        # node_modules symlink that t_prepare_standalone creates; a partial
+        # build can leave server.js behind, so restore .old in that case.
+        if [[ ! -f "$app_dir/.next/standalone/server.js" || ! -L "$app_dir/node_modules" ]]; then
             rm -rf "$app_dir"
             mv "${app_dir}.old" "$app_dir"
         else

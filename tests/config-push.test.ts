@@ -47,7 +47,7 @@ describe('resolver-gated enqueue', () => {
     delete env.INSTANCE_ID
   })
 
-  it('does not enqueue edits when the sync off switch is set', async () => {
+  it('retains paired edits in the queue while automatic sync is paused', async () => {
     await freshDb()
     delete env.FRAME_MODE
     env.SYNC_ENDPOINT = 'https://console.test'
@@ -57,7 +57,7 @@ describe('resolver-gated enqueue', () => {
     const { mutateStore } = await import('@/lib/store')
     await mutateStore((s) => { s.customFonts.push('paused-1') }, 'home')
     const { getPending } = await import('@/lib/sync/queue')
-    expect((await getPending()).length).toBe(0)
+    expect((await getPending()).length).toBe(1)
     delete env.SYNC_ENDPOINT
     delete env.SYNC_TOKEN
     delete env.INSTANCE_ID
