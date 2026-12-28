@@ -313,9 +313,12 @@ async function deployCanvasNow(input: {
     const state = promoteElapsedPending(stateForRow(row), now)
     let active = state.active
     if (active && active.canvasId === input.layoutId) {
-      active = active.releaseAt !== null && active.releaseAt <= now
-        ? null
-        : { ...active, releaseAt: effectiveAt }
+      if (active.releaseAt !== null && active.releaseAt <= now) {
+        active = null
+      } else {
+        const endsAt = active.releaseAt === null ? effectiveAt : Math.min(active.releaseAt, effectiveAt)
+        active = { ...active, releaseAt: endsAt }
+      }
     }
     updates.push({
       instanceId: row.instanceId,

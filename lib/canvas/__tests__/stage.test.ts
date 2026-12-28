@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CanvasTakeover } from '@/lib/canvas/takeover'
-import { canvasLoopKey, fitScale, quantizeSceneTimeMs } from '@/lib/canvas/stage'
+import { canvasLoopKey, fitScale, quantizeSceneTimeMs, scheduleCanvasDeadline } from '@/lib/canvas/stage'
 
 function takeover(revision = 3, slotId = 'a'): CanvasTakeover {
   return {
@@ -43,6 +43,36 @@ describe('quantizeSceneTimeMs', () => {
     expect(quantizeSceneTimeMs(-5, 30)).toBe(-5)
     expect(quantizeSceneTimeMs(Number.NaN, 30)).toBeNaN()
     expect(quantizeSceneTimeMs(50, 0)).toBeCloseTo(1000 / 30)
+  })
+})
+
+describe('scheduleCanvasDeadline', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('waits for the remaining time when the synced clock drops before the timer fires', () => {
+    vi.useFakeTimers()
+    let skew = 0
+    const deadline = Date.now() + 1_000
+    let due = 0
+    const cancel = scheduleCanvasDeadline({
+      deadline,
+      syncedNow: () => Date.now() + skew,
+      setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimer: (handle) => clearTimeout(handle),
+      onDue: () => { due++ },
+    })
+
+    skew = -400
+    vi.advanceTimersByTime(1_000)
+    expect(due).toBe(0)
+
+    vi.advanceTimersByTime(399)
+    expect(due).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(due).toBe(1)
+    cancel()
   })
 })
 

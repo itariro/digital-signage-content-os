@@ -16,6 +16,40 @@ export function quantizeSceneTimeMs(tSinceEpochMs: number, maxFps: number): numb
   return (Math.floor((tSinceEpochMs * fps) / 1000) * 1000) / fps
 }
 
+export type CanvasDeadlineOptions<T> = {
+  deadline: number
+  syncedNow: () => number
+  setTimer: (callback: () => void, delayMs: number) => T
+  clearTimer: (handle: T) => void
+  onDue: () => void
+}
+
+/**
+ * Arm a deadline timer that re-checks synced time before firing. If a clock
+ * correction moves the synced clock backward, the timer waits the remainder
+ * instead of firing early and leaving the deadline unfired.
+ */
+export function scheduleCanvasDeadline<T>(options: CanvasDeadlineOptions<T>): () => void {
+  let handle: T | null = null
+  let cancelled = false
+  const schedule = (delayMs: number) => {
+    handle = options.setTimer(() => {
+      if (cancelled) return
+      const remaining = options.deadline - options.syncedNow()
+      if (remaining > 0) {
+        schedule(remaining)
+        return
+      }
+      options.onDue()
+    }, delayMs)
+  }
+  schedule(Math.max(0, options.deadline - options.syncedNow()))
+  return () => {
+    cancelled = true
+    if (handle !== null) options.clearTimer(handle)
+  }
+}
+
 /**
  * Identifies one animation loop. React rebuilds the takeover object on every
  * render, so the loop must key on values instead of object identity. Clock

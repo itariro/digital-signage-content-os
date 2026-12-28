@@ -8,6 +8,7 @@ import { clockParts, resolveDisplay } from '@/lib/schedule'
 import { googleFontHref } from '@/lib/fonts'
 import { SYSTEM_CLOCK, type CanvasClock } from '@/lib/canvas/clock'
 import { canvasRenderModel, nextCanvasDeadlineMs } from '@/lib/canvas/render-model'
+import { scheduleCanvasDeadline } from '@/lib/canvas/stage'
 import { useNow } from '@/hooks/use-now'
 import { useWeather } from '@/hooks/use-frame-store'
 import { FrameScene } from './frame-scene'
@@ -95,9 +96,13 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
 
   useEffect(() => {
     if (nextDeadline === null) return
-    const delay = Math.max(0, nextDeadline - syncedNow())
-    const id = window.setTimeout(() => bumpCanvasDeadline((value) => value + 1), delay)
-    return () => window.clearTimeout(id)
+    return scheduleCanvasDeadline({
+      deadline: nextDeadline,
+      syncedNow,
+      setTimer: (callback, delay) => window.setTimeout(callback, delay),
+      clearTimer: (handle) => window.clearTimeout(handle),
+      onDue: () => bumpCanvasDeadline((value) => value + 1),
+    })
   }, [nextDeadline, syncedNow])
 
   useEffect(() => {
