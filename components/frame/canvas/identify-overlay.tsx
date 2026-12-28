@@ -3,15 +3,18 @@
 import { useEffect, useState } from 'react'
 import type { CanvasClock } from '@/lib/canvas/clock'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
+import { scheduleCanvasDeadline } from '@/lib/canvas/stage'
 import { fontStack } from '@/lib/fonts'
 
 export function IdentifyOverlay({
   model,
   clock,
+  syncedNow,
   frameId,
 }: {
   model: CanvasRenderModel
   clock: CanvasClock
+  syncedNow: () => number
   frameId: string
 }) {
   const identify = model.identify
@@ -20,12 +23,18 @@ export function IdentifyOverlay({
   useEffect(() => {
     setVisible(true)
     if (!identify) return
-    const id = window.setTimeout(
-      () => setVisible(false),
-      Math.max(0, identify.until - (Date.now() + clock.offsetMs)),
-    )
-    return () => window.clearTimeout(id)
-  }, [identify?.until, clock.offsetMs])
+    if (syncedNow() >= identify.until) {
+      setVisible(false)
+      return
+    }
+    return scheduleCanvasDeadline({
+      deadline: identify.until,
+      syncedNow,
+      setTimer: (callback, delay) => window.setTimeout(callback, delay),
+      clearTimer: (handle) => window.clearTimeout(handle),
+      onDue: () => setVisible(false),
+    })
+  }, [identify?.until, syncedNow])
 
   if (!identify || !visible) return null
 

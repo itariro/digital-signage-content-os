@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { CanvasTakeover } from '@/lib/canvas/takeover'
-import { canvasLoopKey, fitScale } from '@/lib/canvas/stage'
+import { canvasLoopKey, fitScale, quantizeSceneTimeMs, scheduleCanvasDeadline } from '@/lib/canvas/stage'
 
 function takeover(revision = 3, slotId = 'a'): CanvasTakeover {
   return {
@@ -31,15 +31,92 @@ describe('fitScale', () => {
   })
 })
 
-describe('canvasLoopKey', () => {
-  it('stays stable when the same takeover is rebuilt', () => {
-    expect(canvasLoopKey(takeover(), 0)).toBe(canvasLoopKey(takeover(), 0))
+describe('quantizeSceneTimeMs', () => {
+  it('snaps scene time to a shared frame grid anchored at the deployment origin', () => {
+    expect(quantizeSceneTimeMs(0, 30)).toBe(0)
+    expect(quantizeSceneTimeMs(20, 30)).toBe(0)
+    expect(quantizeSceneTimeMs(34, 30)).toBeCloseTo(1000 / 30)
+    expect(quantizeSceneTimeMs(1_000, 24)).toBeCloseTo(1_000)
   })
 
-  it('changes when the deployment, slot or clock changes', () => {
-    const base = canvasLoopKey(takeover(), 0)
-    expect(canvasLoopKey(takeover(4), 0)).not.toBe(base)
-    expect(canvasLoopKey(takeover(3, 'b'), 0)).not.toBe(base)
-    expect(canvasLoopKey(takeover(), 25)).not.toBe(base)
+  it('leaves pre-roll time and invalid values unchanged', () => {
+    expect(quantizeSceneTimeMs(-5, 30)).toBe(-5)
+    expect(quantizeSceneTimeMs(Number.NaN, 30)).toBeNaN()
+    expect(quantizeSceneTimeMs(50, 0)).toBeCloseTo(1000 / 30)
+  })
+})
+
+describe('scheduleCanvasDeadline', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('clamps deadlines beyond the browser timer limit and re-arms the remainder', () => {
+    const scheduled: number[] = []
+    const callbacks: Array<() => void> = []
+    let now = 0
+    const deadline = 2_147_483_647 + 1_000
+    let due = 0
+    const cancel = scheduleCanvasDeadline({
+      deadline,
+      syncedNow: () => now,
+      setTimer: (cb, delayMs) => {
+        callbacks.push(cb)
+        scheduled.push(delayMs)
+        return scheduled.length
+      },
+      clearTimer: () => {},
+      onDue: () => { due++ },
+    })
+    const fireLatest = () => {
+      const callback = callbacks.at(-1)
+      if (!callback) throw new Error('timer was not set')
+      callback()
+    }
+
+    expect(scheduled).toEqual([2_147_483_647])
+    now = 2_147_483_647
+    fireLatest()
+    expect(scheduled).toEqual([2_147_483_647, 1_000])
+    now = deadline
+    fireLatest()
+    expect(due).toBe(1)
+    cancel()
+  })
+
+  it('waits for the remaining time when the synced clock drops before the timer fires', () => {
+    vi.useFakeTimers()
+    let skew = 0
+    const deadline = Date.now() + 1_000
+    let due = 0
+    const cancel = scheduleCanvasDeadline({
+      deadline,
+      syncedNow: () => Date.now() + skew,
+      setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimer: (handle) => clearTimeout(handle),
+      onDue: () => { due++ },
+    })
+
+    skew = -400
+    vi.advanceTimersByTime(1_000)
+    expect(due).toBe(0)
+
+    vi.advanceTimersByTime(399)
+    expect(due).toBe(0)
+    vi.advanceTimersByTime(1)
+    expect(due).toBe(1)
+    cancel()
+  })
+})
+
+describe('canvasLoopKey', () => {
+  it('stays stable when the same takeover is rebuilt', () => {
+    expect(canvasLoopKey(takeover())).toBe(canvasLoopKey(takeover()))
+  })
+
+  it('changes when the deployment or slot changes but not when the clock estimate changes', () => {
+    const base = canvasLoopKey(takeover())
+    expect(canvasLoopKey(takeover(4))).not.toBe(base)
+    expect(canvasLoopKey(takeover(3, 'b'))).not.toBe(base)
   })
 })

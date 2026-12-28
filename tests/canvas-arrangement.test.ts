@@ -28,6 +28,8 @@ describe('canvas arrangement editor', () => {
   it('uses the console clock for the preview', () => {
     const source = read('components/editor/canvas-admin/wall-preview.tsx')
     expect(source).toContain("fetch('/api/time'")
+    expect(source).toContain('response.ok')
+    expect(source).toContain('Number.isFinite')
     expect(source).toContain('performance.now()')
     expect(source).toContain('sceneAt(')
     expect(source).toContain('CanvasFrameScene')

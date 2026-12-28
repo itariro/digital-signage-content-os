@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { pollDelayMs, startCanvasPoll, stopCanvasPoll, type CanvasPollEnv } from '@/lib/canvas/poll'
+import { canvasStateNeedsActivePoll, pollDelayMs, startCanvasPoll, stopCanvasPoll, type CanvasPollEnv } from '@/lib/canvas/poll'
 import type { SyncConfig } from '@/lib/sync/client'
 
 const config: SyncConfig = { endpoint: 'http://console.test', token: 't', instanceId: 'i1' }
@@ -10,6 +10,17 @@ afterEach(() => {
   stopCanvasPoll()
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+describe('canvasStateNeedsActivePoll', () => {
+  it('treats active, pending and identify state as canvas work', () => {
+    const identify = { until: 10_000, canvasName: 'Wall', frameId: 'i1', label: null, marker: 1, count: 1 }
+    expect(canvasStateNeedsActivePoll(null)).toBe(false)
+    expect(canvasStateNeedsActivePoll({ v: 1, active: null, pending: null, identify: null })).toBe(false)
+    expect(canvasStateNeedsActivePoll({ v: 1, active: {} as never, pending: null, identify: null })).toBe(true)
+    expect(canvasStateNeedsActivePoll({ v: 1, active: null, pending: {} as never, identify: null })).toBe(true)
+    expect(canvasStateNeedsActivePoll({ v: 1, active: null, pending: null, identify })).toBe(true)
+  })
 })
 
 describe('pollDelayMs', () => {

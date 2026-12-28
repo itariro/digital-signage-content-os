@@ -179,6 +179,71 @@ describe('deployCanvas', () => {
     expect(removed?.data.pending).toBeNull()
   })
 
+  it('promotes an elapsed pending deployment to active before staging an update', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'operator' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: { ...row.data.pending, effectiveAt: Date.now() - 1_000 },
+      })
+    }
+
+    const second = await deployCanvas({ layoutId, actor: 'operator' })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    const row = await getCanvasState('fa')
+    expect(row?.data.active?.revision).toBe(first.revision)
+    expect(row?.data.pending?.revision).toBe(second.revision)
+  })
+
+  it('keeps a future pending deployment out of active while staging an update', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'operator' })
+    if (!first.ok) throw new Error(first.error)
+    const second = await deployCanvas({ layoutId, actor: 'operator' })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    const { getCanvasState } = await import('@/lib/canvas/state-store')
+    const row = await getCanvasState('fa')
+    expect(row?.data.active).toBeNull()
+    expect(row?.data.pending?.revision).toBe(second.revision)
+  })
+
+  it('keeps an earlier releaseAt for a removed member instead of extending it to the new effectiveAt', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'operator' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    const originalReleaseAt = Date.now() + 10_000
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        active: { ...row.data.pending, releaseAt: originalReleaseAt },
+        pending: null,
+      })
+    }
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => {
+      const layout = s.layouts.find((entry) => entry.id === layoutId)
+      if (layout?.canvas) layout.canvas.slots = layout.canvas.slots.filter((slot) => slot.frameId !== 'fc')
+    }, 'canvas-library')
+
+    const second = await deployCanvas({ layoutId, actor: 'operator', leadMs: 60_000 })
+    expect(second.ok).toBe(true)
+    if (!second.ok) return
+    expect(second.effectiveAt).toBeGreaterThan(originalReleaseAt)
+    const removed = await getCanvasState('fc')
+    expect(removed?.data.active?.releaseAt).toBe(originalReleaseAt)
+    expect(removed?.data.pending).toBeNull()
+  })
+
   it('returns every documented validation code', async () => {
     const { layoutId } = await seed()
     const { mutateStore } = await import('@/lib/store')
@@ -243,6 +308,283 @@ describe('releaseCanvas and identifyCanvas', () => {
     const row = await getCanvasState('fa')
     expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
     expect(row?.data.pending).toBeNull()
+  })
+
+  it('releases a pending-only canvas at the shared release time', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: { ...row.data.pending, effectiveAt: Date.now() - 1_000 },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.pending).toBeNull()
+      expect(row?.data.active?.revision).toBe(first.revision)
+      expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
+    }
+  })
+
+  it('cancels a scheduled canvas without activating it when released early', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState } = await import('@/lib/canvas/state-store')
+    const before = await getCanvasState('fa')
+    expect(before?.data.pending?.effectiveAt).toBeGreaterThan(Date.now())
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not revive an expired pending deployment when releasing', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not revive an expired pending deployment when removing a member', async () => {
+    const { store, layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => {
+      const layout = s.layouts.find((entry) => entry.id === layoutId)
+      if (layout?.canvas) layout.canvas.slots = layout.canvas.slots.filter((slot) => slot.frameId !== 'fc')
+    }, 'canvas-library')
+    expect(store.layouts.some((entry) => entry.id === layoutId)).toBe(true)
+
+    const updated = await deployCanvas({ layoutId, actor: 'op' })
+    expect(updated.ok).toBe(true)
+    const removed = await getCanvasState('fc')
+    expect(removed?.data.active).toBeNull()
+    expect(removed?.data.pending).toBeNull()
+  })
+
+  it('does not revive a superseded revision when releasing after the pending revision expires', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      expect(row.data.active?.revision).toBe(first.revision)
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active).toBeNull()
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('does not restore a superseded revision during the lead time of a new deploy', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 10_000,
+          releaseAt: Date.now() - 5_000,
+        },
+      })
+    }
+
+    const third = await deployCanvas({ layoutId, actor: 'op' })
+    expect(third.ok).toBe(true)
+    if (!third.ok) return
+    const row = await getCanvasState('fa')
+    expect(row?.data.active).toBeNull()
+    expect(row?.data.pending?.revision).toBe(third.revision)
+  })
+
+  it('keeps an earlier automatic releaseAt when release is clicked just before it', async () => {
+    const { layoutId } = await seed()
+    const deployed = await deployCanvas({ layoutId, actor: 'op' })
+    if (!deployed.ok) throw new Error(deployed.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    const automaticCutoff = Date.now() + 5_000
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing pending deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        active: null,
+        pending: {
+          ...row.data.pending,
+          effectiveAt: Date.now() - 1_000,
+          releaseAt: automaticCutoff,
+        },
+      })
+    }
+
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBe(automaticCutoff)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.releaseAt).toBe(automaticCutoff)
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('keeps the new revision delivery lead when releasing after an update goes live', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        active: { ...row.data.pending, releaseAt: Date.now() + 4_000 },
+        pending: null,
+      })
+    }
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    if (!second.ok) throw new Error(second.error)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing second deployment')
+      await putCanvasState(id, {
+        ...row.data,
+        pending: { ...row.data.pending, effectiveAt: Date.now() - 1_000, releaseAt: null },
+      })
+    }
+
+    const releaseStarted = Date.now()
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBeGreaterThanOrEqual(releaseStarted + 14_000)
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.revision).toBe(second.revision)
+      expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
+      expect(row?.data.pending).toBeNull()
+    }
+  })
+
+  it('keeps a departing member cutoff from shortening the delivery lead for retained members', async () => {
+    const { layoutId } = await seed()
+    const first = await deployCanvas({ layoutId, actor: 'op' })
+    if (!first.ok) throw new Error(first.error)
+    const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
+    for (const id of ['fa', 'fb', 'fc']) {
+      const row = await getCanvasState(id)
+      if (!row?.data.pending) throw new Error('missing first deployment')
+      await putCanvasState(id, { ...row.data, active: row.data.pending, pending: null })
+    }
+    const { mutateStore } = await import('@/lib/store')
+    await mutateStore((s) => {
+      const layout = s.layouts.find((entry) => entry.id === layoutId)
+      if (layout?.canvas) layout.canvas.slots = layout.canvas.slots.filter((slot) => slot.frameId !== 'fc')
+    }, 'canvas-library')
+    const second = await deployCanvas({ layoutId, actor: 'op', leadMs: 15_000 })
+    if (!second.ok) throw new Error(second.error)
+
+    const departingCutoff = Date.now() + 5_000
+    const removed = await getCanvasState('fc')
+    if (!removed?.data.active) throw new Error('missing departing active deployment')
+    await putCanvasState('fc', {
+      ...removed.data,
+      active: { ...removed.data.active, releaseAt: departingCutoff },
+    })
+
+    const releaseStarted = Date.now()
+    const released = await releaseCanvas({ layoutId, actor: 'op' })
+    expect(released.ok).toBe(true)
+    if (!released.ok) return
+    expect(released.releaseAt).toBeGreaterThanOrEqual(releaseStarted + 14_000)
+    for (const id of ['fa', 'fb']) {
+      const row = await getCanvasState(id)
+      expect(row?.data.active?.releaseAt).toBe(released.releaseAt)
+      expect(row?.data.pending).toBeNull()
+    }
+    const departing = await getCanvasState('fc')
+    expect(departing?.data.active?.releaseAt).toBe(departingCutoff)
   })
 
   it('identifies a draft canvas and clears identification with zero seconds', async () => {

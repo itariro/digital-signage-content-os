@@ -14,11 +14,17 @@ function constantTimeEqual(a: string, b: string): boolean {
   return crypto.timingSafeEqual(ha, hb)
 }
 
-export async function authenticateInstance(request: Request): Promise<string | null> {
+export function bearerToken(request: Request): string | null {
   const auth = request.headers.get('authorization') || ''
-  const m = auth.match(/^Bearer\s+(.+)$/i)
-  if (!m) return null
-  const token = m[1].trim()
+  const match = auth.match(/^Bearer\s+(.+)$/i)
+  if (!match) return null
+  const token = match[1].trim()
+  return token || null
+}
+
+export async function authenticateInstance(request: Request): Promise<string | null> {
+  const token = bearerToken(request)
+  if (!token) return null
   // Dev mode: shared secret. Dead in production — a leftover SYNC_SECRET
   // must never become a universal device identity (final review C-1).
   const secret = process.env.SYNC_SECRET

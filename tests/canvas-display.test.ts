@@ -52,6 +52,42 @@ describe('frame display canvas takeover', () => {
     expect(stage).toContain("!scene && config.markers !== 'never'")
   })
 
+  it('uses one slewed monotonic clock for the display', () => {
+    const hook = readFileSync(path.join(root, 'components/frame/canvas/use-canvas-clock.ts'), 'utf8')
+    expect(hook).toContain('slewOffset')
+    expect(hook).toContain('Date.now()')
+    expect(display).toContain('useCanvasClock(')
+    expect(display).toContain('syncedNow()')
+    expect(display).toContain('syncedNow={syncedNow}')
+    expect(display).not.toContain('Date.now() + clockOffsetMs')
+  })
+
+  it('drives every frame from the shared frame grid', () => {
+    expect(stage).toContain('quantizeSceneTimeMs(')
+    expect(stage).toContain('syncedNowRef.current()')
+    expect(stage).toContain('lastGridTime')
+    expect(stage).toContain('if (t === lastGridTime) return')
+    expect(stage).not.toContain('timestamp - last')
+    expect(stage).not.toContain('clockRef')
+    expect(overlay).toContain('syncedNow')
+  })
+
+  it('clears the scene when playback returns to pre-roll', () => {
+    expect(stage).toContain('sceneRef.current = null')
+    expect(stage).toContain('setScene(null)')
+  })
+
+  it('uses the shared deadline scheduler for identify expiry', () => {
+    expect(overlay).toContain('scheduleCanvasDeadline(')
+    expect(overlay).not.toContain('setInterval')
+  })
+
+  it('starts the dedicated clock probe from the kiosk lifecycle', () => {
+    const lifecycle = readFileSync(path.join(root, 'lib/lifecycle/index.ts'), 'utf8')
+    expect(lifecycle).toContain('startClockProbe(')
+    expect(lifecycle).toContain('stopClockProbe(')
+  })
+
   it('renders identify without a takeover', () => {
     expect(stage).toContain('if (!takeover)')
     expect(stage).toContain('<IdentifyOverlay')

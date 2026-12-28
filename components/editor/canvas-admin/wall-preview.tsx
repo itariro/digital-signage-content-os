@@ -26,9 +26,14 @@ export function WallPreview({ layout, album, frames = [] }: { layout: Layout; al
     let cancelled = false
     setLocalEpoch(performance.now())
     fetch('/api/time', { cache: 'no-store' })
-      .then((response) => response.json())
-      .then((json: { t: number }) => {
-        if (!cancelled) setConsoleStart(json.t)
+      .then(async (response) => {
+        if (!response.ok) throw new Error('time request failed')
+        const json = await response.json() as { t?: unknown }
+        if (typeof json.t !== 'number' || !Number.isFinite(json.t)) throw new Error('invalid time response')
+        return json.t
+      })
+      .then((t) => {
+        if (!cancelled) setConsoleStart(t)
       })
       .catch(() => {
         if (!cancelled) setConsoleStart(Date.now())

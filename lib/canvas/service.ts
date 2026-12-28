@@ -177,6 +177,16 @@ function stateForRow(row: CanvasStateRow | undefined): CanvasState {
   return row?.data ?? { v: 1, active: null, pending: null, identify: null }
 }
 
+/** A pending deployment that has reached its effectiveAt owns the wall. */
+function promoteElapsedPending(state: CanvasState, nowMs: number): CanvasState {
+  const pending = state.pending
+  if (!pending || pending.effectiveAt > nowMs) return state
+  if (pending.releaseAt !== null && pending.releaseAt <= nowMs) {
+    return { ...state, active: null, pending: null }
+  }
+  return { ...state, active: pending, pending: null }
+}
+
 // Console deploys are rare and short; a single in-process queue keeps two
 // concurrent operators from reading the same revision and overwriting each
 // other's state writes. Postgres writes are also wrapped in a transaction.
@@ -286,7 +296,7 @@ async function deployCanvasNow(input: {
       album: deploymentAlbum,
       frameSizes: assignedSizes,
     }
-    const state = stateForRow(rows.find((row) => row.instanceId === slot.frameId))
+    const state = promoteElapsedPending(stateForRow(rows.find((row) => row.instanceId === slot.frameId)), now)
     updates.push({ instanceId: slot.frameId, state: { ...state, pending: deployment } })
     members.push({ slotId: slot.id, frameId: slot.frameId, marker })
   }
@@ -300,10 +310,16 @@ async function deployCanvasNow(input: {
       skipped.push({ frameId: row.instanceId, reason: 'revoked' })
       continue
     }
-    const state = stateForRow(row)
-    const active = state.active && state.active.canvasId === input.layoutId
-      ? { ...state.active, releaseAt: effectiveAt }
-      : state.active
+    const state = promoteElapsedPending(stateForRow(row), now)
+    let active = state.active
+    if (active && active.canvasId === input.layoutId) {
+      if (active.releaseAt !== null && active.releaseAt <= now) {
+        active = null
+      } else {
+        const endsAt = active.releaseAt === null ? effectiveAt : Math.min(active.releaseAt, effectiveAt)
+        active = { ...active, releaseAt: endsAt }
+      }
+    }
     updates.push({
       instanceId: row.instanceId,
       state: { ...state, active, pending: null },
@@ -346,7 +362,18 @@ async function releaseCanvasNow(input: {
     row.data.active?.canvasId === layout.id || row.data.pending?.canvasId === layout.id,
   )
   const chosenLead = leadMs(input.leadMs, affected.map(() => true))
-  const releaseAt = now + chosenLead
+  let releaseAt = now + chosenLead
+  const assignedFrames = new Set(loaded.config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
+  for (const row of affected) {
+    if (!enrolled.has(row.instanceId) || !assignedFrames.has(row.instanceId)) continue
+    const pendingLive = row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now
+      ? row.data.pending
+      : null
+    const owner = pendingLive ?? (row.data.active?.canvasId === layout.id ? row.data.active : null)
+    if (owner && owner.releaseAt !== null && owner.releaseAt > now && owner.releaseAt < releaseAt) {
+      releaseAt = owner.releaseAt
+    }
+  }
   const revision = await deploymentRevisionOf(rows, layout.id)
   const updates: { instanceId: string; state: CanvasState }[] = []
   const members: DeployMember[] = []
@@ -357,14 +384,24 @@ async function releaseCanvasNow(input: {
       skipped.push({ frameId: row.instanceId, reason: 'revoked' })
       continue
     }
-    const state = stateForRow(row)
-    const active = state.active && state.active.canvasId === layout.id
-      ? { ...state.active, releaseAt }
-      : state.active
-    updates.push({ instanceId: row.instanceId, state: { ...state, active, pending: null } })
+    const state = promoteElapsedPending(stateForRow(row), now)
+    const ownsActive = state.active?.canvasId === layout.id
+    const activeCurrent = Boolean(ownsActive && state.active)
+      && (state.active!.releaseAt === null || state.active!.releaseAt > now)
+    const nextActive = activeCurrent
+      ? {
+          ...state.active!,
+          releaseAt: state.active!.releaseAt === null
+            ? releaseAt
+            : Math.min(state.active!.releaseAt, releaseAt),
+        }
+      : ownsActive ? null : state.active
+    const ownsPending = state.pending?.canvasId === layout.id
+    const nextPending = ownsActive || ownsPending ? null : state.pending
+    updates.push({ instanceId: row.instanceId, state: { ...state, active: nextActive, pending: nextPending } })
     const slot = loaded.config.slots.find((entry) => entry.frameId === row.instanceId)
     members.push({
-      slotId: slot?.id ?? state.active?.slotId ?? '',
+      slotId: slot?.id ?? state.active?.slotId ?? state.pending?.slotId ?? '',
       frameId: row.instanceId,
       marker: 0,
     })
