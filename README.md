@@ -30,14 +30,11 @@ Frames support:
 
 Frame administration (available to authorized operators) includes a protected frame directory, frame enrollment and rotation, audit logging, and conflict resolution for sync operations. Access is gated behind a Clerk session or admin token.
 
-The Frame admin drawer adds a Fleet tab with connection state and CPU, memory, and disk readings for every enrolled frame. Selecting a frame opens a dashboard with its latest telemetry, installed package versions, sync and canvas state, open conflicts, and command history. From the dashboard operators can queue remote commands: sync now, diagnostics, service restart, update check, apply or rollback, display reload, database checkpoint, sync error reset, log fetch, and device reboot. Frames send telemetry and claim queued commands on each sync cycle, so command latency follows `SYNC_INTERVAL_MINUTES`. See `docs/operations.md` for the action list and privileged helper.
+The frame administration drawer opens as a full-width operations console. Its sidebar lists enrolled frames with connection state, CPU, memory, and disk readings, uptime, last-seen times, and All, Online, and Offline filters. Selecting a frame opens a dashboard with its latest telemetry, installed package versions, sync and canvas state, open conflicts, and command history. The toolbar queues remote commands: sync now, diagnostics, service restart, update check, apply or rollback, display reload, database checkpoint, sync error reset, log fetch, and device reboot. Pending commands can be cancelled and duplicate queued actions are disabled. Enrollment codes, conflict review, and the audit log remain in the sidebar tools menu. Frames send telemetry and claim queued commands on each sync cycle, so command latency follows `SYNC_INTERVAL_MINUTES`. See `docs/operations.md` for the action list and privileged helper.
 
-On the frame's own management UI, the portal reports enrollment, sync state, and
-whether the screen is showing the local layout or a canvas from the console.
-The Preview overlay matches the display, and the "This frame" rail entry opens
-a local health and operations dashboard backed by local telemetry and sync
-state. Local actions run on the frame itself and are recorded in the local
-command history.
+Editor panels share a resizable drawer with compact through full sizes, viewport clamping, mobile full-width behavior, and drag or keyboard resizing. Canvas layouts and albums use side-by-side panes once the drawer is wide enough.
+
+On the frame's own management UI, the portal reports enrollment, sync state, and whether the screen is showing the local layout or a canvas from the console, including the slot marker, countdown, and an override note while the canvas is live. The Preview overlay matches the display, and the "This frame" rail entry opens a local health and operations dashboard backed by local telemetry and sync state. Local actions run on the frame itself and are recorded in the local command history. A frame can keep editing locally while live output is on screen, and scheduled canvases become live when their effective time passes using the console clock offset.
 
 ### Visual layout editor
 
@@ -61,6 +58,7 @@ Editor functionality includes:
 - Searchable widget library with grouped categories.
 - Rail-based overlay panels and a compact editor shell.
 - Persisted editor theme preference (light/dark/system).
+- Shared semantic status colors that keep at least 4.5:1 contrast on badges in light and dark themes.
 
 Layouts are stored as data documents, which makes them portable between the editor and the display renderer. A layout is not treated as a separate page; it is a structured composition of widgets and settings.
 
@@ -68,11 +66,13 @@ Layouts are stored as data documents, which makes them portable between the edit
 
 A canvas treats several frames as one wide or tall display. Operators create canvas albums and canvas layouts from the Canvas rail, assign enrolled frames to slots, identify the slots on the wall, and deploy with a shared start time. Frames pull the same snapshot and compute scenes from synced time, so motion stays continuous across bezels and survives a network drop.
 
+Pending and live deployments stay on the 5-second active poll. Release and update actions promote or cancel scheduled deployments with one shared cutoff, keep an earlier automatic cutoff, and leave expired deployments stopped. Each frame probes console time every 2 seconds over authenticated `/api/sync/time` using the same serial timer helper as the canvas poll, so console processing time does not look like network delay. Later clock corrections slew instead of jumping. Deadline timers clamp to the browser limit. Scene playback paints on a shared deployment frame grid, so a 24 fps canvas does not skip slots on a 60 Hz display. See `docs/canvas.md` for clock setup and calibration.
+
 Scenes are a pure function of time and seed, so every frame draws the same state. Four core scenes (marquee, bounce, pong and sync-test) come with a 28-scene catalog that covers galleries, typography and clocks, colour and motion fields, particle effects, arcade games and calibration patterns. The Albums tab can create one of six starter shows (Hello Wall, Sync Check, Colour Study, Type Parade, Arcade Night and Wall Clock), which sets up a matching album and layout in one step.
 
 Albums support layered composition: scenes stack over one shared timeline, a shared palette (aurora, sunset, mono, neon, forest, candy) recolours the wall, and a wall-wide transition (none, wipe, iris or chase) moves between scenes across every bezel at once. Layouts measure slots in pixels or physical units, show, hide or collapse bezels, and rotate individual slots.
 
-The Status tab shows the last report, delivered and rendering revisions, clock offset and quality, viewport, frame rate and problem labels for every slot. Library edits are marked as unpublished until the next deploy. Revoking an instance also clears its canvas state row. See `docs/canvas.md` for setup, NTP advice, calibration and troubleshooting.
+The Status tab shows the last report, delivered and rendering revisions, clock offset and quality, viewport, frame rate and problem labels for every slot. Its summary counts slots reporting inside the same three-poll freshness window used by problem checks, 15 seconds at the default 5-second poll. Library edits are marked as unpublished until the next deploy. Revoking an instance also clears its canvas state row. Identify markers follow slot rotation on the display and in previews. See `docs/canvas.md` for setup, NTP advice, calibration and troubleshooting.
 
 ### Map Art studio
 
@@ -297,7 +297,7 @@ Night mode can be enabled independently and supports:
 - Warmth adjustment.
 - Hiding seconds from clock widgets.
 
-The playback renderer resolves the current active layout from the schedule and provides a consistent result to the display surface.
+The playback renderer resolves the current active layout from the schedule and provides a consistent result to the display surface. Local frame hosts fall back to the host timezone when no Experience timezone is set; hosted displays keep browser-local time unless an Experience timezone is set. The frame directory uses the same display decision as the live screen, so a layout is not reported during a duration cooldown and a timed canvas replacement returns the frame to its own layout when it ends.
 
 ### Weather and location tools
 
@@ -328,7 +328,7 @@ Presets provide reusable widget compositions for quickly starting a layout. Cust
 | Endpoint | Purpose |
 | --- | --- |
 | `GET/POST /api/store` | Read or persist the application/frame document store. |
-| `/api/frames` | Create, list, update, and manage frames. |
+| `/api/frames` | Create, list, update, and manage frames; local responses include output and enrollment metadata. |
 | `/api/layouts` | Create and manage reusable layouts. |
 | `/api/layouts/[id]` | Read, update, or delete a specific layout. |
 | `/api/albums` | Create, list, and manage albums. |
@@ -358,11 +358,14 @@ Presets provide reusable widget compositions for quickly starting a layout. Cust
 | `/api/instances/[id]/status` | Console per-frame dashboard: telemetry, canvas state, conflicts, and recent commands. |
 | `/api/instances/[id]/actions` | Queue and list remote commands for an instance. |
 | `/api/instances/[id]/actions/[commandId]/cancel` | Cancel a queued remote command. |
+| `/api/admin/frame/fleet`, `/api/admin/frame/status` | Local frame dashboard: fleet summary and this-frame telemetry, sync, canvas state, and current output. |
+| `/api/admin/frame/actions`, `/api/admin/frame/actions/[commandId]/cancel` | List, execute, and cancel local frame commands. |
 | `/api/sync/telemetry` | Frame telemetry upload and pending command claim. |
 | `/api/sync/commands/delivery` | Mark dispatched commands as delivered to a frame. |
 | `/api/sync/commands/[commandId]/result` | Store a frame's remote command result. |
 | `/api/sync/conflicts`, `/api/sync/conflicts/[id]/resolve` | List and resolve sync conflicts. |
-| `/api/time` | Server time for clock offset estimation. |
+| `/api/sync/time` | Authenticated frame clock probe with an ingress cap and per-token quota. |
+| `/api/time` | Server time for clock offset estimation, sharing time response and rate-limit logic with `/api/sync/time`. |
 
 Exact request and response contracts are defined in the corresponding route handlers under `app/api`.
 
