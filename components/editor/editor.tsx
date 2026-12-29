@@ -1,13 +1,20 @@
 'use client'
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { mutate as mutateCache } from 'swr'
+import useSWR, { mutate as mutateCache } from 'swr'
 import { Bell, CalendarClock, Frame, GalleryVerticalEnd, Grid2X2, Layers, LayoutTemplate, MonitorPlay, SlidersHorizontal, Sparkles, Type } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, FrameStore, Layout, Widget } from '@/lib/types'
 import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
-import { formatLocalInputValue } from '@/lib/zoned-time'
+import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
+import { clockParts, resolveDisplay } from '@/lib/schedule'
+import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
+import { resolveCanvasPreRoll, resolvePendingCanvasDeployment } from '@/lib/canvas/takeover'
+import { useCanvasOutput } from '@/hooks/use-canvas-output'
+import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
+import { FrameOutputStatus } from './frame-output-status'
+import { fetchFrames, type Frame as DirectoryFrame } from './frame-switcher'
 import { AlbumsPanel } from './albums-panel'
 import { ExperiencesPanel } from './experiences-panel'
 import { SchedulePanel } from './schedule-panel'
@@ -88,11 +95,71 @@ export function Editor({
   clerkEnabled?: boolean
   initialPanel?: 'frames' | null
 }) {
-  const { store, call } = useFrameStore(initialStore, frameId)
+  const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
   const theme = useEditorTheme()
   const { state, dirty } = editor
   const now = useNow()
+  const viewFrameId = frameId ?? 'home'
+  const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
+  const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
+    singleFrame ? '/api/frames' : null,
+    fetchFrames,
+    { refreshInterval: 10_000, revalidateOnFocus: false },
+  )
+  const localDirectoryFrame = directoryFrames?.find((entry) => entry.id === 'home') ?? directoryFrames?.[0] ?? null
+  const localEnrollment = localDirectoryFrame?.enrollment ?? null
+  const localOutput = localDirectoryFrame?.output ?? null
+  const [showLocalEditor, setShowLocalEditor] = useState(false)
+  const frameTimeZone = resolveOptionalTimezone(store.experiences?.settings?.timezone, localCanvas.snapshot?.timezone)
+  const resolvedDisplay = resolveDisplay(store, clockParts(now ?? new Date(), frameTimeZone))
+  const canvasNight = localCanvas.model?.takeover?.deployment.config.nightMode === 'inherit'
+    ? (resolvedDisplay.night ? store.schedule.night : null)
+    : null
+  const syncedNowMs = localCanvas.syncedNow()
+  // The canvas poll can see a deployment or Identify before the directory
+  // does; prefer what the render model says is live right now.
+  const canvasOutput = localOutput ? liveCanvasOutput(localOutput, localCanvas.model, syncedNowMs) : null
+  const localNowMs = now?.getTime() ?? Date.now()
+  const canvasSnapshotKnown = singleFrame && localCanvas.snapshot !== null
+  const snapshotState = localCanvas.snapshot?.state ?? null
+  const futureScheduled = localOutput?.mode === 'scheduled' && Boolean(
+    resolveCanvasPreRoll(snapshotState, syncedNowMs) ||
+    resolvePendingCanvasDeployment(snapshotState, syncedNowMs),
+  )
+  // The directory polls slower than the canvas snapshot, so a mode the render
+  // model no longer confirms is stale. Fall back to the local layout summary
+  // and refresh the directory instead of keeping an old canvas status on screen.
+  const staleDirectoryMode = Boolean(
+    canvasSnapshotKnown &&
+    localOutput &&
+    localOutput.mode !== 'local' &&
+    (
+      (localCanvas.model === null && !futureScheduled) ||
+      ((localOutput.mode === 'canvas' || localOutput.mode === 'identify') && canvasOutput === null)
+    ),
+  )
+  const directoryOutput = staleDirectoryMode && localOutput
+    ? summarizeFrameOutput(store, null, syncedNowMs, localNowMs,
+      localOutput.layoutId ? { localLayoutId: localOutput.layoutId } : undefined)
+    : localOutput
+  const effectiveOutput = canvasOutput ?? directoryOutput
+  const takeoverEffectiveAt = localCanvas.model?.takeover?.deployment.effectiveAt
+  // The directory is polled, so it can still say scheduled after the screen has switched.
+  const scheduledDue = localOutput?.mode === 'scheduled' &&
+    takeoverEffectiveAt !== undefined &&
+    syncedNowMs >= takeoverEffectiveAt
+  const directoryDrift = Boolean(
+    (canvasOutput && localOutput && localOutput.mode !== canvasOutput.mode) ||
+    (staleDirectoryMode && localOutput && localOutput.mode !== 'local'),
+  )
+  // Requiring directory output keeps the status strip, and its way back to the editor, on screen.
+  const liveOutputActive = Boolean(
+    singleFrame &&
+    localCanvas.model &&
+    localOutput &&
+    (canvasOutput !== null || scheduledDue),
+  )
   const weather = useWeather(state.settings)
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
     canManageFrames && initialPanel === 'frames' ? 'frames' : null,
@@ -360,6 +427,7 @@ export function Editor({
       return
     }
     if (previewOpen || isTyping(e.target)) return
+    if (liveOutputActive && !showLocalEditor) return
     const ids = state.selected
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault()
@@ -435,7 +503,19 @@ export function Editor({
   }, [dirty])
 
   useEffect(() => {
+    if (scheduledDue || directoryDrift) void refreshDirectory()
+  }, [scheduledDue, directoryDrift, refreshDirectory])
+
+  useEffect(() => {
+    if (!liveOutputActive) setShowLocalEditor(false)
+  }, [liveOutputActive])
+
+  useEffect(() => {
     if (!previewOpen) return
+    if (liveOutputActive) {
+      setPreviewDecision(null)
+      return
+    }
     setPreviewDecision(null)
     let cancelled = false
     ;(async () => {
@@ -463,7 +543,7 @@ export function Editor({
     return () => {
       cancelled = true
     }
-  }, [previewOpen])
+  }, [previewOpen, liveOutputActive])
 
   const liveData = useMemo(
     () => ({ now, weather, settings: state.settings, slide: activeSlide(layoutAlbum, now) }),
@@ -473,14 +553,14 @@ export function Editor({
     activeDrawer === 'widgets'
       ? 'Widgets'
       : activeDrawer === 'frames'
-        ? 'Frame administration'
+        ? singleFrame ? 'This frame' : 'Frame administration'
         : activeDrawer === 'canvas' ? 'Canvas'
           : activeDrawer === 'properties' ? 'Properties'
             : PANELS.find((panel) => panel.id === activeDrawer)?.label ?? 'Editor panel'
 
   return (
     <LiveDataContext value={liveData}>
-      <NotificationProvider>
+      <NotificationProvider notifications={store.notifications}>
       {store.customFonts.map((family) => (
         <link key={family} rel="stylesheet" href={googleFontHref(family)} precedence="default" />
       ))}
@@ -488,6 +568,8 @@ export function Editor({
         <TopBar
           singleFrame={singleFrame}
           clerkEnabled={clerkEnabled}
+          localNowMs={now?.getTime() ?? Date.now()}
+          canvasNowMs={singleFrame ? localCanvas.syncedNow() : undefined}
           editor={editor}
           isActive={store.activeId === state.layoutId}
           saving={saving}
@@ -506,9 +588,9 @@ export function Editor({
             >
               <Grid2X2 aria-hidden />
             </IconButton>
-            {canManageFrames && (
+            {(canManageFrames || singleFrame) && (
               <IconButton
-                label="Frames"
+                label={singleFrame ? 'This frame' : 'Frames'}
                 active={activeDrawer === 'frames'}
                 aria-expanded={activeDrawer === 'frames'}
                 aria-controls="editor-drawer"
@@ -559,18 +641,47 @@ export function Editor({
 
           <main className="canvas-surface editor-canvas relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <h1 className="sr-only">Lockscreen layout editor</h1>
-            <Canvas
-              editor={editor}
-              weather={weather}
-              now={now}
-              album={layoutAlbum}
-              night={store.schedule.night}
-              nightPreview={nightPreview}
-              overlay={overlay}
-              onOverlayChange={setOverlay}
-              onToggleNight={() => setNightPreview((value) => !value)}
-              onDrop={addItem}
-            />
+            {singleFrame ? (
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
+                <div className="pointer-events-auto max-w-[calc(100%-1rem)]">
+                  <FrameOutputStatus
+                    enrollment={localEnrollment}
+                    output={effectiveOutput}
+                    nowMs={now?.getTime() ?? Date.now()}
+                    canvasNowMs={localCanvas.syncedNow()}
+                    canvasError={localCanvas.error}
+                    loading={localCanvas.loading}
+                    liveOutputActive={liveOutputActive}
+                    editingLocal={showLocalEditor}
+                    onToggleLocalEditor={liveOutputActive ? () => setShowLocalEditor((value) => !value) : undefined}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {liveOutputActive && !showLocalEditor && localCanvas.model ? (
+              <div className="isolate h-full w-full">
+                <CanvasOutputPreview
+                  model={localCanvas.model}
+                  clock={localCanvas.clock}
+                  syncedNow={localCanvas.syncedNow}
+                  night={canvasNight}
+                  frameId={viewFrameId}
+                />
+              </div>
+            ) : (
+              <Canvas
+                editor={editor}
+                weather={weather}
+                now={now}
+                album={layoutAlbum}
+                night={store.schedule.night}
+                nightPreview={nightPreview}
+                overlay={overlay}
+                onOverlayChange={setOverlay}
+                onToggleNight={() => setNightPreview((value) => !value)}
+                onDrop={addItem}
+              />
+            )}
             <EditorDrawer
               id="editor-drawer"
               title={drawerTitle}
@@ -579,7 +690,9 @@ export function Editor({
               config={activeDrawer ? DRAWER_CONFIGS[activeDrawer] : undefined}
               drawerKey={activeDrawer ?? undefined}
             >
-                {canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}
+                {activeDrawer === 'frames' && (canManageFrames || singleFrame) && (
+                  <FrameAdminPanel local={singleFrame} />
+                )}
                 {canManageFrames && !singleFrame && activeDrawer === 'canvas' && <CanvasAdminPanel />}
                 {activeDrawer === 'widgets' && (
                   <LibraryPanel
@@ -642,6 +755,18 @@ export function Editor({
           album={layoutAlbum}
           night={nightPreview ? store.schedule.night : null}
           decision={previewDecision}
+          canvas={liveOutputActive && localCanvas.model ? {
+            model: localCanvas.model,
+            clock: localCanvas.clock,
+            syncedNow: localCanvas.syncedNow,
+            night: canvasNight,
+            frameId: viewFrameId,
+            title: effectiveOutput?.canvasName ? `Canvas ${effectiveOutput.canvasName}` : 'Canvas',
+            detail: [
+              effectiveOutput?.albumName ? `Album ${effectiveOutput.albumName}` : null,
+              effectiveOutput?.marker != null ? `Slot ${effectiveOutput.marker} of ${effectiveOutput.count ?? effectiveOutput.marker}` : null,
+            ].filter(Boolean).join(' · ') || undefined,
+          } : null}
           onClose={() => setPreviewOpen(false)}
         />
       )}

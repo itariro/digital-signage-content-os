@@ -18,8 +18,8 @@ vi.mock('@/components/ui/popover', () => ({
 
 import { fetchFrames, FrameSwitcher } from '@/components/editor/frame-switcher'
 
-function render() {
-  return renderToStaticMarkup(createElement(FrameSwitcher))
+function render(props: { localNowMs?: number; canvasNowMs?: number } = {}) {
+  return renderToStaticMarkup(createElement(FrameSwitcher, props))
 }
 
 const frame = {
@@ -62,6 +62,155 @@ describe('FrameSwitcher frame list', () => {
   it('renders an empty list when /api/frames returns null', () => {
     state.frames = null
     expect(() => render()).not.toThrow()
+  })
+
+  it('renders enrollment and canvas output metadata when present', () => {
+    state.frames = [{
+      ...frame,
+      id: 'inst-1',
+      name: 'Lobby screen',
+      output: {
+        mode: 'canvas',
+        layoutId: 'l1',
+        layoutName: 'Local Layout',
+        albumName: 'Sync Check',
+        canvasId: 'wall-1',
+        canvasName: 'Preview Wall',
+        canvasRevision: 2,
+        slotId: 's1',
+        marker: 2,
+        count: 3,
+        effectiveAt: 1,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+      enrollment: {
+        instanceId: 'inst-1',
+        endpointOrigin: 'https://console.example.com',
+        paired: true,
+        syncEnabled: true,
+        lastSyncAt: new Date().toISOString(),
+        lastError: null,
+        running: false,
+      },
+    }]
+    const html = render()
+    expect(html).toContain('Enrolled as')
+    expect(html).toContain('inst-1')
+    expect(html).toContain('console.example.com')
+    expect(html).not.toContain('https://console.example.com')
+    expect(html).toContain('Screen: canvas Preview Wall, album Sync Check, slot 2 of 3')
+    expect(html).toContain('Local layout is overridden while the canvas is active.')
+  })
+
+  it('shows scheduled marker, count and synced countdown without an override note', () => {
+    const localNow = Date.parse('2026-12-29T12:00:00.000Z')
+    const canvasNow = localNow + 60_000
+    state.frames = [{
+      ...frame,
+      id: 'inst-1',
+      name: 'Lobby screen',
+      output: {
+        mode: 'scheduled',
+        preRoll: false,
+        layoutId: 'l1',
+        layoutName: 'Morning',
+        albumName: 'Sync Check',
+        canvasId: 'wall-1',
+        canvasName: 'Preview Wall',
+        canvasRevision: 2,
+        slotId: 's2',
+        marker: 2,
+        count: 3,
+        effectiveAt: canvasNow + 42_000,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+      enrollment: {
+        instanceId: 'inst-1',
+        endpointOrigin: 'https://console.example.com',
+        paired: true,
+        syncEnabled: true,
+        lastSyncAt: new Date(localNow - 120_000).toISOString(),
+        lastError: null,
+        running: false,
+      },
+    }]
+    const html = render({ localNowMs: localNow, canvasNowMs: canvasNow })
+    expect(html).toContain('Scheduled canvas Preview Wall, album Sync Check, slot 2 of 3 starts in 42s; screen still shows Morning')
+    expect(html).toContain('Synced 2m ago')
+    expect(html).not.toContain('Local layout is overridden')
+  })
+
+  it('shows pre-roll screen wording in the directory', () => {
+    state.frames = [{
+      ...frame,
+      output: {
+        mode: 'scheduled',
+        preRoll: true,
+        layoutId: 'l1',
+        layoutName: 'Morning',
+        albumName: null,
+        canvasId: 'wall-1',
+        canvasName: 'Preview Wall',
+        canvasRevision: 2,
+        slotId: 's2',
+        marker: 2,
+        count: 3,
+        effectiveAt: 1,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+    }]
+    const html = render({ canvasNowMs: 0 })
+    expect(html).toContain('screen shows canvas background, slot 2 of 3')
+  })
+
+  it('selects the configured fallback layout while the output shows the effective layout', () => {
+    state.frames = [{
+      ...frame,
+      layoutId: 'l1',
+      layoutName: 'Morning',
+      layouts: [{ id: 'l1', name: 'Morning' }, { id: 'l2', name: 'Evening' }],
+      output: {
+        mode: 'local',
+        layoutId: 'l2',
+        layoutName: 'Evening',
+        albumName: null,
+        canvasId: null,
+        canvasName: null,
+        canvasRevision: null,
+        slotId: null,
+        marker: null,
+        count: null,
+        effectiveAt: null,
+        releaseAt: null,
+        identifyUntil: null,
+        preRoll: false,
+      },
+    }]
+    const html = render()
+    expect(html).toContain('Screen: local layout Evening')
+    expect(html).toContain('data-slot="select-value" class="flex flex-1 text-left">Morning</span>')
+  })
+
+  it('shows a sync error instead of unpaired status', () => {
+    state.frames = [{
+      ...frame,
+      enrollment: {
+        instanceId: 'inst-1',
+        endpointOrigin: 'https://console.example.com',
+        paired: false,
+        syncEnabled: true,
+        lastSyncAt: null,
+        lastError: 'Sync rejected (401)',
+        running: false,
+      },
+    }]
+    const html = render()
+    expect(html).toContain('Sync rejected (401)')
+    expect(html).not.toContain('Sync not configured')
+    expect(html).toContain('Enrolled as inst-1 at console.example.com')
   })
 })
 

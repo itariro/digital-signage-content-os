@@ -5,9 +5,15 @@ import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import { readStore } from '@/lib/store'
 import type { FrameStore } from '@/lib/types'
-import { resolveDisplay, clockParts } from '@/lib/schedule'
 import { requireHostedOperator } from '@/lib/http-auth'
 import { CANVAS_LIBRARY_ID, isLibraryFrame } from '@/lib/canvas/library'
+import { SYSTEM_CLOCK, syncedCanvasTime } from '@/lib/canvas/clock'
+import { getCanvasClock } from '@/lib/canvas/clock-service'
+import { listCanvasStates } from '@/lib/canvas/state-store'
+import { summarizeFrameOutput } from '@/lib/frame-output'
+import { getDecision } from '@/lib/engine/state'
+import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
+import { remoteEntityId } from '@/lib/sync/ids'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,24 +33,49 @@ function singleFrameViolation(): NextResponse | null {
 
 export async function GET() {
   const frameDocuments = getTables().frameDocuments
-  const documents = await getDb().select().from(frameDocuments)
-    .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
-    .orderBy(desc(frameDocuments.updatedAt))
+  const [documents, canvasRows] = await Promise.all([
+    getDb().select().from(frameDocuments)
+      .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
+      .orderBy(desc(frameDocuments.updatedAt)),
+    listCanvasStates(),
+  ])
   const now = new Date()
+  const clock = process.env.INSTANCE_ID ? getCanvasClock(now.getTime()) : SYSTEM_CLOCK
+  const canvasNowMs = syncedCanvasTime(clock, now.getTime())
+  const canvasById = new Map(canvasRows.map((row) => [row.instanceId, row]))
+  const enrollment = getLocalEnrollmentSummary()
   return NextResponse.json(await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
-    const display = resolveDisplay(store, clockParts(now))
+    const layouts = Array.isArray(store?.layouts) ? store.layouts : []
+    // Top-level layout fields are the configured local fallback that PATCH
+    // edits through activeId. output.* is what is actually on screen.
+    const fallbackLayout = layouts.find((layout) => layout.id === store?.activeId) ?? null
+    let decisionLayoutId: string | undefined
+    try {
+      const { decision } = await getDecision(document.identifier, now, {
+        recordHistory: false,
+        preferActiveDecision: true,
+      })
+      if (decision.layoutId) decisionLayoutId = decision.layoutId
+    } catch (error) {
+      console.error('[frames] Failed to resolve the display decision:', error)
+    }
+    const row = canvasById.get(remoteEntityId(document.identifier))
+    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime(),
+      decisionLayoutId ? { localLayoutId: decisionLayoutId } : undefined)
     return {
       id: document.identifier,
       name: document.name,
-      layoutId: display.layout?.id ?? null,
-      layoutName: display.layout?.name ?? null,
-      layouts: store.layouts.map((layout) => ({ id: layout.id, name: layout.name })),
+      layoutId: fallbackLayout?.id ?? null,
+      layoutName: fallbackLayout?.name ?? null,
+      layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
       resolutionWidth: document.resolutionWidth,
       resolutionHeight: document.resolutionHeight,
       screenWidthMm: document.screenWidthMm,
       screenHeightMm: document.screenHeightMm,
       updatedAt: document.updatedAt,
+      output,
+      ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
   })))
 }

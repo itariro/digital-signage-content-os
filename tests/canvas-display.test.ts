@@ -98,4 +98,15 @@ describe('frame display canvas takeover', () => {
     expect(stage).toContain('NightOverlay')
     expect(stage).toContain('FrameNoticeLayer')
   })
+
+  it('sizes identify content to its stage container so previews do not clip', () => {
+    expect(stage).toContain("containerType: 'size'")
+    expect(overlay).toContain('48cqmin')
+    expect(overlay).toContain('clamp(')
+    expect(overlay).not.toContain('55vmin')
+    expect(overlay).not.toContain('fontSize: 44')
+    expect(overlay).not.toContain('fontSize: 32')
+    expect(overlay).not.toContain('fontSize: 26')
+    expect(overlay).not.toContain('fontSize: 22')
+  })
 })

@@ -36,7 +36,9 @@ describe('frame administration panel', () => {
   })
 
   it('mounts the panel only while the authorized drawer is active and gives it a wide resizable drawer', () => {
-    expect(editorSource).toContain("{canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}")
+    expect(editorSource).toMatch(
+      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel local=\{singleFrame\} \/>/,
+    )
     expect(editorSource).not.toContain('frame-console')
     expect(editorSource).toMatch(/frames: \{ size: 'full', minWidth: 720, maxWidth: '100%', resizable: true \}/)
   })

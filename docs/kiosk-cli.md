@@ -266,6 +266,11 @@ the display keeps running. If `FRAME_ADMIN_HASH` is set but
 `FRAME_ADMIN_SECRET` is missing or invalid, the management surface stays
 read-only and login returns 401. Changing mgmtPort requires restarting the app service; the forwarder reads KIOSK_MGMT_PORT at startup.
 
+The management port also serves the frame's own "This frame" dashboard. It
+shows local telemetry, sync state, canvas state, and recent local commands. It
+does not expose console fleet administration, enrollment codes, conflict
+resolution, or the hosted console command queue.
+
 ### Configuration
 
 ```text

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { execFile as execFileCallback } from 'node:child_process'
 import fs from 'node:fs'
 import type { InstanceAction } from '@/lib/console/telemetry-types'
 import { APP_VERSION } from '@/lib/version'
@@ -25,27 +25,43 @@ type SyncRunResult = string | null | undefined | {
   cursor?: string | null
 }
 
+export type ExecResult = { status: number; stdout: string; stderr: string }
+type ExecFileDep = (cmd: string, args: string[], timeoutMs?: number) => ExecResult | Promise<ExecResult>
+
 export interface RemoteCommandDeps {
   platform?: NodeJS.Platform
-  execFile?: (cmd: string, args: string[], timeoutMs?: number) => { status: number; stdout: string; stderr: string }
+  execFile?: ExecFileDep
   runSync?: () => Promise<SyncRunResult>
   fetchRelease?: typeof fetchLatestRelease
 }
 
 export const REMOTE_ACTION_HELPER = process.env.DSCOS_REMOTE_ACTION_BIN || '/usr/local/bin/dscos-remote-action'
 
-function defaultExecFile(cmd: string, args: string[], timeoutMs = 15_000): { status: number; stdout: string; stderr: string } {
-  try {
-    const stdout = execFileSync(cmd, args, { encoding: 'utf8', timeout: timeoutMs, stdio: ['ignore', 'pipe', 'pipe'] })
-    return { status: 0, stdout: stdout ?? '', stderr: '' }
-  } catch (err: unknown) {
-    const e = err as { status?: number; stdout?: string | Buffer; stderr?: string | Buffer; message?: string }
-    return {
-      status: typeof e.status === 'number' ? e.status : 1,
-      stdout: e.stdout ? String(e.stdout) : '',
-      stderr: e.stderr ? String(e.stderr) : (e.message ?? 'command failed'),
-    }
-  }
+// Async so the frame's display port keeps answering polls and assets while a
+// command (Fetch Logs especially) runs. Injected deps may stay synchronous.
+function defaultExecFile(cmd: string, args: string[], timeoutMs = 15_000): Promise<ExecResult> {
+  return new Promise((resolve) => {
+    execFileCallback(
+      cmd,
+      args,
+      { encoding: 'utf8', timeout: timeoutMs },
+      (err, stdout, stderr) => {
+        if (!err) {
+          resolve({ status: 0, stdout: stdout ?? '', stderr: stderr ?? '' })
+          return
+        }
+        const e = err as NodeJS.ErrnoException & { status?: number; stdout?: string | Buffer; stderr?: string | Buffer }
+        const exitCode = typeof e.status === 'number'
+          ? e.status
+          : typeof e.code === 'number' ? e.code : 1
+        resolve({
+          status: exitCode,
+          stdout: stdout ?? (e.stdout ? String(e.stdout) : ''),
+          stderr: stderr ?? (e.stderr ? String(e.stderr) : (err.message || 'command failed')),
+        })
+      },
+    )
+  })
 }
 
 async function runDatabaseMaintenance(fix: boolean): Promise<{ integrityOk: boolean; detail: string; checkpointed: boolean }> {
@@ -107,13 +123,13 @@ function syncRunOutcome(result: SyncRunResult): RemoteCommandOutcome {
   return { ok: true, summary: 'Sync cycle completed', data: { cursor } }
 }
 
-function privilegedAction(
-  exec: NonNullable<RemoteCommandDeps['execFile']>,
+async function privilegedAction(
+  exec: ExecFileDep,
   label: string,
   args: string[],
-): RemoteCommandOutcome {
+): Promise<RemoteCommandOutcome> {
   const argv = ['-n', REMOTE_ACTION_HELPER, ...args]
-  const r = exec('sudo', argv, 20_000)
+  const r = await exec('sudo', argv, 20_000)
   if (r.status !== 0) {
     return {
       ok: false,
@@ -287,7 +303,7 @@ export async function executeRemoteCommand(
       if (platform !== 'linux') {
         return { ok: false, summary: `Display reload is only supported on Linux frames (running on ${platform})` }
       }
-      const r = exec('pkill', ['-HUP', 'surf'])
+      const r = await exec('pkill', ['-HUP', 'surf'])
       return {
         ok: r.status === 0,
         summary: r.status === 0 ? 'Sent reload signal to kiosk display browser' : 'Could not signal kiosk browser (not running)',
@@ -314,12 +330,12 @@ export async function executeRemoteCommand(
           }, null, 2),
         }
       }
-      const helper = exec('sudo', ['-n', REMOTE_ACTION_HELPER, 'logs', String(lines)], 20_000)
+      const helper = await exec('sudo', ['-n', REMOTE_ACTION_HELPER, 'logs', String(lines)], 20_000)
       // Source checkouts and older frames can lack the helper's logs action.
       // Fall back to reading the journal directly when the service account already can.
       const r = helper.status === 0
         ? helper
-        : exec('journalctl', ['-u', 'dscos', '-n', String(lines), '--no-pager'])
+        : await exec('journalctl', ['-u', 'dscos', '-n', String(lines), '--no-pager'])
       return {
         ok: r.status === 0,
         summary: r.status === 0 ? `Fetched last ${lines} log lines from dscos.service` : 'Failed to read dscos logs',

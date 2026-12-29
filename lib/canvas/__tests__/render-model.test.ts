@@ -83,6 +83,15 @@ describe('canvasRenderModel', () => {
   it('is deterministic', () => {
     expect(canvasRenderModel(state(), 12_345)).toEqual(canvasRenderModel(state(), 12_345))
   })
+
+  it('ignores malformed state and deployments instead of throwing', () => {
+    const badConfig = { ...deployment(), config: null } as unknown as CanvasState
+    const badAlbum = { ...deployment(), album: { id: 'a', name: 'A', scenes: null } } as unknown as CanvasState
+    expect(canvasRenderModel({ v: 1, active: badConfig, pending: null, identify: null } as unknown as CanvasState, 11_000)).toBeNull()
+    expect(canvasRenderModel({ v: 1, active: badAlbum, pending: null, identify: null } as unknown as CanvasState, 11_000)).toBeNull()
+    expect(canvasRenderModel({ v: 1, active: null, pending: null, identify: { until: 20_000 } } as unknown as CanvasState, 11_000)).toBeNull()
+    expect(canvasRenderModel('corrupt' as unknown as CanvasState, 11_000)).toBeNull()
+  })
 })
 
 describe('nextCanvasDeadlineMs', () => {
@@ -104,5 +113,11 @@ describe('nextCanvasDeadlineMs', () => {
     }), 11_000)).toBe(13_000)
     expect(nextCanvasDeadlineMs(state(), 20_000)).toBeNull()
     expect(nextCanvasDeadlineMs(null, 20_000)).toBeNull()
+  })
+
+  it('ignores malformed deadlines', () => {
+    const corrupt = { v: 1, active: { effectiveAt: 12_000, config: {} }, pending: null, identify: null } as unknown as CanvasState
+    expect(nextCanvasDeadlineMs(corrupt, 0)).toBeNull()
+    expect(nextCanvasDeadlineMs('corrupt' as unknown as CanvasState, 0)).toBeNull()
   })
 })

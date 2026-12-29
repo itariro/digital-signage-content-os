@@ -38,12 +38,22 @@ export function IdentifyOverlay({
 
   if (!identify || !visible) return null
 
+  const line = {
+    maxWidth: '100%',
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap' as const,
+  }
+
   return (
-    <div className="pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center gap-5 bg-black/70 text-center">
+    <div
+      className="pointer-events-none absolute inset-0 z-50 flex flex-col items-center justify-center overflow-hidden bg-black/70 text-center"
+      style={{ gap: 'clamp(2px, 1.4cqmin, 20px)', padding: '0 4cqmin' }}
+    >
       <div
         style={{
           fontFamily: fontStack('bebas'),
-          fontSize: '55vmin',
+          fontSize: '48cqmin',
           lineHeight: 0.9,
           color: '#ffffff',
           textShadow: '0 12px 48px rgba(0,0,0,0.55)',
@@ -51,16 +61,16 @@ export function IdentifyOverlay({
       >
         {identify.marker}
       </div>
-      <div style={{ fontFamily: fontStack('grotesk'), fontSize: 44, fontWeight: 600, color: '#e2e8f0' }}>
+      <div style={{ ...line, fontFamily: fontStack('grotesk'), fontSize: 'clamp(10px, 5cqmin, 44px)', fontWeight: 600, color: '#e2e8f0' }}>
         {identify.label ?? identify.frameId ?? frameId} · {identify.frameId ?? frameId}
       </div>
-      <div style={{ fontFamily: fontStack('grotesk'), fontSize: 32, color: '#f8fafc' }}>
+      <div style={{ ...line, fontFamily: fontStack('grotesk'), fontSize: 'clamp(9px, 3.4cqmin, 32px)', color: '#f8fafc' }}>
         {identify.canvasName}
       </div>
-      <div style={{ fontFamily: fontStack('mono'), fontSize: 26, color: '#cbd5e1' }}>
+      <div style={{ ...line, fontFamily: fontStack('mono'), fontSize: 'clamp(8px, 2.8cqmin, 26px)', color: '#cbd5e1' }}>
         {`Frame ${identify.marker} of ${identify.count}`}
       </div>
-      <div style={{ fontFamily: fontStack('mono'), fontSize: 22, color: '#94a3b8' }}>
+      <div style={{ ...line, fontFamily: fontStack('mono'), fontSize: 'clamp(7px, 2.4cqmin, 22px)', color: '#94a3b8' }}>
         {model.slotRect ?? 'No slot rectangle'} · Clock {clock.quality}
       </div>
     </div>

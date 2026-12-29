@@ -5,6 +5,7 @@ import useSWR from 'swr'
 import type { CanvasState, FrameStore } from '@/lib/types'
 import { FRAME_HEIGHT, FRAME_WIDTH } from '@/lib/types'
 import { clockParts, resolveDisplay } from '@/lib/schedule'
+import { resolveOptionalTimezone } from '@/lib/zoned-time'
 import { googleFontHref } from '@/lib/fonts'
 import { SYSTEM_CLOCK, type CanvasClock } from '@/lib/canvas/clock'
 import { canvasRenderModel, nextCanvasDeadlineMs } from '@/lib/canvas/render-model'
@@ -26,6 +27,18 @@ const fetcher = async (url: string) => {
   return res.json()
 }
 
+const canvasFetcher = async (url: string): Promise<CanvasSnapshot> => {
+  const requestedAt = Date.now()
+  const res = await fetch(url, {
+    cache: 'no-store',
+    headers: { 'Cache-Control': 'no-cache' },
+  })
+  if (!res.ok) throw new Error('Request failed')
+  const receivedAt = Date.now()
+  const data = await res.json() as CanvasSnapshot
+  return { ...data, requestedAt, receivedAt }
+}
+
 function subscribeResize(callback: () => void) {
   window.addEventListener('resize', callback)
   return () => window.removeEventListener('resize', callback)
@@ -43,6 +56,10 @@ type CanvasSnapshot = {
   revision: number
   state: CanvasState | null
   clock: CanvasClock
+  frameNow?: number
+  timezone?: string
+  requestedAt?: number
+  receivedAt?: number
   frame?: { screenWidthMm?: number | null; screenHeightMm?: number | null } | null
   frames?: { id: string; screenWidthMm?: number | null; screenHeightMm?: number | null }[] | null
 }
@@ -61,22 +78,29 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
     dedupingInterval: 1_000,
     revalidateOnFocus: false,
   })
-  const now = useNow()
-  const scale = useViewportScale()
-  const decisionLayout = decisionData?.decision?.layoutId ? store.layouts.find((l) => l.id === decisionData.decision?.layoutId) : undefined
-  const resolved = resolveDisplay(store, clockParts(now ?? new Date()))
-  const layout = decisionLayout ?? resolved.layout
-  const night = resolved.night
-  const weather = useWeather(layout?.settings ?? { lat: 0, lon: 0, units: 'metric' })
-
-  const { data: canvasData } = useSWR<CanvasSnapshot>(`/api/canvas/state?frame=${encodeURIComponent(frameId)}`, fetcher, {
+  const { data: canvasData } = useSWR<CanvasSnapshot>(`/api/canvas/state?frame=${encodeURIComponent(frameId)}`, canvasFetcher, {
     refreshInterval: 5_000,
     dedupingInterval: 1_000,
     revalidateOnFocus: false,
     refreshWhenHidden: false,
   })
+  const now = useNow()
+  const scale = useViewportScale()
+  const decisionLayout = decisionData?.decision?.layoutId ? store.layouts.find((l) => l.id === decisionData.decision?.layoutId) : undefined
+  const frameTimeZone = resolveOptionalTimezone(store.experiences?.settings?.timezone, canvasData?.timezone)
+  const resolved = resolveDisplay(store, clockParts(now ?? new Date(), frameTimeZone))
+  const layout = decisionLayout ?? resolved.layout
+  const night = resolved.night
+  const weather = useWeather(layout?.settings ?? { lat: 0, lon: 0, units: 'metric' })
 
-  const syncedClock = useCanvasClock(canvasData?.clock ?? SYSTEM_CLOCK)
+  const frameClock = canvasData?.frameNow !== undefined && canvasData.receivedAt !== undefined
+    ? {
+        frameTimeMs: canvasData.frameNow,
+        receivedAtMs: canvasData.receivedAt,
+        ...(canvasData.requestedAt !== undefined ? { requestedAtMs: canvasData.requestedAt } : {}),
+      }
+    : null
+  const syncedClock = useCanvasClock(canvasData?.clock ?? SYSTEM_CLOCK, frameClock)
   const syncedNow = syncedClock.now
   const canvasFrames = canvasData?.frames?.length
     ? canvasData.frames

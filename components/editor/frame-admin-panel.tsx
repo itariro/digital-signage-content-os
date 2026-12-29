@@ -26,9 +26,17 @@ const SUB_VIEWS: Record<FrameAdminSubView, { title: string; description: string 
   },
 }
 
-export function FrameAdminPanel() {
+export function FrameAdminPanel({ local = false }: { local?: boolean }) {
   const [view, setView] = useState<FrameAdminView>('dashboard')
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null)
+
+  if (local) {
+    return (
+      <div className="@container flex h-full min-h-0 flex-col bg-background text-foreground">
+        <FrameAdminDashboard mode="local" />
+      </div>
+    )
+  }
 
   if (view === 'dashboard') {
     return (
