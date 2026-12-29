@@ -40,6 +40,7 @@ export function CanvasStage({
   night,
   frameId,
   onFps,
+  viewport: viewportProp,
 }: {
   model: CanvasRenderModel
   clock: CanvasClock
@@ -47,8 +48,10 @@ export function CanvasStage({
   night: NightMode | null
   frameId: string
   onFps?: (fpsAvg: number) => void
+  viewport?: { width: number; height: number }
 }) {
-  const viewport = useViewport()
+  const measuredViewport = useViewport()
+  const viewport = viewportProp ?? measuredViewport
   const refsByLayer = useRef(new Map<string, CanvasElementRefs>())
   const layerOpacityRefs = useRef(new Map<string, HTMLDivElement | null>())
   const sceneOpacityRef = useRef<HTMLDivElement | null>(null)
@@ -135,7 +138,13 @@ export function CanvasStage({
 
   if (!takeover) {
     return (
-      <div className="relative h-dvh w-screen overflow-hidden bg-black" data-canvas-frame={frameId}>
+      <div
+        className={viewportProp
+          ? 'relative overflow-hidden bg-black'
+          : 'relative h-dvh w-screen overflow-hidden bg-black'}
+        style={viewportProp ? { width: viewportProp.width, height: viewportProp.height } : undefined}
+        data-canvas-frame={frameId}
+      >
         <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
         {night && <NightOverlay night={night} />}
       </div>
