@@ -8,6 +8,10 @@ import type { FrameStore } from '@/lib/types'
 import { resolveDisplay, clockParts } from '@/lib/schedule'
 import { requireHostedOperator } from '@/lib/http-auth'
 import { CANVAS_LIBRARY_ID, isLibraryFrame } from '@/lib/canvas/library'
+import { listCanvasStates } from '@/lib/canvas/state-store'
+import { summarizeFrameOutput } from '@/lib/frame-output'
+import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
+import { remoteEntityId } from '@/lib/sync/ids'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,13 +31,20 @@ function singleFrameViolation(): NextResponse | null {
 
 export async function GET() {
   const frameDocuments = getTables().frameDocuments
-  const documents = await getDb().select().from(frameDocuments)
-    .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
-    .orderBy(desc(frameDocuments.updatedAt))
+  const [documents, canvasRows] = await Promise.all([
+    getDb().select().from(frameDocuments)
+      .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
+      .orderBy(desc(frameDocuments.updatedAt)),
+    listCanvasStates(),
+  ])
   const now = new Date()
+  const canvasById = new Map(canvasRows.map((row) => [row.instanceId, row]))
+  const enrollment = getLocalEnrollmentSummary()
   return NextResponse.json(await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
     const display = resolveDisplay(store, clockParts(now))
+    const row = canvasById.get(remoteEntityId(document.identifier))
+    const output = summarizeFrameOutput(store, row?.data ?? null, now.getTime())
     return {
       id: document.identifier,
       name: document.name,
@@ -45,6 +56,8 @@ export async function GET() {
       screenWidthMm: document.screenWidthMm,
       screenHeightMm: document.screenHeightMm,
       updatedAt: document.updatedAt,
+      output,
+      ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
   })))
 }

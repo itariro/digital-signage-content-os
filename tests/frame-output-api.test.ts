@@ -1,0 +1,119 @@
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { NextRequest } from 'next/server'
+
+const env = process.env as Record<string, string | undefined>
+
+beforeAll(() => {
+  delete env.FRAME_MODE
+  delete env.DATABASE_URL
+  env.FRAME_DB_PATH = ':memory:'
+  env.FRAME_DATA_DIR = '/tmp/scratchpad/frame-output-api'
+})
+
+afterEach(() => {
+  delete env.INSTANCE_ID
+  delete env.SYNC_ENDPOINT
+  delete env.SYNC_TOKEN
+  delete env.SYNC_ENABLED
+})
+
+async function freshDb() {
+  const { resetSqliteDb } = await import('@/lib/db/sqlite')
+  resetSqliteDb()
+  const { resetStoreCache } = await import('@/lib/store')
+  resetStoreCache()
+  const { runMigrations } = await import('@/lib/db/migrate')
+  await runMigrations()
+}
+
+const baseStore = {
+  activeId: 'layout-1',
+  layouts: [{
+    id: 'layout-1',
+    name: 'Local Layout',
+    createdAt: '2026-12-29T00:00:00.000Z',
+    updatedAt: '2026-12-29T00:00:00.000Z',
+    widgets: [],
+    settings: {
+      resolution: '1080x1920', background: '', dim: 0, locationName: '', lat: 0, lon: 0,
+      units: 'metric', snap: true, gridSize: 20, albumId: null,
+    },
+  }],
+  albums: [],
+  presets: [],
+  customFonts: [],
+  schedule: { enabled: false, rules: [], night: { enabled: false, start: '22:00', end: '06:00', brightness: 50, warmth: 0, hideSeconds: false } },
+  experiences: { enabled: false, rules: [], settings: { schoolHolidays: [] } },
+}
+
+async function seed() {
+  const { getDb } = await import('@/lib/db')
+  const { getTables } = await import('@/lib/db/tables')
+  const { nanoid } = await import('nanoid')
+  const db = getDb()
+  const t = getTables()
+  const now = new Date()
+  await db.insert(t.frameDocuments).values({
+    id: nanoid(10), identifier: 'home', name: 'Home frame', data: baseStore,
+    createdAt: now, updatedAt: now, revision: 4, resolutionWidth: 1080, resolutionHeight: 1920,
+  })
+}
+
+describe('GET /api/frames output metadata', () => {
+  it('adds canvas output and local enrollment without leaking secrets', async () => {
+    await freshDb()
+    await seed()
+    env.INSTANCE_ID = 'inst-local'
+    env.SYNC_ENDPOINT = 'https://console.example.com/sync?token=hidden'
+    env.SYNC_TOKEN = 'device-secret-token'
+    const { putCanvasState } = await import('@/lib/canvas/state-store')
+    await putCanvasState('inst-local', {
+      v: 1,
+      active: {
+        canvasId: 'wall-1', name: 'Preview Wall', revision: 2, effectiveAt: 1, releaseAt: null, slotId: 's1',
+        config: {
+          arrangement: 'row', gap: 0, align: 'center',
+          slots: [{ id: 's1', frameId: 'inst-local', offset: { x: 0, y: 0 }, scale: 1 }],
+          background: '#000000', markers: 'identify', notifications: 'suppress',
+          nightMode: 'inherit', maxFps: 30, bezelMode: 'show', unitMode: 'pixels',
+        },
+        album: { id: 'a1', name: 'Wall Album', scenes: [], order: 'sequence', crossfadeMs: 400 },
+      },
+      pending: null,
+      identify: null,
+    })
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    const home = body.find((frame: { id: string }) => frame.id === 'home')
+    expect(home.output).toMatchObject({
+      mode: 'canvas',
+      canvasId: 'wall-1',
+      canvasName: 'Preview Wall',
+      albumName: 'Wall Album',
+      marker: 1,
+      count: 1,
+    })
+    expect(home.enrollment).toEqual({
+      instanceId: 'inst-local',
+      endpointOrigin: 'https://console.example.com',
+      paired: true,
+      syncEnabled: true,
+      lastSyncAt: null,
+      lastError: null,
+      running: false,
+    })
+    expect(JSON.stringify(body)).not.toContain('device-secret-token')
+    expect(JSON.stringify(body)).not.toContain('hidden')
+  })
+
+  it('keeps console frame responses free of local enrollment metadata', async () => {
+    await freshDb()
+    await seed()
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    expect(body[0].output.mode).toBe('local')
+    expect(body[0].enrollment).toBeUndefined()
+  })
+})
