@@ -76,16 +76,19 @@ function FrameCard({
   selected,
   history,
   onSelect,
+  local,
 }: {
   frame: FleetFrameSummary
   selected: boolean
   history?: MetricHistory
+  local?: boolean
   onSelect: (id: string) => void
 }) {
   const connection = CONNECTION_STATE[frame.connectionState]
+  const name = local ? 'This frame' : frame.name
   const summary = [
     selected ? 'Selected' : null,
-    `${frame.name} (${frame.id})`,
+    `${name} (${frame.id})`,
     connection.label,
     `CPU ${formatPercent(frame.cpuUsagePct)}`,
     `RAM ${formatPercent(frame.memoryUsagePct)}`,
@@ -110,7 +113,7 @@ function FrameCard({
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-[13px] font-semibold leading-tight text-foreground">{frame.name}</p>
+          <p className="truncate text-[13px] font-semibold leading-tight text-foreground">{name}</p>
           <p className="mt-0.5 truncate font-mono text-[11px] leading-tight text-muted-foreground">{frame.id}</p>
         </div>
         <StatusBadge tone={connection.tone} dot>
@@ -152,12 +155,14 @@ export function FrameFleetSidebar({
   samples,
   onSelect,
   onOpenView,
+  mode = 'console',
 }: {
   state: FleetState
   selectedId: string | null
   samples: Record<string, MetricHistory>
   onSelect: (id: string) => void
-  onOpenView: (view: FrameAdminSubView) => void
+  onOpenView?: (view: FrameAdminSubView) => void
+  mode?: 'console' | 'local'
 }) {
   const [filter, setFilter] = useState<FilterId>('all')
   const frames = useMemo(() => (state.status === 'loaded' ? state.frames : []), [state])
@@ -179,52 +184,56 @@ export function FrameFleetSidebar({
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-baseline gap-1.5">
             <h2 className="truncate text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-              Enrolled Frames
+              {mode === 'local' ? 'This frame' : 'Enrolled Frames'}
             </h2>
-            <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
-              {state.status === 'loaded' ? `(${state.frames.length})` : '(\u2014)'}
-            </span>
+            {mode === 'console' ? (
+              <span className="text-[11px] font-medium tabular-nums text-muted-foreground">
+                {state.status === 'loaded' ? `(${state.frames.length})` : '(\u2014)'}
+              </span>
+            ) : null}
           </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger
-              render={(triggerProps) => (
-                <Button
-                  {...triggerProps}
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="Frame administration tools"
-                  className="-mr-1.5 text-muted-foreground hover:text-foreground"
-                >
-                  <MoreHorizontal className="size-4" aria-hidden />
-                </Button>
-              )}
-            />
-            <DropdownMenuContent align="end" className="w-56">
-              <div className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                Administration
-              </div>
-              <DropdownMenuItem onClick={() => onOpenView('frames')}>
-                <KeyRound className="size-3.5" aria-hidden />
-                Enrollment &amp; codes
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onOpenView('conflicts')}>
-                <GitMerge className="size-3.5" aria-hidden />
-                All conflicts
-              </DropdownMenuItem>
-              <DropdownMenuItem onClick={() => onOpenView('audit')}>
-                <History className="size-3.5" aria-hidden />
-                Activity log
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <div className="px-1.5 py-1 text-[10px] leading-snug text-muted-foreground">
-                Enrollment codes, conflict review, and the audit trail.
-              </div>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {mode === 'console' && onOpenView ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={(triggerProps) => (
+                  <Button
+                    {...triggerProps}
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Frame administration tools"
+                    className="-mr-1.5 text-muted-foreground hover:text-foreground"
+                  >
+                    <MoreHorizontal className="size-4" aria-hidden />
+                  </Button>
+                )}
+              />
+              <DropdownMenuContent align="end" className="w-56">
+                <div className="px-1.5 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                  Administration
+                </div>
+                <DropdownMenuItem onClick={() => onOpenView('frames')}>
+                  <KeyRound className="size-3.5" aria-hidden />
+                  Enrollment &amp; codes
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onOpenView('conflicts')}>
+                  <GitMerge className="size-3.5" aria-hidden />
+                  All conflicts
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => onOpenView('audit')}>
+                  <History className="size-3.5" aria-hidden />
+                  Activity log
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <div className="px-1.5 py-1 text-[10px] leading-snug text-muted-foreground">
+                  Enrollment codes, conflict review, and the audit trail.
+                </div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
         </div>
 
-        {state.status === 'loaded' ? (
+        {mode === 'console' && state.status === 'loaded' ? (
           <>
             <div
               role="group"
@@ -272,7 +281,9 @@ export function FrameFleetSidebar({
           <p className="px-3 py-4 text-[11px] text-muted-foreground">Enrolled frames are unavailable right now.</p>
         ) : frames.length === 0 ? (
           <p className="px-3 py-4 text-[11px] text-muted-foreground">
-            No enrolled frames yet. Use the administration tools to issue an enrollment code.
+            {mode === 'local'
+              ? 'This frame is not reporting yet.'
+              : 'No enrolled frames yet. Use the administration tools to issue an enrollment code.'}
           </p>
         ) : visibleFrames.length === 0 ? (
           <div className="px-3 py-4">
@@ -296,6 +307,7 @@ export function FrameFleetSidebar({
                   selected={frame.id === selectedId}
                   history={samples[frame.id]}
                   onSelect={onSelect}
+                  local={mode === 'local'}
                 />
               </li>
             ))}

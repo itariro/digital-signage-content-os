@@ -10,11 +10,13 @@ export function FrameDashboardHeader({
   frame,
   telemetry,
   backControl,
+  mode = 'console',
 }: {
   instance: InstanceDashboardData['instance']
   frame: InstanceDashboardData['frame']
   telemetry: InstanceDashboardData['telemetry']
   backControl?: ReactNode
+  mode?: 'console' | 'local'
 }) {
   const connection = CONNECTION_STATE[instance.connectionState] ?? CONNECTION_STATE.never_seen
 
@@ -25,7 +27,7 @@ export function FrameDashboardHeader({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="truncate text-lg font-semibold tracking-tight text-foreground">
-              {frame?.name ?? instance.id}
+              {mode === 'local' ? 'This frame' : frame?.name ?? instance.id}
             </h2>
             <StatusBadge tone={connection.tone} dot>
               {connection.label}

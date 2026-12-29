@@ -55,13 +55,16 @@ export function isFleetList(value: unknown): value is { frames: FleetFrameSummar
   return isRecord(value) && Array.isArray(value.frames) && value.frames.every(isFleetFrame)
 }
 
-export function useFleetFrames(pollMs = 30_000) {
+export function useFleetFrames(pollMs = 30_000, endpoint = '/api/instances/fleet') {
   const [state, setState] = useState<FleetState>({ status: 'loading' })
   const abortRef = useRef<AbortController | null>(null)
 
   const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const res = await fetch('/api/instances/fleet', { cache: 'no-store', credentials: 'same-origin', signal })
+      const init: RequestInit = { cache: 'no-store', credentials: 'same-origin', signal }
+      const res = endpoint === '/api/instances/fleet'
+        ? await fetch('/api/instances/fleet', init)
+        : await fetch(endpoint, init)
       if (res.status === 401 || res.status === 403) {
         setState({ status: 'unauthorized' })
         return
@@ -84,7 +87,7 @@ export function useFleetFrames(pollMs = 30_000) {
       if ((err as Error).name === 'AbortError') return
       setState({ status: 'error', message: 'Request error: could not load enrolled frames.' })
     }
-  }, [])
+  }, [endpoint])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -96,7 +99,7 @@ export function useFleetFrames(pollMs = 30_000) {
       clearInterval(interval)
       if (abortRef.current === controller) abortRef.current = null
     }
-  }, [load, pollMs])
+  }, [load, pollMs, endpoint])
 
   const retry = useCallback(() => {
     setState({ status: 'loading' })

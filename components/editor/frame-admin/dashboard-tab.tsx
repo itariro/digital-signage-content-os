@@ -58,11 +58,22 @@ export function DashboardTab({
   instanceId,
   onBack,
   onResolveConflicts,
+  mode = 'console',
 }: {
   instanceId: string
   onBack?: () => void
   onResolveConflicts?: () => void
+  mode?: 'console' | 'local'
 }) {
+  const local = mode === 'local'
+  const statusUrl = local ? '/api/admin/frame/status' : `/api/instances/${instanceId}/status`
+  const actionsUrl = local ? '/api/admin/frame/actions' : `/api/instances/${instanceId}/actions`
+  const cancelUrl = useCallback(
+    (commandId: string) => local
+      ? `/api/admin/frame/actions/${encodeURIComponent(commandId)}/cancel`
+      : `/api/instances/${instanceId}/actions/${encodeURIComponent(commandId)}/cancel`,
+    [local, instanceId],
+  )
   const [state, setState] = useState<DashboardState>({ status: 'loading' })
   const [history, setHistory] = useState<MetricHistory>(emptyMetricHistory)
   const [dispatch, setDispatch] = useState<DispatchState>({})
@@ -85,7 +96,7 @@ export function DashboardTab({
   const load = useCallback(
     async (signal: AbortSignal) => {
       try {
-        const res = await fetch(`/api/instances/${instanceId}/status`, {
+        const res = await fetch(statusUrl, {
           signal,
           cache: 'no-store',
           credentials: 'same-origin',
@@ -131,7 +142,7 @@ export function DashboardTab({
         return undefined
       }
     },
-    [instanceId],
+    [statusUrl],
   )
 
   useEffect(() => {
@@ -176,7 +187,7 @@ export function DashboardTab({
       setCmdError(null)
       setDispatch((current) => ({ ...current, [action]: 'sending' }))
       try {
-        const res = await fetch(`/api/instances/${instanceId}/actions`, {
+        const res = await fetch(actionsUrl, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'same-origin',
@@ -191,9 +202,15 @@ export function DashboardTab({
           return
         }
         setDispatch((current) => ({ ...current, [action]: 'done' }))
-        toast.success(`${ACTION_LABELS[action]} queued`, {
-          description: 'The frame will run it on its next command pickup.',
-        })
+        if (local) {
+          toast.success(`${ACTION_LABELS[action]} started on this frame`, {
+            description: 'It runs locally in this management UI.',
+          })
+        } else {
+          toast.success(`${ACTION_LABELS[action]} queued`, {
+            description: 'The frame will run it on its next command pickup.',
+          })
+        }
         pollNowRef.current()
       } catch {
         setCmdError('Request error: could not reach the command endpoint.')
@@ -201,17 +218,14 @@ export function DashboardTab({
         toast.error(`${ACTION_LABELS[action]} could not be queued`, { description: 'Network error.' })
       }
     },
-    [instanceId],
+    [actionsUrl, local],
   )
 
   const cancelCommand = useCallback(
     async (commandId: string) => {
       setCancellingId(commandId)
       try {
-        const res = await fetch(
-          `/api/instances/${instanceId}/actions/${encodeURIComponent(commandId)}/cancel`,
-          { method: 'POST', credentials: 'same-origin' },
-        )
+        const res = await fetch(cancelUrl(commandId), { method: 'POST', credentials: 'same-origin' })
         if (res.status === 401 || res.status === 403) {
           setState({ status: 'unauthorized' })
           return
@@ -230,7 +244,7 @@ export function DashboardTab({
         setCancellingId(null)
       }
     },
-    [instanceId],
+    [cancelUrl],
   )
 
   const backControl = onBack ? (
@@ -306,6 +320,7 @@ export function DashboardTab({
           frame={frame}
           telemetry={telemetry}
           backControl={backControl}
+          mode={mode}
         />
 
         {cmdError ? (
@@ -317,7 +332,7 @@ export function DashboardTab({
         <SyncIssueBanner
           telemetry={telemetry}
           conflictCount={conflictCount}
-          onResolveConflicts={onResolveConflicts}
+          onResolveConflicts={local ? undefined : onResolveConflicts}
           onClearErrors={() => void dispatchAction('clear_sync_errors')}
           clearingErrors={dispatch.clear_sync_errors === 'sending' || activeActions.has('clear_sync_errors')}
         />

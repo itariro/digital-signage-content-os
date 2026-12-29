@@ -77,12 +77,17 @@ export function FrameAdminDashboard({
   onOpenView,
   selectedId: selectedIdProp,
   onSelectFrame,
+  mode = 'console',
 }: {
-  onOpenView: (view: FrameAdminSubView) => void
+  onOpenView?: (view: FrameAdminSubView) => void
   selectedId?: string | null
   onSelectFrame?: (id: string | null) => void
+  mode?: 'console' | 'local'
 }) {
-  const { state, retry } = useFleetFrames()
+  const { state, retry } = useFleetFrames(
+    30_000,
+    mode === 'local' ? '/api/admin/frame/fleet' : '/api/instances/fleet',
+  )
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null)
   const [samples, setSamples] = useState<Record<string, MetricHistory>>({})
   const sampleStampsRef = useRef<Record<string, string>>({})
@@ -143,6 +148,7 @@ export function FrameAdminDashboard({
         samples={samples}
         onSelect={(id) => selectFrame(id)}
         onOpenView={onOpenView}
+        mode={mode}
       />
       <div className="min-h-0 flex-1 bg-background lg:overflow-y-auto lg:overscroll-contain">
         {state.status === 'loading' ? (
@@ -152,12 +158,17 @@ export function FrameAdminDashboard({
         ) : state.status === 'error' ? (
           <FleetProblem message={state.message} onRetry={retry} />
         ) : frames.length === 0 ? (
-          <NoFrames onOpenView={onOpenView} />
+          mode === 'local' ? (
+            <FleetProblem message="This frame is not reporting yet." onRetry={retry} />
+          ) : (
+            <NoFrames onOpenView={(view) => onOpenView?.(view)} />
+          )
         ) : selectedId ? (
           <DashboardTab
             key={selectedId}
             instanceId={selectedId}
-            onResolveConflicts={() => onOpenView('conflicts')}
+            mode={mode}
+            onResolveConflicts={mode === 'local' ? undefined : onOpenView ? () => onOpenView('conflicts') : undefined}
           />
         ) : (
           <DashboardLoading />
