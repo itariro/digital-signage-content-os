@@ -1,6 +1,13 @@
 import { clockParts, DEFAULT_SCHEDULE, resolveDisplay } from '@/lib/schedule'
-import type { Album, CanvasDeployment, CanvasState, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
+import type { Album, CanvasDeployment, CanvasState, Experiences, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
 import { sanitizeCanvasState } from '@/lib/canvas/state-validation'
+import type { CanvasRenderModel } from '@/lib/canvas/render-model'
+import { buildContext } from '@/lib/engine/context'
+import { evaluateRules } from '@/lib/engine/evaluator'
+import { scoreCandidates } from '@/lib/engine/scoring'
+import { selectWinner } from '@/lib/engine/selector'
+import type { HistorySummary } from '@/lib/engine/types'
+import { resolveTimezone } from '@/lib/zoned-time'
 
 export type FrameOutputMode = 'local' | 'scheduled' | 'canvas' | 'identify'
 
@@ -32,6 +39,55 @@ export type LocalFrameEnrollmentSummary = {
 }
 
 export type FrameOutputStore = Pick<FrameStore, 'activeId' | 'layouts' | 'albums' | 'schedule'>
+  & Partial<Pick<FrameStore, 'experiences'>>
+
+const EMPTY_HISTORY: HistorySummary = { recent: [], seenLayouts: new Set(), latestLayoutId: null }
+
+function normalizeExperiences(raw: unknown): Experiences | null {
+  if (!raw || typeof raw !== 'object') return null
+  const value = raw as Partial<Experiences>
+  if (value.enabled !== true || !Array.isArray(value.rules)) return null
+  const rules = value.rules.filter((rule): rule is Experiences['rules'][number] =>
+    !!rule && typeof rule === 'object' &&
+    typeof rule.id === 'string' &&
+    !!rule.then && typeof rule.then === 'object' &&
+    typeof rule.then.layoutId === 'string' &&
+    rule.when !== undefined && rule.when !== null && typeof rule.when === 'object')
+  if (rules.length === 0) return null
+  const settings = value.settings && typeof value.settings === 'object'
+    ? value.settings
+    : { schoolHolidays: [] }
+  return {
+    enabled: true,
+    rules,
+    settings: {
+      schoolHolidays: Array.isArray(settings.schoolHolidays) ? settings.schoolHolidays : [],
+      ...(typeof settings.timezone === 'string' ? { timezone: settings.timezone } : {}),
+    },
+  }
+}
+
+function experienceLayout(
+  layouts: Layout[],
+  nowMs: number,
+  experiences: Experiences,
+): Layout | null {
+  try {
+    const context = buildContext({ experiences } as FrameStore, new Date(nowMs))
+    const layoutIds = new Set(layouts.map((layout) => layout.id))
+    const evaluated = evaluateRules(experiences.rules.filter((rule) => layoutIds.has(rule.then.layoutId)), context)
+    if (evaluated.length === 0) return null
+    const winner = selectWinner(scoreCandidates(evaluated, EMPTY_HISTORY, '', nowMs))
+    return winner ? layouts.find((layout) => layout.id === winner.layoutId) ?? null : null
+  } catch {
+    return null
+  }
+}
+
+function rawTimezone(store: { experiences?: { settings?: { timezone?: unknown } } } | null | undefined): string | undefined {
+  const timezone = store?.experiences?.settings?.timezone
+  return typeof timezone === 'string' && timezone.trim() ? resolveTimezone(timezone) : undefined
+}
 
 function normalizeSchedule(value: unknown): FrameSchedule {
   if (!value || typeof value !== 'object') return DEFAULT_SCHEDULE
@@ -54,11 +110,17 @@ function localSelection(store: FrameOutputStore, nowMs: number): { layout: Layou
   const raw = store as Partial<FrameOutputStore> | null | undefined
   const layouts = Array.isArray(raw?.layouts) ? raw.layouts : []
   const albums = Array.isArray(raw?.albums) ? raw.albums : []
+  const timezone = rawTimezone(raw)
   const resolved = resolveDisplay(
     { activeId: raw?.activeId ?? null, layouts, schedule: normalizeSchedule(raw?.schedule) },
-    clockParts(new Date(nowMs)),
+    clockParts(new Date(nowMs), timezone),
   )
-  const layout = resolved.layout ?? null
+  let layout = resolved.layout ?? null
+  const experiences = normalizeExperiences(raw?.experiences)
+  if (experiences) {
+    const experience = experienceLayout(layouts, nowMs, experiences)
+    if (experience) layout = experience
+  }
   const album = layout?.settings?.albumId
     ? albums.find((entry) => entry.id === layout.settings.albumId) ?? null
     : null
@@ -113,9 +175,10 @@ export function summarizeFrameOutput(
   store: FrameOutputStore,
   canvasData: CanvasState | null | undefined,
   nowMs = Date.now(),
+  localNowMs = nowMs,
 ): FrameOutputSummary {
   const canvas = sanitizeCanvasState(canvasData)
-  const { layout, album } = localSelection(store, nowMs)
+  const { layout, album } = localSelection(store, localNowMs)
   if (!canvas) return baseSummary('local', layout, album?.name ?? null)
 
   const liveCandidate = canvas.pending && nowMs >= canvas.pending.effectiveAt ? canvas.pending : canvas.active
@@ -153,4 +216,57 @@ export function summarizeFrameOutput(
   if (live) return deploymentSummary(live, layout, 'canvas')
   if (scheduled) return { ...deploymentSummary(scheduled, layout, 'scheduled'), preRoll: Boolean(preRoll) }
   return baseSummary('local', layout, album?.name ?? null)
+}
+
+/**
+ * Canvas output that is live on the display right now according to the canvas
+ * render model, independent of the slower directory poll. Returns null before
+ * a deployment's effective time (pre-roll) and for expired identify requests.
+ */
+export function liveCanvasOutput(
+  directoryOutput: FrameOutputSummary,
+  model: CanvasRenderModel | null | undefined,
+  canvasNowMs: number,
+): FrameOutputSummary | null {
+  if (!model) return null
+  const deployment = model.takeover?.deployment ?? null
+  const liveTakeover = deployment &&
+    canvasNowMs >= deployment.effectiveAt &&
+    (deployment.releaseAt === null || canvasNowMs < deployment.releaseAt)
+    ? deployment
+    : null
+  const identify = model.identify && model.identify.until > canvasNowMs ? model.identify : null
+
+  if (identify) {
+    return {
+      ...directoryOutput,
+      mode: 'identify',
+      albumName: liveTakeover?.album?.name ?? directoryOutput.albumName ?? null,
+      canvasId: liveTakeover?.canvasId ?? directoryOutput.canvasId ?? null,
+      canvasName: identify.canvasName ?? liveTakeover?.name ?? directoryOutput.canvasName ?? null,
+      canvasRevision: liveTakeover?.revision ?? directoryOutput.canvasRevision ?? null,
+      slotId: liveTakeover?.slotId ?? directoryOutput.slotId ?? null,
+      marker: identify.marker,
+      count: identify.count ?? directoryOutput.count ?? null,
+      identifyUntil: identify.until,
+    }
+  }
+  if (!liveTakeover) return null
+
+  const slots = Array.isArray(liveTakeover.config?.slots) ? liveTakeover.config.slots : []
+  const slotIndex = slots.findIndex((slot) => slot?.id === liveTakeover.slotId)
+  return {
+    ...directoryOutput,
+    mode: 'canvas',
+    albumName: liveTakeover.album?.name ?? directoryOutput.albumName ?? null,
+    canvasId: liveTakeover.canvasId ?? directoryOutput.canvasId ?? null,
+    canvasName: liveTakeover.name ?? directoryOutput.canvasName ?? null,
+    canvasRevision: liveTakeover.revision ?? directoryOutput.canvasRevision ?? null,
+    slotId: liveTakeover.slotId ?? directoryOutput.slotId ?? null,
+    marker: slotIndex >= 0 ? slotIndex + 1 : directoryOutput.marker,
+    count: slots.length > 0 ? slots.length : directoryOutput.count,
+    effectiveAt: liveTakeover.effectiveAt ?? directoryOutput.effectiveAt ?? null,
+    releaseAt: liveTakeover.releaseAt ?? directoryOutput.releaseAt ?? null,
+    preRoll: false,
+  }
 }

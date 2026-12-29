@@ -83,6 +83,27 @@ export async function listInstanceCommands(instanceId: string, limit = 25): Prom
   return rows.map(mapCommandRow)
 }
 
+/** Latest completed command for one action, independent of the display history limit. */
+export async function latestCompletedInstanceCommand(
+  instanceId: string,
+  action: InstanceAction,
+): Promise<InstanceCommandRecord | null> {
+  const db = getDb()
+  const c = getTables().instanceCommands
+  const [row] = await db
+    .select()
+    .from(c)
+    .where(and(
+      eq(c.instanceId, instanceId),
+      eq(c.action, action),
+      eq(c.status, 'completed'),
+      isNotNull(c.result),
+    ))
+    .orderBy(desc(c.createdAt))
+    .limit(1)
+  return row ? mapCommandRow(row) : null
+}
+
 function claimableRows(
   c: ReturnType<typeof getTables>['instanceCommands'],
   instanceId: string,

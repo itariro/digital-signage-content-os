@@ -125,6 +125,8 @@ describe('GET /api/canvas/state', () => {
       revision: 0,
       state: null,
       clock: { offsetMs: 0, uncertaintyMs: 0, quality: 'poor', source: 'system', sampledAt: null },
+      frameNow: expect.any(Number),
+      timezone: expect.any(String),
       frame: null,
       frames: [],
     })

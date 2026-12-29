@@ -48,7 +48,7 @@ const baseStore = {
   experiences: { enabled: false, rules: [], settings: { schoolHolidays: [] } },
 }
 
-async function seed() {
+async function seed(data: unknown = baseStore) {
   const { getDb } = await import('@/lib/db')
   const { getTables } = await import('@/lib/db/tables')
   const { nanoid } = await import('nanoid')
@@ -56,7 +56,7 @@ async function seed() {
   const t = getTables()
   const now = new Date()
   await db.insert(t.frameDocuments).values({
-    id: nanoid(10), identifier: 'home', name: 'Home frame', data: baseStore,
+    id: nanoid(10), identifier: 'home', name: 'Home frame', data,
     createdAt: now, updatedAt: now, revision: 4, resolutionWidth: 1080, resolutionHeight: 1920,
   })
 }
@@ -136,6 +136,47 @@ describe('GET /api/frames output metadata', () => {
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body[0].output).toMatchObject({ mode: 'local', layoutId: 'layout-1' })
+  })
+
+  it('resolves the local schedule with local wall time, not the console clock offset', async () => {
+    const now = new Date()
+    const localMinutes = now.getHours() * 60 + now.getMinutes()
+    const pad = (value: number) => String(value).padStart(2, '0')
+    const clock = (minutes: number) => {
+      const wrapped = ((minutes % 1440) + 1440) % 1440
+      return `${pad(Math.floor(wrapped / 60))}:${pad(wrapped % 60)}`
+    }
+    const scheduledStore = {
+      ...baseStore,
+      layouts: [
+        ...baseStore.layouts,
+        { ...baseStore.layouts[0], id: 'layout-2', name: 'Scheduled Layout' },
+      ],
+      schedule: {
+        enabled: true,
+        rules: [{
+          id: 's1',
+          layoutId: 'layout-2',
+          start: clock(localMinutes - 60),
+          end: clock(localMinutes + 60),
+          days: [0, 1, 2, 3, 4, 5, 6],
+        }],
+        night: { enabled: false, start: '22:00', end: '06:00', brightness: 50, warmth: 0, hideSeconds: false },
+      },
+    }
+    await freshDb()
+    await seed(scheduledStore)
+    env.INSTANCE_ID = 'inst-local'
+    const { recordClockSample } = await import('@/lib/canvas/clock-service')
+    recordClockSample({ at: Date.now(), rttMs: 10, offsetMs: 6 * 60 * 60_000 })
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    expect(body[0].output).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Scheduled Layout',
+    })
   })
 
   it('uses the console clock offset for canvas timing', async () => {

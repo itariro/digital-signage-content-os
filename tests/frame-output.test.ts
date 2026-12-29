@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { summarizeFrameOutput } from '@/lib/frame-output'
+import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
+import type { CanvasRenderModel } from '@/lib/canvas/render-model'
 import { defaultSlideshow } from '@/lib/albums'
 import type { CanvasDeployment, CanvasState, FrameStore } from '@/lib/types'
 
@@ -203,5 +204,133 @@ describe('summarizeFrameOutput', () => {
     expect(summarizeFrameOutput(store(), state({
       identify: { until: 1_000, canvasName: 'Preview Wall', frameId: 'frame-b', label: null, marker: 2, count: 2 },
     }), 2_000).mode).toBe('local')
+  })
+
+  it('prefers an active Experience layout over the base schedule layout', () => {
+    const s = store()
+    s.layouts.push({
+      ...s.layouts[0],
+      id: 'layout-2',
+      name: 'Experience Layout',
+      settings: { ...s.layouts[0].settings, albumId: 'album-1' },
+    })
+    s.experiences = {
+      enabled: true,
+      rules: [{
+        id: 'rule-1',
+        name: 'Always',
+        enabled: true,
+        priority: 10,
+        when: { days: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] },
+        then: { layoutId: 'layout-2', state: 'action', score: 0, durationMs: 0 },
+      }],
+      settings: { schoolHolidays: [], timezone: 'UTC' },
+    }
+    expect(summarizeFrameOutput(s, null, Date.parse('2026-01-01T12:00:00Z'))).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Experience Layout',
+      albumName: 'Wall Album',
+    })
+  })
+
+  it('falls back to the schedule layout when stored Experiences are malformed', () => {
+    const s = store()
+    s.experiences = {
+      enabled: true,
+      rules: [{ id: 'broken', name: 'Broken', enabled: true, priority: 1, when: {} }],
+      settings: { schoolHolidays: [], timezone: 'UTC' },
+    } as unknown as FrameStore['experiences']
+    expect(summarizeFrameOutput(s, null, 2_000)).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-1',
+      layoutName: 'Local Layout',
+    })
+  })
+
+  it('resolves local schedule and night rules with local wall time, not canvas time', () => {
+    const s = store()
+    s.layouts.push({
+      ...s.layouts[0],
+      id: 'layout-2',
+      name: 'Scheduled Layout',
+    })
+    s.schedule = {
+      enabled: true,
+      rules: [{
+        id: 'schedule-1',
+        layoutId: 'layout-2',
+        start: '09:00',
+        end: '11:00',
+        days: [4],
+      }],
+      night: { enabled: false, start: '22:00', end: '06:00', brightness: 50, warmth: 0, hideSeconds: false },
+    }
+    s.experiences = { enabled: false, rules: [], settings: { schoolHolidays: [], timezone: 'UTC' } }
+    const localNow = Date.parse('2026-01-01T10:00:00Z')
+    const canvasNow = localNow + 2 * 60 * 60_000
+    expect(summarizeFrameOutput(s, null, canvasNow, localNow)).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Scheduled Layout',
+    })
+    expect(summarizeFrameOutput(
+      s,
+      state({ active: deployment({ effectiveAt: localNow + 30 * 60_000 }) }),
+      canvasNow,
+      localNow,
+    )).toMatchObject({
+      mode: 'canvas',
+      layoutId: 'layout-2',
+      layoutName: 'Scheduled Layout',
+      canvasName: 'Preview Wall',
+    })
+  })
+})
+
+describe('liveCanvasOutput', () => {
+  const directoryOutput = () => summarizeFrameOutput(store(), null, 2_000)
+
+  it('reports a live takeover only after its effective time and before release', () => {
+    const model = (releaseAt: number | null = null) => ({
+      identify: null,
+      takeover: { deployment: deployment({ releaseAt }) },
+    }) as unknown as CanvasRenderModel
+
+    expect(liveCanvasOutput(directoryOutput(), model(), 500)).toBeNull()
+    expect(liveCanvasOutput(directoryOutput(), model(), 2_000)).toMatchObject({
+      mode: 'canvas',
+      canvasId: 'canvas-1',
+      canvasName: 'Preview Wall',
+      albumName: 'Wall Album',
+      marker: 2,
+      count: 2,
+      slotId: 'slot-2',
+    })
+    expect(liveCanvasOutput(directoryOutput(), model(1_500), 2_000)).toBeNull()
+  })
+
+  it('reports an unexpired identify immediately and drops it at expiry', () => {
+    const model = {
+      identify: {
+        until: 5_000,
+        canvasName: 'Preview Wall',
+        frameId: 'frame-b',
+        label: null,
+        marker: 1,
+        count: 2,
+      },
+      takeover: null,
+    } as unknown as CanvasRenderModel
+
+    expect(liveCanvasOutput(directoryOutput(), model, 4_999)).toMatchObject({
+      mode: 'identify',
+      canvasName: 'Preview Wall',
+      layoutName: 'Local Layout',
+      marker: 1,
+      count: 2,
+      identifyUntil: 5_000,
+    })
+    expect(liveCanvasOutput(directoryOutput(), model, 5_000)).toBeNull()
   })
 })

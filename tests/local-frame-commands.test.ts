@@ -17,6 +17,10 @@ beforeAll(() => {
 
 beforeEach(async () => {
   env.INSTANCE_ID = 'local-1'
+  delete env.FRAME_ADMIN_HASH
+  delete env.FRAME_ADMIN_SECRET
+  delete env.ALLOW_INSECURE_LOCAL_WRITES
+  delete env.KIOSK_MGMT_PORT
   const { resetSqliteDb } = await import('@/lib/db/sqlite')
   resetSqliteDb()
   const { runMigrations } = await import('@/lib/db/migrate')
@@ -25,6 +29,10 @@ beforeEach(async () => {
 
 afterEach(() => {
   delete env.INSTANCE_ID
+  delete env.FRAME_ADMIN_HASH
+  delete env.FRAME_ADMIN_SECRET
+  delete env.ALLOW_INSECURE_LOCAL_WRITES
+  delete env.KIOSK_MGMT_PORT
   run.outcome = { ok: true, summary: 'done' }
 })
 
@@ -70,6 +78,7 @@ describe('local frame commands', () => {
   })
 
   it('validates and queues local action responses on the route', async () => {
+    env.ALLOW_INSECURE_LOCAL_WRITES = '1'
     const { POST } = await import('@/app/api/admin/frame/actions/route')
     const res = await POST(new NextRequest('http://frame:8808/api/admin/frame/actions', {
       method: 'POST',
@@ -79,5 +88,61 @@ describe('local frame commands', () => {
     expect(res.status).toBe(202)
     const body = await res.json()
     expect(body.command).toMatchObject({ instanceId: 'local-1', action: 'sync_now', status: 'pending' })
+  })
+
+  it('returns 404 for action routes when INSTANCE_ID is unset', async () => {
+    delete env.INSTANCE_ID
+    const { POST } = await import('@/app/api/admin/frame/actions/route')
+    const { POST: cancel } = await import('@/app/api/admin/frame/actions/[commandId]/cancel/route')
+    const req = () => new NextRequest('http://frame:8808/api/admin/frame/actions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'sync_now' }),
+    })
+    expect((await POST(req())).status).toBe(404)
+    expect((await cancel(req(), { params: Promise.resolve({ commandId: 'missing' }) })).status).toBe(404)
+  })
+
+  it('requires a configured admin session for action and cancel routes without local bypass', async () => {
+    const { hashAdminPassword, signAdminSession } = await import('@/lib/frame-admin')
+    const { POST } = await import('@/app/api/admin/frame/actions/route')
+    const { POST: cancel } = await import('@/app/api/admin/frame/actions/[commandId]/cancel/route')
+    const actionRequest = (cookie?: string) => new NextRequest('http://frame:8808/api/admin/frame/actions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+      body: JSON.stringify({ action: 'sync_now' }),
+    })
+
+    // No admin configured and no bypass (test env) is still denied.
+    const unconfigured = await POST(actionRequest())
+    expect(unconfigured.status).toBe(401)
+    expect((await unconfigured.json()).error).toBe('admin_password_not_configured')
+
+    // A hash without a usable secret stays read-only, matching the port gate.
+    env.FRAME_ADMIN_HASH = hashAdminPassword('secret-pass')
+    env.FRAME_ADMIN_SECRET = 'too-short'
+    const misconfigured = await POST(actionRequest())
+    expect(misconfigured.status).toBe(401)
+    expect((await misconfigured.json()).error).toBe('admin_password_not_configured')
+
+    env.FRAME_ADMIN_SECRET = 'a'.repeat(32)
+    const denied = await POST(actionRequest())
+    expect(denied.status).toBe(401)
+    expect((await denied.json()).error).toBe('unauthorized')
+
+    const cancelDenied = await cancel(actionRequest(), { params: Promise.resolve({ commandId: 'missing' }) })
+    expect(cancelDenied.status).toBe(401)
+
+    const token = await signAdminSession(env.FRAME_ADMIN_SECRET)
+    const allowed = await POST(actionRequest(`dscos_admin=${token}`))
+    expect(allowed.status).toBe(202)
+
+    const cancelAllowed = await cancel(actionRequest(`dscos_admin=${token}`), {
+      params: Promise.resolve({ commandId: 'missing' }),
+    })
+    expect(cancelAllowed.status).toBe(404)
   })
 })

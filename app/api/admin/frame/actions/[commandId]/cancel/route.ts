@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { requireLocalFrame } from '@/lib/local-frame/http'
+import { requireLocalFrameAdmin } from '@/lib/local-frame/http'
 import { cancelLocalFrameCommand } from '@/lib/local-frame/commands'
 
 export const dynamic = 'force-dynamic'
 
 export async function POST(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ commandId: string }> },
 ) {
-  const denied = requireLocalFrame()
+  const denied = await requireLocalFrameAdmin(request)
   if (denied) return denied
   const { commandId } = await params
   const status = await cancelLocalFrameCommand(commandId)

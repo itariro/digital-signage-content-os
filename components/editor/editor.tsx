@@ -7,8 +7,9 @@ import { toast, Toaster } from 'sonner'
 import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, FrameStore, Layout, Widget } from '@/lib/types'
 import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
-import { formatLocalInputValue } from '@/lib/zoned-time'
+import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
 import { clockParts, resolveDisplay } from '@/lib/schedule'
+import { liveCanvasOutput } from '@/lib/frame-output'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
 import { FrameOutputStatus } from './frame-output-status'
@@ -109,21 +110,32 @@ export function Editor({
   const localEnrollment = localDirectoryFrame?.enrollment ?? null
   const localOutput = localDirectoryFrame?.output ?? null
   const [showLocalEditor, setShowLocalEditor] = useState(false)
-  const resolvedDisplay = resolveDisplay(store, clockParts(now ?? new Date()))
+  const frameTimeZone = resolveOptionalTimezone(store.experiences?.settings?.timezone, localCanvas.snapshot?.timezone)
+  const resolvedDisplay = resolveDisplay(store, clockParts(now ?? new Date(), frameTimeZone))
   const canvasNight = localCanvas.model?.takeover?.deployment.config.nightMode === 'inherit'
     ? (resolvedDisplay.night ? store.schedule.night : null)
     : null
+  const syncedNowMs = localCanvas.syncedNow()
+  // The canvas poll can see a deployment or Identify before the directory
+  // does; prefer what the render model says is live right now.
+  const canvasOutput = localOutput ? liveCanvasOutput(localOutput, localCanvas.model, syncedNowMs) : null
+  const effectiveOutput = canvasOutput ?? localOutput
   const takeoverEffectiveAt = localCanvas.model?.takeover?.deployment.effectiveAt
   // The directory is polled, so it can still say scheduled after the screen has switched.
   const scheduledDue = localOutput?.mode === 'scheduled' &&
     takeoverEffectiveAt !== undefined &&
-    localCanvas.syncedNow() >= takeoverEffectiveAt
+    syncedNowMs >= takeoverEffectiveAt
+  const directoryDrift = Boolean(
+    canvasOutput &&
+    localOutput &&
+    localOutput.mode !== canvasOutput.mode,
+  )
   // Requiring directory output keeps the status strip, and its way back to the editor, on screen.
   const liveOutputActive = Boolean(
     singleFrame &&
     localCanvas.model &&
     localOutput &&
-    (localOutput.mode === 'canvas' || localOutput.mode === 'identify' || scheduledDue),
+    (canvasOutput !== null || localOutput.mode === 'canvas' || localOutput.mode === 'identify' || scheduledDue),
   )
   const weather = useWeather(state.settings)
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
@@ -468,8 +480,8 @@ export function Editor({
   }, [dirty])
 
   useEffect(() => {
-    if (scheduledDue) void refreshDirectory()
-  }, [scheduledDue, refreshDirectory])
+    if (scheduledDue || directoryDrift) void refreshDirectory()
+  }, [scheduledDue, directoryDrift, refreshDirectory])
 
   useEffect(() => {
     if (!liveOutputActive) setShowLocalEditor(false)
@@ -525,7 +537,7 @@ export function Editor({
 
   return (
     <LiveDataContext value={liveData}>
-      <NotificationProvider>
+      <NotificationProvider notifications={store.notifications}>
       {store.customFonts.map((family) => (
         <link key={family} rel="stylesheet" href={googleFontHref(family)} precedence="default" />
       ))}
@@ -611,7 +623,7 @@ export function Editor({
                 <div className="pointer-events-auto max-w-[calc(100%-1rem)]">
                   <FrameOutputStatus
                     enrollment={localEnrollment}
-                    output={localOutput}
+                    output={effectiveOutput}
                     nowMs={now?.getTime() ?? Date.now()}
                     canvasNowMs={localCanvas.syncedNow()}
                     canvasError={localCanvas.error}
@@ -726,10 +738,10 @@ export function Editor({
             syncedNow: localCanvas.syncedNow,
             night: canvasNight,
             frameId: viewFrameId,
-            title: localOutput?.canvasName ? `Canvas ${localOutput.canvasName}` : 'Canvas',
+            title: effectiveOutput?.canvasName ? `Canvas ${effectiveOutput.canvasName}` : 'Canvas',
             detail: [
-              localOutput?.albumName ? `Album ${localOutput.albumName}` : null,
-              localOutput?.marker != null ? `Slot ${localOutput.marker} of ${localOutput.count ?? localOutput.marker}` : null,
+              effectiveOutput?.albumName ? `Album ${effectiveOutput.albumName}` : null,
+              effectiveOutput?.marker != null ? `Slot ${effectiveOutput.marker} of ${effectiveOutput.count ?? effectiveOutput.marker}` : null,
             ].filter(Boolean).join(' · ') || undefined,
           } : null}
           onClose={() => setPreviewOpen(false)}

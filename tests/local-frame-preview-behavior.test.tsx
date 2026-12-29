@@ -8,11 +8,18 @@ import { createWidget } from '@/lib/widgets'
 import type { FrameOutputSummary } from '@/lib/frame-output'
 import type { FrameStore } from '@/lib/types'
 
-const canvas = vi.hoisted(() => ({ now: 1_000, localNow: 1_700_000_000_000, effectiveAt: 500, save: vi.fn() }))
+const canvas = vi.hoisted(() => ({
+  now: 1_000,
+  localNow: 1_700_000_000_000,
+  effectiveAt: 500,
+  save: vi.fn(),
+  model: null as unknown,
+}))
 
 vi.mock('@/hooks/use-canvas-output', () => ({
   useCanvasOutput: () => ({
-    model: { identify: null, takeover: { deployment: { effectiveAt: canvas.effectiveAt, config: {} } } },
+    model: canvas.model,
+    snapshot: { timezone: 'UTC' },
     clock: {},
     syncedNow: () => canvas.now,
     loading: false,
@@ -30,14 +37,22 @@ vi.mock('@/components/editor/canvas', () => ({
     <div data-testid="local-editor">{editor.state.widgets.length}</div>
   ),
 }))
+const previewProps = vi.hoisted(() => ({ night: null as unknown, title: null as unknown }))
+const notificationProps = vi.hoisted(() => ({ notifications: null as unknown }))
 vi.mock('@/components/frame/canvas/canvas-output-preview', () => ({
-  CanvasOutputPreview: () => <div data-testid="live-preview" />,
+  CanvasOutputPreview: (props: { night?: unknown }) => {
+    previewProps.night = props.night ?? null
+    return <div data-testid="live-preview" />
+  },
 }))
 vi.mock('@/components/editor/top-bar', () => ({ TopBar: () => null, ThemeToggle: () => null }))
 vi.mock('@/components/editor/inspector', () => ({ Inspector: () => null }))
 vi.mock('@/components/editor/editor-drawer', () => ({ EditorDrawer: () => null }))
 vi.mock('@/components/notifications/notification-provider', () => ({
-  NotificationProvider: ({ children }: { children: React.ReactNode }) => children,
+  NotificationProvider: ({ children, notifications }: { children: React.ReactNode; notifications?: unknown }) => {
+    notificationProps.notifications = notifications ?? null
+    return children
+  },
 }))
 vi.mock('sonner', () => ({ Toaster: () => null, toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }))
 
@@ -49,12 +64,32 @@ const store = {
     widgets: [createWidget('clock-digital', { x: 500, y: 500 })],
     settings: { albumId: null, lat: 0, lon: 0, units: 'metric' },
   }],
-  schedule: { enabled: false, rules: [], night: {} },
+  schedule: {
+    enabled: false,
+    rules: [],
+    night: { enabled: true, start: '22:00', end: '06:00', brightness: 40, warmth: 20, hideSeconds: false },
+  },
   albums: [],
   presets: [],
   customFonts: [],
   experiences: {},
 } as unknown as FrameStore
+
+function takeoverModel(overrides: { effectiveAt?: number; releaseAt?: number | null; config?: Record<string, unknown> } = {}) {
+  const deployment: Record<string, unknown> = {
+    releaseAt: overrides.releaseAt === undefined ? null : overrides.releaseAt,
+    config: overrides.config ?? {},
+  }
+  if (overrides.effectiveAt === undefined) {
+    Object.defineProperty(deployment, 'effectiveAt', {
+      enumerable: true,
+      get: () => canvas.effectiveAt,
+    })
+  } else {
+    deployment.effectiveAt = overrides.effectiveAt
+  }
+  return { identify: null, takeover: { deployment } }
+}
 
 function output(mode: FrameOutputSummary['mode']) {
   return { mode, canvasName: 'Wall', layoutName: 'Morning', albumName: null, marker: null, count: null, effectiveAt: 500 }
@@ -88,8 +123,13 @@ beforeEach(() => {
   canvas.now = 1_000
   canvas.localNow = 1_700_000_000_000
   canvas.effectiveAt = 500
+  canvas.model = takeoverModel()
   canvas.save.mockReset()
   canvas.save.mockResolvedValue({ store })
+  previewProps.night = null
+  notificationProps.notifications = null
+  store.experiences = {} as FrameStore['experiences']
+  delete store.notifications
 })
 
 afterEach(() => {
@@ -160,6 +200,67 @@ describe('local editor under live canvas output', () => {
     renderEditor()
     await screen.findByText(/Canvas Wall starts in 42s; screen still shows Morning/)
     expect(screen.getByText(/Synced 2m ago/)).toBeTruthy()
+  })
+
+  it('shows a live takeover from the canvas poll before the directory catches up', async () => {
+    const fetchMock = directory('local')
+    renderEditor()
+    await screen.findByTestId('live-preview')
+
+    expect(await screen.findByText('Screen: canvas Wall')).toBeTruthy()
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('shows an active Identify before the directory reports it and hides it when it expires', async () => {
+    directory('local')
+    canvas.model = {
+      identify: { until: 5_000, canvasName: 'Wall', frameId: 'home', label: null, marker: 2, count: 2 },
+      takeover: null,
+    }
+    canvas.now = 4_999
+    const view = renderEditor()
+    await screen.findByTestId('live-preview')
+    expect(screen.getByText('Identifying canvas Wall, slot 2 of 2')).toBeTruthy()
+
+    canvas.now = 5_000
+    view.rerender()
+    expect(screen.queryByTestId('live-preview')).toBeNull()
+    expect(screen.getByTestId('local-editor')).toBeTruthy()
+  })
+
+  it('passes active notifications into the preview provider', async () => {
+    const notifications = [{
+      id: 'notice-1',
+      title: 'Fire drill',
+      variant: 'warning' as const,
+      durationMs: 60_000,
+      createdAt: new Date().toISOString(),
+    }]
+    store.notifications = notifications
+    directory('canvas')
+    renderEditor()
+    await screen.findByTestId('live-preview')
+    expect(notificationProps.notifications).toEqual(notifications)
+  })
+
+  it('resolves inherited canvas night mode in the frame timezone', async () => {
+    canvas.localNow = Date.UTC(2026, 0, 1, 13, 0, 0)
+    canvas.model = takeoverModel({ config: { nightMode: 'inherit' } })
+    directory('canvas')
+
+    store.experiences = { enabled: false, rules: [], settings: { schoolHolidays: [], timezone: 'UTC' } } as FrameStore['experiences']
+    const utcView = renderEditor()
+    await screen.findByTestId('live-preview')
+    expect(previewProps.night).toBeNull()
+    utcView.rerender()
+
+    cleanup()
+    canvas.localNow = Date.UTC(2026, 0, 1, 13, 0, 0)
+    store.experiences = { enabled: false, rules: [], settings: { schoolHolidays: [], timezone: 'Asia/Tokyo' } } as FrameStore['experiences']
+    directory('canvas')
+    renderEditor()
+    await screen.findByTestId('live-preview')
+    expect(previewProps.night).toEqual(store.schedule.night)
   })
 
   it('ignores editing shortcuts while the live preview hides the editor', async () => {

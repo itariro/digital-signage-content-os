@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import { SYSTEM_CLOCK, type CanvasClock } from '@/lib/canvas/clock'
-import { useCanvasClock, type SyncedClock } from '@/components/frame/canvas/use-canvas-clock'
+import { useCanvasClock, type FrameClockSample, type SyncedClock } from '@/components/frame/canvas/use-canvas-clock'
 
 afterEach(() => {
   cleanup()
@@ -19,8 +19,8 @@ function clock(offsetMs: number): CanvasClock {
   }
 }
 
-function Probe({ value }: { value: CanvasClock }) {
-  const synced = useCanvasClock(value)
+function Probe({ value, frameClock }: { value: CanvasClock; frameClock?: FrameClockSample | null }) {
+  const synced = useCanvasClock(value, frameClock)
   latest = synced
   return <span data-testid="now">{synced.now()}</span>
 }
@@ -53,5 +53,24 @@ describe('useCanvasClock', () => {
       vi.advanceTimersByTime(6_000)
     })
     expect(latest!.now()).toBe(Date.now() + 10)
+  })
+
+  it('moves the browser clock to the frame host before applying the console offset', () => {
+    vi.setSystemTime(new Date(1_000_000))
+    const frameClock = { frameTimeMs: 950_000, receivedAtMs: 1_000_000 }
+    const view = render(<Probe value={clock(5_000)} frameClock={frameClock} />)
+    // Browser clock: 1,000,000. Frame host: -50,000. Console: +5,000.
+    expect(Number(view.getByTestId('now').textContent)).toBe(955_000)
+  })
+
+  it('corrects a frame clock sample that arrives after the system clock render', () => {
+    vi.setSystemTime(new Date(1_000_000))
+    const view = render(<Probe value={SYSTEM_CLOCK} />)
+    expect(Number(view.getByTestId('now').textContent)).toBe(1_000_000)
+
+    const frameClock = { frameTimeMs: 2_000_000, receivedAtMs: 1_000_000 }
+    view.rerender(<Probe value={clock(5_000)} frameClock={frameClock} />)
+    // Browser clock: 1,000,000. Frame host: +1,000,000. Console: +5,000.
+    expect(Number(view.getByTestId('now').textContent)).toBe(2_005_000)
   })
 })

@@ -20,7 +20,9 @@ export async function GET(request: Request) {
     getCanvasState(entityId),
     getDb().select().from(getTables().frameDocuments),
   ])
-  const clock = process.env.INSTANCE_ID ? getCanvasClock() : SYSTEM_CLOCK
+  const frameNow = Date.now()
+  const clock = process.env.INSTANCE_ID ? getCanvasClock(frameNow) : SYSTEM_CLOCK
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const frames = frameRows.map((frame) => ({
     id: frame.identifier,
     screenWidthMm: frame.screenWidthMm ?? null,
@@ -32,6 +34,8 @@ export async function GET(request: Request) {
       revision: row?.revision ?? 0,
       state: row?.data ?? null,
       clock,
+      frameNow,
+      timezone,
       frame: frame ? { id: frame.identifier, screenWidthMm: frame.screenWidthMm ?? null, screenHeightMm: frame.screenHeightMm ?? null } : null,
       frames,
     },

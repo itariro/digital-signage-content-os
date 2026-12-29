@@ -13,17 +13,21 @@ export type CanvasSnapshot = {
   revision: number
   state: CanvasState | null
   clock: CanvasClock
+  frameNow?: number
+  timezone?: string
+  receivedAt?: number
   frame?: { id?: string; screenWidthMm?: number | null; screenHeightMm?: number | null } | null
   frames?: { id: string; screenWidthMm?: number | null; screenHeightMm?: number | null }[] | null
 }
 
-const fetcher = async (url: string) => {
+const fetcher = async (url: string): Promise<CanvasSnapshot> => {
   const response = await fetch(url, {
     cache: 'no-store',
     headers: { 'Cache-Control': 'no-cache' },
   })
   if (!response.ok) throw new Error('Request failed')
-  return response.json()
+  const data = await response.json() as CanvasSnapshot
+  return { ...data, receivedAt: Date.now() }
 }
 
 export function useCanvasOutput(frameId: string, enabled = true) {
@@ -36,7 +40,10 @@ export function useCanvasOutput(frameId: string, enabled = true) {
       revalidateOnFocus: false,
     },
   )
-  const syncedClock = useCanvasClock(data?.clock ?? SYSTEM_CLOCK)
+  const frameClock = data?.frameNow !== undefined && data.receivedAt !== undefined
+    ? { frameTimeMs: data.frameNow, receivedAtMs: data.receivedAt }
+    : null
+  const syncedClock = useCanvasClock(data?.clock ?? SYSTEM_CLOCK, frameClock)
   const syncedNow = syncedClock.now
   const frames = data?.frames?.length
     ? data.frames

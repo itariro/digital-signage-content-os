@@ -47,6 +47,18 @@ export function resolveTimezone(timezone?: string): string {
   }
 }
 
+/**
+ * Resolves an explicit (store) timezone or a frame-host fallback. Returns
+ * undefined when neither is available so callers keep browser-local behavior.
+ */
+export function resolveOptionalTimezone(
+  timezone?: string | null,
+  fallback?: string | null,
+): string | undefined {
+  const value = (timezone && timezone.trim()) || (fallback && fallback.trim())
+  return value ? resolveTimezone(value) : undefined
+}
+
 /** Formats a Date as a `datetime-local` value in the browser's local zone. */
 export function formatLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0')

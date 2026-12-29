@@ -47,7 +47,7 @@ export async function GET() {
     const store = document.data as FrameStore
     const layouts = Array.isArray(store?.layouts) ? store.layouts : []
     const row = canvasById.get(remoteEntityId(document.identifier))
-    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs)
+    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime())
     return {
       id: document.identifier,
       name: document.name,

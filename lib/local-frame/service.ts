@@ -2,10 +2,13 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import { getCanvasState } from '@/lib/canvas/state-store'
+import { getDisplayReport } from '@/lib/canvas/reporter'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { computeUsagePct, type FleetFrameSummary, type InstanceCommandRecord, type InstanceDashboardData, type InstanceTelemetryPayload } from '@/lib/console/telemetry-types'
-import { listInstanceCommands, recoverStaleCommands } from '@/lib/console/commands-service'
+import { latestCompletedInstanceCommand, listInstanceCommands, recoverStaleCommands } from '@/lib/console/commands-service'
 import { collectFrameTelemetry } from '@/lib/kiosk/telemetry'
+import { isUpdateAvailableFor } from '@/lib/kiosk/updates'
+import { APP_VERSION } from '@/lib/version'
 import { conflictCount } from '@/lib/sync/queue'
 import { remoteEntityId } from '@/lib/sync/ids'
 import { localFrameId } from './id'
@@ -24,28 +27,39 @@ async function localFrameRow() {
   return row ?? null
 }
 
-function latestUpdateCheck(commands: InstanceCommandRecord[]): { updateAvailable?: boolean; latestVersion?: string } {
-  const completed = commands.find((command) =>
-    command.action === 'app_update_check' &&
-    command.status === 'completed' &&
-    command.result?.data,
-  )
-  if (!completed || !completed.result?.data) return {}
-  const data = completed.result.data
+function latestUpdateCheck(
+  command: InstanceCommandRecord | null,
+  installed: { appVersion?: string | null; installerVersion?: string | null },
+): { updateAvailable?: boolean; latestVersion?: string } {
+  const data = command?.result?.data
+  if (!data) return {}
+  const latestVersion = typeof data.latestVersion === 'string' && data.latestVersion.trim()
+    ? data.latestVersion
+    : undefined
+  if (latestVersion) {
+    const currentApp = installed.appVersion || APP_VERSION
+    const currentInstaller = installed.installerVersion && installed.installerVersion !== 'unknown'
+      ? installed.installerVersion
+      : currentApp
+    return {
+      updateAvailable: isUpdateAvailableFor(currentApp, currentInstaller, latestVersion),
+      latestVersion,
+    }
+  }
   return {
     updateAvailable: typeof data.updateAvailable === 'boolean' ? data.updateAvailable : undefined,
-    latestVersion: typeof data.latestVersion === 'string' ? data.latestVersion : undefined,
+    latestVersion: undefined,
   }
 }
 
 export async function buildLocalFleetSummary(): Promise<FleetFrameSummary> {
   const instanceId = localFrameId()
-  const [telemetry, frame, commands] = await Promise.all([
+  const [telemetry, frame, updateCommand] = await Promise.all([
     collectFrameTelemetry(),
     localFrameRow(),
-    listInstanceCommands(instanceId, 25),
+    latestCompletedInstanceCommand(instanceId, 'app_update_check'),
   ])
-  const update = latestUpdateCheck(commands)
+  const update = latestUpdateCheck(updateCommand, telemetry)
   const now = new Date().toISOString()
   return {
     id: instanceId,
@@ -71,15 +85,17 @@ export async function buildLocalFleetSummary(): Promise<FleetFrameSummary> {
 export async function buildLocalDashboard(): Promise<InstanceDashboardData> {
   const instanceId = localFrameId()
   await recoverStaleCommands(instanceId)
-  const [telemetry, frame, canvas, conflicts, commands, enrollment] = await Promise.all([
+  const [telemetry, frame, canvas, conflicts, commands, enrollment, updateCommand] = await Promise.all([
     collectFrameTelemetry(),
     localFrameRow(),
     getCanvasState(remoteEntityId('home')),
     conflictCount(),
     listInstanceCommands(instanceId, 25),
     Promise.resolve(getLocalEnrollmentSummary()),
+    latestCompletedInstanceCommand(instanceId, 'app_update_check'),
   ])
-  const update = latestUpdateCheck(commands)
+  const update = latestUpdateCheck(updateCommand, telemetry)
+  const displayReport = getDisplayReport(remoteEntityId('home'))
   const now = new Date().toISOString()
   const telemetryPayload: InstanceTelemetryPayload = {
     ...telemetry,
@@ -114,14 +130,14 @@ export async function buildLocalDashboard(): Promise<InstanceDashboardData> {
       reportedAt: telemetryPayload.reportedAt ?? now,
       updatedAt: now,
     },
-    canvas: canvas
+    canvas: canvas || displayReport
       ? {
-          revision: canvas.revision,
-          reportedRevision: canvas.reportedRevision ?? null,
-          viewportW: canvas.viewportW ?? null,
-          viewportH: canvas.viewportH ?? null,
-          fpsAvg: canvas.fpsAvg ?? null,
-          reportedAt: toIso(canvas.reportedAt),
+          revision: canvas?.revision ?? 0,
+          reportedRevision: displayReport?.appliedRevision ?? canvas?.reportedRevision ?? null,
+          viewportW: displayReport?.viewportW ?? canvas?.viewportW ?? null,
+          viewportH: displayReport?.viewportH ?? canvas?.viewportH ?? null,
+          fpsAvg: displayReport?.fpsAvg ?? canvas?.fpsAvg ?? null,
+          reportedAt: toIso(canvas?.reportedAt),
         }
       : null,
     openConflictsCount: conflicts,

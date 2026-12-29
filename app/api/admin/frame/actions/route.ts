@@ -1,21 +1,29 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { listInstanceCommands } from '@/lib/console/commands-service'
 import { commandActionSchema } from '@/lib/console/telemetry-types'
-import { requireLocalFrame } from '@/lib/local-frame/http'
+import {
+  localRequestHasAdmin,
+  redactCommandLogs,
+  requireLocalFrame,
+  requireLocalFrameAdmin,
+} from '@/lib/local-frame/http'
 import { localFrameId } from '@/lib/local-frame/id'
 import { executeLocalFrameCommand, queueLocalFrameCommand } from '@/lib/local-frame/commands'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET() {
+export async function GET(request?: Request) {
   const denied = requireLocalFrame()
   if (denied) return denied
   const commands = await listInstanceCommands(localFrameId(), 30)
-  return NextResponse.json({ commands }, { headers: { 'Cache-Control': 'no-store' } })
+  const visible = request && await localRequestHasAdmin(request.headers)
+    ? commands
+    : redactCommandLogs(commands)
+  return NextResponse.json({ commands: visible }, { headers: { 'Cache-Control': 'no-store' } })
 }
 
 export async function POST(request: NextRequest) {
-  const denied = requireLocalFrame()
+  const denied = await requireLocalFrameAdmin(request)
   if (denied) return denied
   const parsed = commandActionSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) {
