@@ -12,7 +12,7 @@ const panelSources = Object.fromEntries(
   ]),
 )
 const shellSources = Object.fromEntries(
-  ['editor', 'top-bar', 'canvas', 'frame-switcher', 'preview-overlay'].map((name) => [
+  ['editor', 'editor-drawer', 'top-bar', 'canvas', 'frame-switcher', 'preview-overlay'].map((name) => [
     name,
     readFileSync(path.join(root, `components/editor/${name}.tsx`), 'utf8'),
   ]),
@@ -28,6 +28,9 @@ const adminSources = {
   frames: readFileSync(path.join(root, 'components/editor/frame-admin/frames-tab.tsx'), 'utf8'),
   conflicts: readFileSync(path.join(root, 'components/editor/frame-admin/conflicts-tab.tsx'), 'utf8'),
   audit: readFileSync(path.join(root, 'components/editor/frame-admin/audit-tab.tsx'), 'utf8'),
+  consolePanel: readFileSync(path.join(root, 'components/editor/frame-admin/console-panel.tsx'), 'utf8'),
+  recentCommands: readFileSync(path.join(root, 'components/editor/frame-admin/recent-commands.tsx'), 'utf8'),
+  dashboard: readFileSync(path.join(root, 'components/editor/frame-admin/dashboard-tab.tsx'), 'utf8'),
 }
 
 describe('editor visual system', () => {
@@ -84,10 +87,11 @@ describe('editor visual system', () => {
   })
 
   it('uses shared action components for shell text and icon actions', () => {
-    const { editor, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
+    const { editor, 'editor-drawer': drawer, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
 
     expect(editor).toContain('import { IconButton } from')
-    expect(editor).toContain('<IconButton label={`Close ${drawerTitle} panel`} onClick={closeDrawer}>')
+    expect(editor).toContain('<EditorDrawer')
+    expect(drawer).toContain('<IconButton label={`Close ${title} panel`} onClick={onClose}>')
     expect(editor).toMatch(/<IconButton\s+label="Widgets"/)
 
     expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+onClick=\{onPreview\}\s+className=/)
@@ -172,22 +176,36 @@ describe('editor visual system', () => {
     expect(notifications).toContain('onClick={sendToLiveFrame}')
   })
 
-  it('uses shared editor sections, controls, actions, and semantic feedback in administration tabs', () => {
-    const { panel, frames, conflicts, audit } = adminSources
+  it('uses the shared console panel, controls, actions, and semantic feedback in administration views', () => {
+    const { panel, frames, conflicts, audit, consolePanel, recentCommands, dashboard } = adminSources
 
-    expect(panel).toContain('<Tabs')
-    expect(panel).toMatch(/<TabsTrigger\b[^>]*\skey=\{tab\.id\}[^>]*>/)
-    expect(panel).toMatch(/<TabsTrigger\b[^>]*\svalue=\{tab\.id\}[^>]*>/)
-    expect(panel).toContain('<TabsList')
-    expect(panel).toContain('variant="line"')
+    expect(panel).not.toContain('<Tabs')
+    expect(panel).toContain('<FrameAdminDashboard')
+    expect(panel).toContain('onOpenView={setView}')
+    expect(panel).toContain("view === 'frames' && <FramesTab />")
+    expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")
+    expect(panel).toContain("view === 'audit' && <AuditTab />")
+
+    // The fleet dashboard and the administration sub-views share one panel shell and header scale.
+    expect(consolePanel).toContain('rounded-lg border border-border bg-card')
+    expect(consolePanel).toContain('border-b border-border px-4 py-3')
+    expect(consolePanel).toContain('text-sm font-semibold text-foreground')
+    expect(recentCommands).toContain('<ConsolePanel')
+    expect(dashboard).toContain('p-4 lg:p-5')
+    expect(panel).toContain('p-4 lg:p-5')
+    expect(panel).toContain('text-lg font-semibold tracking-tight')
+    expect(panel).toContain('font-mono text-[11px]')
 
     for (const source of [frames, conflicts, audit]) {
-      expect(source).toMatch(/<Section\s+title=/)
+      expect(source).toContain('<ConsolePanel')
+      expect(source).toContain("from './console-panel'")
       expect(source).toContain('role="status"')
       expect(source).toContain('text-muted-foreground')
       expect(source).toContain('<Alert')
-      expect(source).toContain('border-border')
-      expect(source).toContain('bg-card')
+      expect(source).toContain('<Skeleton')
+      expect(source).not.toContain('rounded-xl')
+      expect(source).not.toContain('<Card')
+      expect(source).not.toMatch(/emerald-|amber-/)
     }
 
     expect(frames).toContain('<EditorButton')
@@ -199,13 +217,14 @@ describe('editor visual system', () => {
     expect(conflicts).toContain('variant="destructive"')
   })
 
-  it('keeps administration tabs and workflows connected to their existing handlers', () => {
+  it('keeps administration views and workflows connected to their existing handlers', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
-    expect(panel).toContain('onValueChange={(value) => setActiveTab(value as AdminTab)}')
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="frames"[^>]*>\s*<FramesTab\s*\/>\s*<\/TabsContent>/)
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="conflicts"[^>]*>\s*<ConflictsTab\s*\/>\s*<\/TabsContent>/)
-    expect(panel).toMatch(/<TabsContent\b[^>]*\svalue="audit"[^>]*>\s*<AuditTab\s*\/>\s*<\/TabsContent>/)
+    expect(panel).toContain("const [view, setView] = useState<FrameAdminView>('dashboard')")
+    expect(panel).toContain("onClick={() => setView('dashboard')}")
+    expect(panel).toContain("view === 'frames' && <FramesTab />")
+    expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")
+    expect(panel).toContain("view === 'audit' && <AuditTab />")
 
     expect(frames).toContain('onClick={() => void issueCode()}')
     expect(frames).toContain('onClick={() => void issueCode(instance.id)}')

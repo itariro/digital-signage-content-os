@@ -12,6 +12,10 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -42,7 +46,7 @@
   --card-foreground: #20252b;
   --popover: #ffffff;
   --popover-foreground: #20252b;
-  --primary: #2678ed;
+  --primary: #1f66cc;
   --primary-foreground: #ffffff;
   --secondary: #f4f5f7;
   --secondary-foreground: #252a31;
@@ -50,11 +54,11 @@
   --muted-foreground: #69717d;
   --accent: #edf4ff;
   --accent-foreground: #20252b;
-  --destructive: #dc3d4b;
+  --destructive: #bb323e;
   --border: #e5e8ec;
   --input: #dfe3e8;
   --ring: #80b4ff;
-  --chart-1: #2678ed;
+  --chart-1: #1f66cc;
   --chart-2: #69717d;
   --chart-3: #8d96a3;
   --chart-4: #b1b8c2;
@@ -62,12 +66,14 @@
   --radius: 0.375rem;
   --sidebar: #fbfbfc;
   --sidebar-foreground: #20252b;
-  --sidebar-primary: #2678ed;
+  --sidebar-primary: #1f66cc;
   --sidebar-primary-foreground: #ffffff;
   --sidebar-accent: #edf4ff;
   --sidebar-accent-foreground: #20252b;
   --sidebar-border: #e5e8ec;
   --sidebar-ring: #80b4ff;
+  --success: #157a50;
+  --warning: #995c00;
 }
 
 .dark {
@@ -103,6 +109,8 @@
   --sidebar-accent-foreground: #f0f2f5;
   --sidebar-border: #383d46;
   --sidebar-ring: #67a5ff;
+  --success: #20b982;
+  --warning: #e6a23c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -139,6 +147,8 @@
     --sidebar-accent-foreground: #f0f2f5;
     --sidebar-border: #383d46;
     --sidebar-ring: #67a5ff;
+    --success: #20b982;
+    --warning: #e6a23c;
   }
 }
 
@@ -155,6 +165,20 @@
 @layer components {
   .editor-panel {
     @apply border-border bg-card text-card-foreground;
+  }
+
+  .editor-drawer {
+    width: min(var(--drawer-width, 420px), 100%);
+    min-width: min(var(--drawer-min-width, 0px), 100%);
+    max-width: min(var(--drawer-max-width, 100%), 100%);
+  }
+
+  @media (max-width: 639px) {
+    .editor-drawer {
+      width: 100%;
+      min-width: 100%;
+      max-width: 100%;
+    }
   }
 
   .editor-panel-heading {

@@ -2,13 +2,13 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Check, Copy, KeyRound, RotateCw } from 'lucide-react'
-import { EditorButton, Section } from '../controls'
+import { EditorButton } from '../controls'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ConsolePanel } from './console-panel'
+import { formatDateTime } from './format'
+import { StatusBadge } from './status-badge'
 
 type FrameSummary = {
   identifier: string
@@ -96,10 +96,6 @@ function isEnrollmentResult(value: unknown): value is EnrollmentResult {
     typeof value.expiresAt === 'string' &&
     Number.isFinite(Date.parse(value.expiresAt))
   )
-}
-
-function formatDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : 'Not available'
 }
 
 export function FramesTab() {
@@ -207,137 +203,157 @@ export function FramesTab() {
     ? `sudo kiosk-ctl enroll ${typeof window === 'undefined' ? '' : window.location.origin} ${issued.enrollmentCode}`
     : ''
 
+  const instanceCount = state.status === 'loaded' ? state.instances.length : null
+
   return (
-    <section aria-label="Frames" className="space-y-4">
-      <Section
-        title="Registered frames"
-        action={
-          state.status !== 'unauthorized' && (
-            <EditorButton
-              type="button"
-              onClick={() => void issueCode()}
-              disabled={busy}
-              variant="primary"
-            >
-              <KeyRound className="mr-1.5 h-3.5 w-3.5" />
-              {busy ? 'Working…' : 'Issue enrollment code'}
-            </EditorButton>
-          )
-        }
-      >
-        <div className="space-y-3">
-          {actionError && (
-            <Alert variant="destructive">
-              <AlertDescription>{actionError.message}</AlertDescription>
-            </Alert>
-          )}
-          {issued && (
-            <Card className="border-emerald-500/30 bg-card/80">
-              <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-                <CardTitle className="text-sm font-semibold">One-time enrollment code</CardTitle>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="h-7 gap-1 text-xs"
-                  onClick={() => void copyEnrollCommand(enrollCommand)}
-                >
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  {copied ? 'Copied' : 'Copy command'}
-                </Button>
-              </CardHeader>
-              <CardContent className="space-y-2.5">
-                <p className="break-all rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-sm">
-                  {issued.enrollmentCode}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Expires {formatDate(issued.expiresAt)}. Single-use credential for instance{' '}
-                  <span className="font-mono text-foreground">{issued.instanceId}</span>.
-                </p>
-                <pre className="overflow-x-auto rounded-md border border-border/70 bg-muted/60 p-2.5 font-mono text-xs">
-                  {enrollCommand}
-                </pre>
-              </CardContent>
-            </Card>
-          )}
-          {expired && (
-            <Alert>
-              <AlertTitle>Enrollment code expired</AlertTitle>
-              <AlertDescription>Issue a new code to continue.</AlertDescription>
-            </Alert>
-          )}
+    <ConsolePanel
+      title="Registered frames"
+      subtitle="Frames enrolled with the console and the revision each one holds"
+      meta={
+        <span className="text-[11px] tabular-nums text-muted-foreground">
+          {instanceCount === null ? '—' : `${instanceCount} ${instanceCount === 1 ? 'frame' : 'frames'}`}
+        </span>
+      }
+      actions={
+        state.status !== 'unauthorized' && (
+          <EditorButton
+            type="button"
+            size="sm"
+            onClick={() => void issueCode()}
+            disabled={busy}
+            variant="primary"
+            className="h-8 text-xs"
+          >
+            <KeyRound className="mr-1.5 size-3.5" aria-hidden />
+            {busy ? 'Working…' : 'Issue enrollment code'}
+          </EditorButton>
+        )
+      }
+    >
+      {actionError && (
+        <div className="border-b border-border px-4 py-3">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">{actionError.message}</AlertDescription>
+          </Alert>
         </div>
-      </Section>
+      )}
+
+      {issued && (
+        <div className="flex flex-col gap-2.5 border-b border-border bg-muted/30 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <KeyRound className="size-3.5 shrink-0 text-success" aria-hidden />
+              <h4 className="text-sm font-semibold text-foreground">One-time enrollment code</h4>
+              <StatusBadge tone="success" dot>
+                Active
+              </StatusBadge>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1 text-xs"
+              onClick={() => void copyEnrollCommand(enrollCommand)}
+            >
+              {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+              {copied ? 'Copied' : 'Copy command'}
+            </Button>
+          </div>
+          <p className="break-all rounded-md border border-border bg-background/60 px-3 py-2 font-mono text-sm text-foreground">
+            {issued.enrollmentCode}
+          </p>
+          <p className="text-[11px] leading-snug text-muted-foreground">
+            Expires {formatDateTime(issued.expiresAt)}. Single-use credential for instance{' '}
+            <span className="font-mono text-foreground">{issued.instanceId}</span>.
+          </p>
+          <pre className="overflow-x-auto rounded-md border border-border bg-background/60 p-2.5 font-mono text-[11px] whitespace-pre-wrap text-foreground">
+            {enrollCommand}
+          </pre>
+        </div>
+      )}
+
+      {expired && (
+        <div className="border-b border-border px-4 py-3">
+          <Alert className="border-warning/40 bg-warning/10">
+            <AlertTitle>Enrollment code expired</AlertTitle>
+            <AlertDescription>Issue a new code to continue.</AlertDescription>
+          </Alert>
+        </div>
+      )}
 
       {state.status === 'loading' && (
-        <div role="status" className="flex flex-col gap-2.5">
-          <Skeleton className="h-28 w-full rounded-xl" />
-          <Skeleton className="h-28 w-full rounded-xl" />
+        <div role="status" aria-label="Loading registered frames" className="flex flex-col gap-2.5 p-4">
+          <Skeleton className="h-20 w-full rounded-lg bg-muted" />
+          <Skeleton className="h-20 w-full rounded-lg bg-muted" />
         </div>
       )}
       {state.status === 'unauthorized' && (
-        <Alert variant="destructive">
-          <AlertDescription>Your session has expired or you are not authorized to manage frames.</AlertDescription>
-        </Alert>
+        <div className="px-4 py-3">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">
+              Your session has expired or you are not authorized to manage frames.
+            </AlertDescription>
+          </Alert>
+        </div>
       )}
       {state.status === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <div className="px-4 py-3">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">{state.message}</AlertDescription>
+          </Alert>
+        </div>
       )}
       {state.status === 'loaded' && state.instances.length === 0 && (
-        <Empty>
-          <EmptyDescription>No frames have been registered yet.</EmptyDescription>
-        </Empty>
+        <p className="px-4 py-6 text-xs text-muted-foreground">No frames have been registered yet.</p>
       )}
       {state.status === 'loaded' && state.instances.length > 0 && (
-        <ul className="grid grid-cols-1 gap-3">
+        <ul className="divide-y divide-border">
           {state.instances.map((instance) => (
-            <li key={instance.id}>
-              <Card className="border-border/80 bg-card/70">
-                <CardContent className="space-y-3 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h4 className="break-all text-sm font-semibold text-foreground">
-                        {instance.frame?.name || 'Unnamed frame'}
-                      </h4>
-                      <p className="break-all font-mono text-xs text-muted-foreground">{instance.id}</p>
-                    </div>
-                    <Badge variant="secondary" className="font-mono tabular-nums">
-                      rev {instance.frame?.revision ?? '—'}
-                    </Badge>
+            <li key={instance.id} className="flex flex-wrap items-start justify-between gap-3 px-4 py-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="break-all text-[13px] font-semibold leading-tight text-foreground">
+                    {instance.frame?.name || 'Unnamed frame'}
+                  </h4>
+                  <StatusBadge tone="neutral">rev {instance.frame?.revision ?? '—'}</StatusBadge>
+                </div>
+                <p className="mt-0.5 break-all font-mono text-[11px] leading-tight text-muted-foreground">{instance.id}</p>
+                <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5">
+                  <div>
+                    <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Created</dt>
+                    <dd className="font-mono text-[11px] tabular-nums text-foreground">
+                      {formatDateTime(instance.createdAt)}
+                    </dd>
                   </div>
-                  <dl className="grid grid-cols-1 gap-x-4 gap-y-1.5 rounded-md border border-border/60 bg-muted/20 p-2.5 text-xs sm:grid-cols-3">
-                    <div>
-                      <dt className="text-muted-foreground">Created</dt>
-                      <dd className="tabular-nums">{formatDate(instance.createdAt)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Updated</dt>
-                      <dd className="tabular-nums">{formatDate(instance.frame?.updatedAt ?? null)}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-muted-foreground">Last seen</dt>
-                      <dd className="tabular-nums">{formatDate(instance.lastSeenAt)}</dd>
-                    </div>
-                  </dl>
-                  <div className="flex justify-end">
-                    <EditorButton
-                      type="button"
-                      onClick={() => void issueCode(instance.id)}
-                      disabled={busy}
-                      variant="secondary"
-                    >
-                      <RotateCw className="mr-1.5 h-3.5 w-3.5" />
-                      {busy ? 'Working…' : 'Rotate code'}
-                    </EditorButton>
+                  <div>
+                    <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Updated</dt>
+                    <dd className="font-mono text-[11px] tabular-nums text-foreground">
+                      {formatDateTime(instance.frame?.updatedAt ?? null)}
+                    </dd>
                   </div>
-                </CardContent>
-              </Card>
+                  <div>
+                    <dt className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Last seen</dt>
+                    <dd className="font-mono text-[11px] tabular-nums text-foreground">
+                      {formatDateTime(instance.lastSeenAt)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+              <EditorButton
+                type="button"
+                size="sm"
+                onClick={() => void issueCode(instance.id)}
+                disabled={busy}
+                variant="secondary"
+                className="h-7 shrink-0 text-xs"
+              >
+                <RotateCw className="mr-1.5 size-3.5" aria-hidden />
+                {busy ? 'Working…' : 'Rotate code'}
+              </EditorButton>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </ConsolePanel>
   )
 }

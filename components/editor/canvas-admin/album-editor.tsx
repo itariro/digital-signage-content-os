@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react'
+import { CheckCircle2, ChevronDown, ChevronUp, Plus, Trash2 } from 'lucide-react'
 import { EditorButton, IconButton, SelectField, SliderField } from '@/components/editor/controls'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -13,6 +13,9 @@ import { SCENE_META, defaultScene } from '@/lib/canvas/scenes/registry'
 import type { CanvasAlbum, CanvasScene, CanvasSceneType } from '@/lib/types'
 import type { ResolvedGeometry } from '@/lib/canvas/geometry'
 import type { Album, CanvasAlbumSlideshow } from '@/lib/canvas/admin-types'
+import { cn } from '@/lib/utils'
+import { ConsolePanel } from '../frame-admin/console-panel'
+import { StatusBadge } from '../frame-admin/status-badge'
 import { CanvasAlbumOptions } from './canvas-album-options'
 import { SceneFields } from './scene-fields'
 
@@ -70,6 +73,7 @@ export function AlbumEditor({
   const [adding, setAdding] = useState(false)
   const problems = problemsFor(album)
   const scenes = album.scenes ?? []
+  const enabledCount = scenes.filter((scene) => scene.enabled).length
 
   function changeAlbum(next: Album) {
     const canvas = next as CanvasAlbum
@@ -93,136 +97,198 @@ export function AlbumEditor({
   }
 
   return (
-    <div className="flex flex-col gap-4 p-3">
-      <div className="flex items-center justify-between gap-2">
+    <div className="flex flex-col gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
         <Input
           aria-label="Album name"
           value={album.name}
           maxLength={80}
           onChange={(e) => changeAlbum({ ...album, name: e.target.value })}
-          className="h-9 min-w-0 flex-1 font-semibold"
+          className="h-9 min-w-0 flex-1 text-sm font-semibold"
         />
-        <IconButton label="Delete album" onClick={onDelete} className="hover:text-destructive">
-          <Trash2 className="size-4" aria-hidden />
-        </IconButton>
-      </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <StatusBadge tone={dirty ? 'warning' : 'neutral'} dot>
+            {dirty ? 'Unpublished changes' : 'All changes saved'}
+          </StatusBadge>
+          <IconButton label="Delete album" onClick={onDelete} className="hover:text-destructive">
+            <Trash2 className="size-4" aria-hidden />
+          </IconButton>
+        </div>
+      </header>
 
-      <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-2 text-xs">
-        <span aria-live="polite" className={dirty ? 'text-amber-600' : 'text-muted-foreground'}>
-          {dirty ? 'Unpublished changes' : 'All changes saved'}
-        </span>
-      </div>
-
-      <SelectField
-        label="Scene order"
-        value={album.slideshow.order}
-        options={[{ value: 'sequence', label: 'Sequence' }, { value: 'shuffle', label: 'Shuffle' }]}
-        onChange={(v) => changeAlbum({ ...album, slideshow: { ...album.slideshow, order: v as CanvasAlbumSlideshow['order'] } })}
-      />
-      <SliderField
-        label="Crossfade"
-        value={album.slideshow.canvas?.crossfadeMs ?? 400}
-        min={0}
-        max={1500}
-        step={50}
-        suffix="ms"
-        onChange={(v) => changeAlbum({
-          ...album,
-          slideshow: { ...album.slideshow, canvas: { crossfadeMs: v } },
-        })}
-      />
+      <ConsolePanel title="Playback" subtitle="How scenes advance across the wall">
+        <div className="grid gap-4 p-4 @xl:grid-cols-2">
+          <SelectField
+            label="Scene order"
+            value={album.slideshow.order}
+            options={[{ value: 'sequence', label: 'Sequence' }, { value: 'shuffle', label: 'Shuffle' }]}
+            onChange={(v) => changeAlbum({ ...album, slideshow: { ...album.slideshow, order: v as CanvasAlbumSlideshow['order'] } })}
+          />
+          <SliderField
+            label="Crossfade"
+            value={album.slideshow.canvas?.crossfadeMs ?? 400}
+            min={0}
+            max={1500}
+            step={50}
+            suffix="ms"
+            onChange={(v) => changeAlbum({
+              ...album,
+              slideshow: { ...album.slideshow, canvas: { crossfadeMs: v } },
+            })}
+          />
+        </div>
+      </ConsolePanel>
 
       <CanvasAlbumOptions album={album as CanvasAlbum} onChange={changeAlbum} />
 
-      <section aria-label="Scenes" className="flex flex-col gap-2">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-semibold">Scenes</h3>
-          <EditorButton type="button" variant="secondary" onClick={() => setAdding((v) => !v)}>
-            <Plus className="size-4" aria-hidden /> Add scene
+      <ConsolePanel
+        title="Scenes"
+        subtitle="Enabled scenes play in order across the wall"
+        meta={
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {enabledCount} of {scenes.length} enabled
+          </span>
+        }
+        actions={
+          <EditorButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setAdding((v) => !v)}
+            className="h-8 text-xs"
+          >
+            <Plus className="mr-1.5 size-3.5" aria-hidden />
+            Add scene
           </EditorButton>
-        </div>
-        {adding && (
-          <div className="grid grid-cols-2 gap-2 rounded-lg border border-border bg-card p-2">
-            {(Object.keys(SCENE_META) as CanvasSceneType[]).map((type) => {
-              const meta = SCENE_META[type]
+        }
+      >
+        {adding ? (
+          <div className="border-b border-border bg-muted/30 p-3">
+            <p className="mb-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+              Choose a scene type
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              {(Object.keys(SCENE_META) as CanvasSceneType[]).map((type) => {
+                const meta = SCENE_META[type]
+                return (
+                  <EditorButton
+                    key={type}
+                    type="button"
+                    variant="secondary"
+                    onClick={() => addScene(type)}
+                    className="h-9 justify-start gap-2 px-3 text-xs"
+                  >
+                    <meta.icon className="size-4 shrink-0 text-primary" aria-hidden />
+                    {meta.label}
+                  </EditorButton>
+                )
+              })}
+            </div>
+          </div>
+        ) : null}
+
+        {scenes.length === 0 ? (
+          <p className="px-4 py-6 text-xs leading-relaxed text-muted-foreground">
+            No scenes yet. Use Add scene to add the first one.
+          </p>
+        ) : (
+          <ul className="divide-y divide-border">
+            {scenes.map((scene) => {
+              const meta = SCENE_META[scene.type]
+              const open = expanded === scene.id
               return (
-                <EditorButton key={type} type="button" variant="quiet" onClick={() => addScene(type)}>
-                  <meta.icon className="size-4" aria-hidden /> {meta.label}
-                </EditorButton>
+                <li key={scene.id} className="flex flex-col">
+                  <div className="flex items-center gap-2 px-4 py-2.5">
+                    <Checkbox
+                      aria-label={`Enable ${scene.name}`}
+                      checked={scene.enabled}
+                      onCheckedChange={(checked) => updateScene(scene.id, (s) => ({ ...s, enabled: checked === true }))}
+                    />
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setExpanded(open ? null : scene.id)}
+                      aria-expanded={open}
+                      className="h-auto min-w-0 flex-1 justify-start gap-2 px-1.5 py-1.5 text-left font-normal hover:bg-muted/40"
+                    >
+                      <meta.icon
+                        className={cn('size-4 shrink-0', scene.enabled ? 'text-primary' : 'text-muted-foreground')}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium leading-tight text-foreground">
+                          {scene.name}
+                        </span>
+                        <span className="mt-0.5 block text-[11px] leading-tight text-muted-foreground">
+                          {meta.label} · {scene.durationSec}s{scene.enabled ? '' : ' · disabled'}
+                        </span>
+                      </span>
+                      {open ? (
+                        <ChevronUp className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      ) : (
+                        <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                      )}
+                    </Button>
+                    <IconButton
+                      label={`Delete ${scene.name}`}
+                      onClick={() => changeAlbum({ ...album, scenes: scenes.filter((s) => s.id !== scene.id) })}
+                      className="hover:text-destructive"
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </IconButton>
+                  </div>
+                  {open ? (
+                    <div className="flex flex-col gap-3 border-t border-border bg-muted/20 px-4 py-3">
+                      <Input
+                        aria-label="Scene name"
+                        value={scene.name}
+                        maxLength={60}
+                        onChange={(e) => updateScene(scene.id, (s) => ({ ...s, name: e.target.value }))}
+                        className="h-9 text-xs"
+                      />
+                      <SliderField
+                        label="Duration"
+                        value={scene.durationSec}
+                        min={5}
+                        max={600}
+                        step={5}
+                        suffix="s"
+                        onChange={(v) => updateScene(scene.id, (s) => ({ ...s, durationSec: v }))}
+                      />
+                      <SceneFields
+                        fields={SCENE_FIELDS[scene.type]}
+                        config={scene.config as unknown as Record<string, unknown>}
+                        onChange={(config) => updateScene(scene.id, (s) => normaliseConfig({ ...s, config } as CanvasScene))}
+                      />
+                    </div>
+                  ) : null}
+                </li>
               )
             })}
-          </div>
+          </ul>
         )}
-        {scenes.length === 0 && <p className="text-xs text-muted-foreground">No scenes yet.</p>}
-        {scenes.map((scene) => {
-          const meta = SCENE_META[scene.type]
-          const open = expanded === scene.id
-          return (
-            <div key={scene.id} className="rounded-lg border border-border bg-card">
-              <div className="flex items-center gap-2 p-2">
-                <Checkbox
-                  aria-label={`Enable ${scene.name}`}
-                  checked={scene.enabled}
-                  onCheckedChange={(checked) => updateScene(scene.id, (s) => ({ ...s, enabled: checked === true }))}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => setExpanded(open ? null : scene.id)}
-                  className="h-auto min-w-0 flex-1 justify-start gap-2 px-1 py-1 text-left font-normal"
-                >
-                  <meta.icon className="size-4 text-primary" aria-hidden />
-                  <span className="truncate text-sm">{scene.name}</span>
-                  {open ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
-                </Button>
-                <IconButton
-                  label={`Delete ${scene.name}`}
-                  onClick={() => changeAlbum({ ...album, scenes: scenes.filter((s) => s.id !== scene.id) })}
-                  className="hover:text-destructive"
-                >
-                  <Trash2 className="size-4" aria-hidden />
-                </IconButton>
-              </div>
-              {open && (
-                <div className="flex flex-col gap-3 border-t border-border p-2">
-                  <Input
-                    aria-label="Scene name"
-                    value={scene.name}
-                    maxLength={60}
-                    onChange={(e) => updateScene(scene.id, (s) => ({ ...s, name: e.target.value }))}
-                    className="h-9"
-                  />
-                  <SliderField
-                    label="Duration"
-                    value={scene.durationSec}
-                    min={5}
-                    max={600}
-                    step={5}
-                    suffix="s"
-                    onChange={(v) => updateScene(scene.id, (s) => ({ ...s, durationSec: v }))}
-                  />
-                  <SceneFields
-                    fields={SCENE_FIELDS[scene.type]}
-                    config={scene.config as unknown as Record<string, unknown>}
-                    onChange={(config) => updateScene(scene.id, (s) => normaliseConfig({ ...s, config } as CanvasScene))}
-                  />
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </section>
+      </ConsolePanel>
 
-      <section aria-label="Problems" className="rounded-lg border border-border bg-card p-2">
-        <h3 className="mb-1 text-sm font-semibold">Problems</h3>
+      <ConsolePanel
+        title="Readiness"
+        subtitle="Checks that gate going live"
+        meta={
+          <StatusBadge tone={problems.length === 0 ? 'success' : 'warning'} dot>
+            {problems.length === 0 ? 'Ready to deploy' : `${problems.length} to resolve`}
+          </StatusBadge>
+        }
+      >
         {problems.length === 0 ? (
-          <p className="text-xs text-muted-foreground">Ready to deploy.</p>
+          <p className="flex items-center gap-2 px-4 py-3 text-xs text-muted-foreground">
+            <CheckCircle2 className="size-4 shrink-0 text-success" aria-hidden />
+            Ready to deploy.
+          </p>
         ) : (
-          <ul className="list-disc pl-4 text-xs text-amber-700">
+          <ul className="flex list-disc flex-col gap-1 px-8 py-3 text-xs text-foreground marker:text-warning">
             {problems.map((problem) => <li key={problem}>{problem}</li>)}
           </ul>
         )}
-      </section>
+      </ConsolePanel>
     </div>
   )
 }

@@ -19,9 +19,19 @@ describe('canvas admin shell', () => {
   it('uses the same line tabs as frame administration so Base UI active state applies', () => {
     const panel = read('components/editor/canvas-admin/canvas-admin-panel.tsx')
     expect(panel).toContain('<TabsList variant="line"')
-    expect(panel).toContain('className="flex group-data-horizontal/tabs:h-auto w-full shrink-0 rounded-none border-b border-border"')
-    expect(panel).toContain('<TabsTrigger key={tab.id} value={tab.id} className="min-h-12 flex-1 rounded-none">')
+    expect(panel).toContain('className="flex h-10 w-full shrink-0 items-stretch rounded-none border-b border-border p-0 group-data-horizontal/tabs:h-10"')
+    expect(panel).toContain('className="h-full flex-1 rounded-none group-data-horizontal/tabs:after:bottom-[-1px]"')
     expect(panel).not.toContain('data-[state=active]')
+  })
+
+  it('keeps the tab bar as short as the drawer title and matches panel heading text size', () => {
+    const panel = read('components/editor/canvas-admin/canvas-admin-panel.tsx')
+    const drawer = read('components/editor/editor-drawer.tsx')
+    const layoutSettings = read('components/editor/layout-settings.tsx')
+    expect(drawer).toContain('flex h-10 shrink-0 items-center justify-between')
+    expect(panel).toContain('group-data-horizontal/tabs:h-10')
+    expect(drawer).toContain('truncate text-sm font-semibold tracking-tight')
+    expect(layoutSettings).toContain('text-sm font-semibold text-foreground')
   })
 
   it('wires deploy release identify and saving into the layouts tab', () => {

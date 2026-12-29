@@ -68,6 +68,8 @@ export function MarqueeLinesEditor({
       <EditorButton
         type="button"
         variant="quiet"
+        size="sm"
+        className="h-7 self-start px-2 text-xs"
         onClick={() => {
           setDraft('')
           onChange([], null)

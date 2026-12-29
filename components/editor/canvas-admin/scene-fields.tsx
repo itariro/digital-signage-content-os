@@ -32,10 +32,10 @@ export function setPath(root: ConfigObject, key: string, value: unknown): Config
 
 function FieldRow({ label, help, children }: { label: string; help?: string; children: React.ReactNode }) {
   return (
-    <Field className="gap-1.5 py-1.5">
-      <FieldLabel className="text-xs">{label}</FieldLabel>
+    <Field className="gap-1.5 py-2">
+      <FieldLabel className="text-[11px] font-medium text-foreground">{label}</FieldLabel>
       {children}
-      {help && <FieldDescription className="text-[11px]">{help}</FieldDescription>}
+      {help && <FieldDescription className="text-[11px] leading-snug">{help}</FieldDescription>}
     </Field>
   )
 }
@@ -170,7 +170,9 @@ function FieldControl({
     case 'style':
       return (
         <FieldRow label={field.label} help={field.help}>
-          <code className="text-[11px] text-muted-foreground">{JSON.stringify(value ?? {})}</code>
+          <code className="block break-all rounded-md border border-border bg-muted/40 px-2 py-1.5 font-mono text-[11px] leading-snug text-muted-foreground">
+            {JSON.stringify(value ?? {})}
+          </code>
         </FieldRow>
       )
     case 'image':

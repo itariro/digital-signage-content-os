@@ -43,9 +43,11 @@ export function LogoUpload({
     <div className="flex flex-col gap-2">
       {value.startsWith('data:image/') ? (
         // eslint-disable-next-line @next/next/no-img-element
-        <img src={value} alt="Logo preview" className="h-20 w-auto max-w-full rounded border border-border object-contain" />
+        <img src={value} alt="Logo preview" className="h-20 w-auto max-w-full rounded-md border border-border bg-muted/30 object-contain p-1" />
       ) : (
-        <p className="rounded border border-dashed border-border p-3 text-center text-[11px] text-muted-foreground">No image</p>
+        <p className="flex h-20 items-center justify-center rounded-md border border-dashed border-border text-[11px] text-muted-foreground">
+          No image
+        </p>
       )}
       <Input
         ref={input}
@@ -55,11 +57,20 @@ export function LogoUpload({
         className="hidden"
         onChange={(e) => void pick(e.target.files?.[0])}
       />
-      <EditorButton type="button" variant="secondary" onClick={() => input.current?.click()} disabled={busy}>
+      <EditorButton
+        type="button"
+        variant="secondary"
+        size="sm"
+        className="h-8 text-xs"
+        onClick={() => input.current?.click()}
+        disabled={busy}
+      >
         {busy ? 'Processing…' : value ? 'Replace image' : 'Choose image'}
       </EditorButton>
       {value && (
-        <EditorButton type="button" variant="quiet" onClick={() => onChange('')}>Remove image</EditorButton>
+        <EditorButton type="button" variant="quiet" size="sm" className="h-7 text-xs" onClick={() => onChange('')}>
+          Remove image
+        </EditorButton>
       )}
       {error && <FieldError className="text-[11px]">{error}</FieldError>}
       <p className="text-[11px] text-muted-foreground">Stored in the scene as a data URI. Kiosks never fetch an upload URL.</p>

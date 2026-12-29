@@ -1,15 +1,26 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { GalleryVerticalEnd, Plus, Save, Sparkles } from 'lucide-react'
 import { mutate as revalidateAll } from 'swr'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import { EditorButton } from '@/components/editor/controls'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useCanvasLibrary } from '@/hooks/use-canvas-library'
 import { resolveGeometry } from '@/lib/canvas/geometry'
 import { emptyCanvasConfig } from '@/lib/canvas/defaults'
 import type { Album, CanvasTemplateId } from '@/lib/types'
 import { consoleTemplateWriteClient, createCanvasTemplate } from '@/lib/canvas/template-service'
+import { StatusBadge } from '../frame-admin/status-badge'
 import { AlbumEditor } from './album-editor'
+import {
+  CanvasDetail,
+  CanvasSidebar,
+  CanvasSidebarEmpty,
+  CanvasSidebarItem,
+  CanvasSidebarLayout,
+  CanvasSidebarList,
+} from './canvas-sidebar'
 import { TemplatePicker } from './template-picker'
 
 function errorMessage(e: unknown) {
@@ -99,60 +110,126 @@ export function AlbumsTab() {
     }
   }
 
+  function selectAlbum(nextId: string) {
+    if (nextId === openId) return
+    if (dirty && !window.confirm('Discard unpublished changes to this album?')) return
+    setOpenId(nextId)
+  }
+
   return (
-    <div className="flex flex-col gap-4 p-1">
-      <div className="flex flex-col gap-2">
-        <div>
-          <h2 className="text-sm font-semibold tracking-tight text-foreground">Canvas albums</h2>
-          <p className="text-xs text-muted-foreground">Create scenes and shows for canvas layouts.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" size="sm" onClick={() => setTemplateOpen(true)}>
-            New from template
-          </Button>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void create()} disabled={busy}>
-            New album
-          </Button>
-        </div>
-      </div>
-      {templateOpen && (
-        <TemplatePicker disabled={templateBusy} onPick={(id) => void pickTemplate(id)} onClose={() => setTemplateOpen(false)} />
-      )}
-      {templateError && <p className="text-xs text-destructive">{templateError}</p>}
-      <ul className="flex flex-col gap-2">
-        {visibleAlbums.map((album) => (
-          <li key={album.id} className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card p-3">
-            <Button
+    <CanvasSidebarLayout>
+      <CanvasSidebar
+        title="Canvas albums"
+        count={visibleAlbums.length}
+        actions={
+          <>
+            <EditorButton
               type="button"
-              variant="link"
-              onClick={() => setOpenId(album.id)}
-              className="h-auto min-w-0 flex-1 justify-start truncate p-0 text-left text-sm font-medium"
+              variant="secondary"
+              size="sm"
+              onClick={() => setTemplateOpen(true)}
+              className="h-8 w-full justify-start text-xs"
             >
-              {album.name}
-            </Button>
-            <Button type="button" variant="destructive" size="sm" aria-label={`Delete ${album.name}`} onClick={() => void remove(album)}>
-              Delete
-            </Button>
-          </li>
-        ))}
-        {visibleAlbums.length === 0 && (
-          <li className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted-foreground">No canvas albums yet.</li>
+              <Sparkles className="mr-1.5 size-3.5" aria-hidden />
+              New from template
+            </EditorButton>
+            <EditorButton
+              type="button"
+              variant="primary"
+              size="sm"
+              onClick={() => void create()}
+              disabled={busy}
+              className="h-8 w-full justify-start text-xs"
+            >
+              <Plus className="mr-1.5 size-3.5" aria-hidden />
+              {busy ? 'Working…' : 'New album'}
+            </EditorButton>
+          </>
+        }
+      >
+        {visibleAlbums.length === 0 ? (
+          <CanvasSidebarEmpty>
+            No canvas albums yet. Create one from a starter show or start blank.
+          </CanvasSidebarEmpty>
+        ) : (
+          <CanvasSidebarList>
+            {visibleAlbums.map((album) => {
+              const selected = album.id === openId
+              const scenes = album.scenes ?? []
+              const enabled = scenes.filter((scene) => scene.enabled).length
+              return (
+                <CanvasSidebarItem
+                  key={album.id}
+                  selected={selected}
+                  onSelect={() => selectAlbum(album.id)}
+                  title={album.name || 'Untitled album'}
+                  meta={`${enabled}/${scenes.length} scene${scenes.length === 1 ? '' : 's'} enabled`}
+                  badge={selected ? <StatusBadge tone="info">Editing</StatusBadge> : undefined}
+                />
+              )
+            })}
+          </CanvasSidebarList>
         )}
-      </ul>
-      {draft && (
-        <div className="rounded-lg border border-border bg-card">
-          <AlbumEditor
-            album={draft}
-            geometry={geometry}
-            dirty={dirty}
-            onChange={setDraft}
-            onDelete={() => void remove(draft)}
+      </CanvasSidebar>
+
+      <CanvasDetail>
+        {templateOpen ? (
+          <TemplatePicker
+            disabled={templateBusy}
+            onPick={(id) => void pickTemplate(id)}
+            onClose={() => setTemplateOpen(false)}
           />
-          <div className="border-t border-border p-3">
-            <Button type="button" variant="secondary" size="sm" onClick={() => void save()} disabled={!dirty || busy}>Save album</Button>
+        ) : null}
+        {templateError ? (
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">{templateError}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {draft ? (
+          <>
+            <AlbumEditor
+              album={draft}
+              geometry={geometry}
+              dirty={dirty}
+              onChange={setDraft}
+              onDelete={() => void remove(draft)}
+            />
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                {dirty
+                  ? 'Save to publish these album changes to the library.'
+                  : 'This album matches the saved library.'}
+              </p>
+              <EditorButton
+                type="button"
+                variant="primary"
+                size="sm"
+                onClick={() => void save()}
+                disabled={!dirty || busy}
+                className="h-8 text-xs"
+              >
+                <Save className="mr-1.5 size-3.5" aria-hidden />
+                {busy ? 'Working…' : 'Save album'}
+              </EditorButton>
+            </div>
+          </>
+        ) : (
+          <div className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-border bg-card/40 p-6 text-center">
+            <div className="flex max-w-xs flex-col items-center gap-2">
+              <GalleryVerticalEnd className="size-5 text-muted-foreground" aria-hidden />
+              <h2 className="text-sm font-semibold text-foreground">
+                {visibleAlbums.length === 0 ? 'No canvas albums yet' : 'Select a canvas album'}
+              </h2>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {visibleAlbums.length === 0
+                  ? 'Start from a template or create a blank album, then add scenes for the wall.'
+                  : 'Choose an album from the list to edit its playback, composition and scenes.'}
+              </p>
+            </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </CanvasDetail>
+    </CanvasSidebarLayout>
   )
 }

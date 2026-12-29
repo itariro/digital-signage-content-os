@@ -3,12 +3,18 @@
 import { useEffect, useState } from 'react'
 import { History } from 'lucide-react'
 import type { AdminAuditEntry } from '@/lib/console/admin-types'
-import { Section } from '../controls'
 import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
-import { Card, CardContent } from '@/components/ui/card'
-import { Empty, EmptyDescription } from '@/components/ui/empty'
 import { Skeleton } from '@/components/ui/skeleton'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import { ConsolePanel } from './console-panel'
+import { formatDateTime, formatRelative } from './format'
 
 type AuditState =
   | { status: 'loading' }
@@ -47,9 +53,7 @@ function isAuditList(value: unknown): value is { entries: AdminAuditEntry[] } {
   )
 }
 
-function formatDate(value: string | null) {
-  return value ? new Date(value).toLocaleString() : 'Not available'
-}
+const HEAD_CLASS = 'h-8 text-[10px] font-medium uppercase tracking-wider text-muted-foreground'
 
 export function AuditTab() {
   const [state, setState] = useState<AuditState>({ status: 'loading' })
@@ -87,70 +91,82 @@ export function AuditTab() {
     return () => controller.abort()
   }, [])
 
-  return (
-    <section aria-label="Audit" className="space-y-3">
-      <Section
-        title="Recent activity"
-        action={
-          state.status === 'loaded' && (
-            <Badge variant="secondary" className="font-mono text-[11px] tabular-nums">
-              {state.entries.length}
-            </Badge>
-          )
-        }
-      >
-        {null}
-      </Section>
+  const entries = state.status === 'loaded' ? state.entries : []
 
+  return (
+    <ConsolePanel
+      title="Recent activity"
+      subtitle="Administrative actions recorded by the console"
+      meta={
+        state.status === 'loaded' ? (
+          <span className="text-[11px] tabular-nums text-muted-foreground">
+            {entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+          </span>
+        ) : null
+      }
+    >
       {state.status === 'loading' && (
-        <div role="status" className="flex flex-col gap-2">
-          <Skeleton className="h-20 w-full rounded-xl" />
-          <Skeleton className="h-20 w-full rounded-xl" />
+        <div role="status" aria-label="Loading audit records" className="flex flex-col gap-2.5 p-4">
+          <Skeleton className="h-20 w-full rounded-lg bg-muted" />
+          <Skeleton className="h-20 w-full rounded-lg bg-muted" />
         </div>
       )}
       {state.status === 'unauthorized' && (
-        <Alert variant="destructive">
-          <AlertDescription>Your session has expired or you are not authorized to view audit records.</AlertDescription>
-        </Alert>
+        <div className="px-4 py-3">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">
+              Your session has expired or you are not authorized to view audit records.
+            </AlertDescription>
+          </Alert>
+        </div>
       )}
       {state.status === 'error' && (
-        <Alert variant="destructive">
-          <AlertDescription>{state.message}</AlertDescription>
-        </Alert>
+        <div className="px-4 py-3">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">{state.message}</AlertDescription>
+          </Alert>
+        </div>
       )}
-      {state.status === 'loaded' && state.entries.length === 0 && (
-        <Empty>
-          <EmptyDescription>No audit records yet.</EmptyDescription>
-        </Empty>
+      {state.status === 'loaded' && entries.length === 0 && (
+        <p className="px-4 py-6 text-xs text-muted-foreground">No audit records yet.</p>
       )}
-      {state.status === 'loaded' && state.entries.length > 0 && (
-        <ol className="space-y-2.5">
-          {state.entries.map((entry) => (
-            <li key={entry.id}>
-              <Card className="border-border/80 bg-card/70">
-                <CardContent className="flex flex-col gap-1.5 p-3.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
-                      <History className="h-3.5 w-3.5 text-muted-foreground" />
-                      {entry.action}
-                    </span>
-                    <time
-                      dateTime={entry.createdAt ?? undefined}
-                      className="text-xs text-muted-foreground tabular-nums"
-                    >
-                      {formatDate(entry.createdAt)}
-                    </time>
-                  </div>
-                  <p className="break-all text-xs text-muted-foreground">
-                    <span className="font-medium text-foreground">{entry.actor}</span> · {entry.targetType}:{' '}
-                    <span className="font-mono text-foreground">{entry.targetId}</span>
-                  </p>
-                </CardContent>
-              </Card>
-            </li>
-          ))}
-        </ol>
+      {state.status === 'loaded' && entries.length > 0 && (
+        <Table className="text-xs">
+          <TableHeader>
+            <TableRow className="border-border hover:bg-transparent">
+              <TableHead className={`${HEAD_CLASS} pl-4`}>Action</TableHead>
+              <TableHead className={`${HEAD_CLASS} hidden md:table-cell`}>Actor</TableHead>
+              <TableHead className={HEAD_CLASS}>Target</TableHead>
+              <TableHead className={`${HEAD_CLASS} pr-4 text-right`}>Timestamp</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {entries.map((entry) => (
+              <TableRow key={entry.id} className="border-border/70 hover:bg-muted/30">
+                <TableCell className="py-2 pl-4 align-top whitespace-normal">
+                  <span className="flex items-center gap-1.5 text-xs font-medium leading-snug text-foreground">
+                    <History className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                    {entry.action}
+                  </span>
+                </TableCell>
+                <TableCell className="hidden max-w-[14rem] py-2 align-top whitespace-normal text-[11px] text-muted-foreground md:table-cell">
+                  <span className="break-all">{entry.actor}</span>
+                </TableCell>
+                <TableCell className="py-2 align-top whitespace-normal text-[11px]">
+                  <span className="text-muted-foreground">{entry.targetType}:</span>{' '}
+                  <span className="break-all font-mono text-foreground">{entry.targetId}</span>
+                  <span className="mt-0.5 block break-all text-muted-foreground md:hidden">{entry.actor}</span>
+                </TableCell>
+                <TableCell className="py-2 pr-4 align-top text-right text-[11px] tabular-nums text-muted-foreground">
+                  <time dateTime={entry.createdAt ?? undefined} title={formatDateTime(entry.createdAt)}>
+                    {entry.createdAt ? formatRelative(entry.createdAt) : 'Not available'}
+                  </time>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       )}
-    </section>
+    </ConsolePanel>
   )
 }

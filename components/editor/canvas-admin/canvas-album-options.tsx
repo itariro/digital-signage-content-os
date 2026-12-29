@@ -1,12 +1,12 @@
 'use client'
 
+import { Plus } from 'lucide-react'
 import type { CanvasAlbum, CanvasLayer, CanvasScene } from '@/lib/types'
 import { CANVAS_TRANSITION_KINDS } from '@/lib/types'
 import { CANVAS_PALETTES } from '@/lib/canvas/palettes'
 import { syncCanvasAlbumLayers } from '@/lib/canvas/composition'
 import { DEFAULT_STYLE } from '@/lib/widgets'
-import { Section } from '@/components/editor/controls'
-import { Button } from '@/components/ui/button'
+import { EditorButton } from '@/components/editor/controls'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -18,6 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { ConsolePanel } from '../frame-admin/console-panel'
 
 const DIRECTION_OPTIONS = [
   { value: 'left', label: 'Left' },
@@ -89,137 +90,171 @@ export function CanvasAlbumOptions({
     update({ layers: next })
   }
 
+  const addLayer = () => {
+    if (layers.length >= 3) return
+    update({
+      layers: [...layers, {
+        id: `layer-${layers.length + 1}`,
+        name: `Layer ${layers.length + 1}`,
+        enabled: true,
+        scenes: [newScene('sync-test')],
+        order: 'sequence',
+        crossfadeMs: 400,
+      }],
+    })
+  }
+
   return (
-    <Section title="Composition" className="rounded-lg border border-border bg-card p-4">
-      <Field className="gap-1">
-        <FieldLabel htmlFor="canvas-album-palette">Palette</FieldLabel>
-        <Select
-          items={[{ value: 'none', label: 'Built-in defaults' }, ...CANVAS_PALETTES.map((palette) => ({ value: palette.id, label: palette.name }))]}
-          value={album.paletteId ?? 'none'}
-          onValueChange={(next) => next !== null && update({ paletteId: next === 'none' ? undefined : String(next) as CanvasAlbum['paletteId'] })}
+    <ConsolePanel
+      title="Composition"
+      subtitle="Palette, transitions, and layered scenes"
+      actions={
+        <EditorButton
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={layers.length >= 3}
+          onClick={addLayer}
+          className="h-8 text-xs"
         >
-          <SelectTrigger id="canvas-album-palette" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent alignItemWithTrigger={false}>
-            <SelectGroup>
-              <SelectItem value="none">Built-in defaults</SelectItem>
-              {CANVAS_PALETTES.map((palette) => (
-                <SelectItem key={palette.id} value={palette.id}>{palette.name}</SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      </Field>
-
-      <div className="grid grid-cols-3 gap-3">
+          <Plus className="mr-1.5 size-3.5" aria-hidden />
+          Add layer
+        </EditorButton>
+      }
+    >
+      <div className="flex flex-col gap-4 p-4">
         <Field className="gap-1">
-          <FieldLabel htmlFor="canvas-transition">Transition</FieldLabel>
+          <FieldLabel htmlFor="canvas-album-palette">Palette</FieldLabel>
           <Select
-            items={TRANSITION_OPTIONS}
-            value={transition.kind}
-            onValueChange={(next) => next !== null && update({ transition: { ...transition, kind: String(next) as NonNullable<CanvasAlbum['transition']>['kind'] } })}
+            items={[{ value: 'none', label: 'Built-in defaults' }, ...CANVAS_PALETTES.map((palette) => ({ value: palette.id, label: palette.name }))]}
+            value={album.paletteId ?? 'none'}
+            onValueChange={(next) => next !== null && update({ paletteId: next === 'none' ? undefined : String(next) as CanvasAlbum['paletteId'] })}
           >
-            <SelectTrigger id="canvas-transition" className="w-full">
+            <SelectTrigger id="canvas-album-palette" className="h-9 w-full text-xs">
               <SelectValue />
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
               <SelectGroup>
-                {TRANSITION_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                <SelectItem value="none">Built-in defaults</SelectItem>
+                {CANVAS_PALETTES.map((palette) => (
+                  <SelectItem key={palette.id} value={palette.id}>{palette.name}</SelectItem>
                 ))}
               </SelectGroup>
             </SelectContent>
           </Select>
         </Field>
-        <Field className="gap-1">
-          <FieldLabel htmlFor="canvas-transition-duration">Duration (ms)</FieldLabel>
-          <Input
-            id="canvas-transition-duration"
-            type="number"
-            min={0}
-            max={10000}
-            step={100}
-            value={transition.durationMs}
-            onChange={(event) => update({ transition: { ...transition, durationMs: Number(event.target.value) } })}
-          />
-        </Field>
-        <Field className="gap-1">
-          <FieldLabel htmlFor="canvas-transition-direction">Direction</FieldLabel>
-          <Select
-            items={DIRECTION_OPTIONS}
-            value={transition.direction}
-            onValueChange={(next) => next !== null && update({ transition: { ...transition, direction: String(next) as NonNullable<CanvasAlbum['transition']>['direction'] } })}
-          >
-            <SelectTrigger id="canvas-transition-direction" className="w-full">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent alignItemWithTrigger={false}>
-              <SelectGroup>
-                {DIRECTION_OPTIONS.map((option) => (
-                  <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
-                ))}
-              </SelectGroup>
-            </SelectContent>
-          </Select>
-        </Field>
-      </div>
 
-      <h4 className="text-sm font-medium">Layers</h4>
-      {layers.map((layer, index) => (
-        <div key={layer.id} className="grid gap-2 rounded-lg border border-border p-3">
-          <div className="flex items-center gap-3">
-            <Checkbox
-              checked={layer.enabled}
-              onCheckedChange={(checked) => updateLayer(index, { enabled: checked === true })}
-              aria-label={`Enable ${layer.name}`}
-            />
-            <Input
-              value={layer.name}
-              onChange={(event) => updateLayer(index, { name: event.target.value })}
-              aria-label={`Name of layer ${index + 1}`}
-              className="min-w-0 flex-1"
-            />
-          </div>
-          <p className="text-xs text-muted-foreground">{layer.scenes.length} scene(s), {layer.order}, {layer.crossfadeMs} ms fade</p>
-          <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" size="sm" onClick={() => updateLayer(index, { scenes: [...layer.scenes, newScene('sync-test')] })}>
-              Add sync test
-            </Button>
-            <Button type="button" variant="secondary" size="sm" onClick={() => updateLayer(index, { scenes: [...layer.scenes, newScene('marquee')] })}>
-              Add marquee
-            </Button>
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              disabled={layer.scenes.length === 0}
-              onClick={() => updateLayer(index, { scenes: layer.scenes.slice(0, -1) })}
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field className="gap-1">
+            <FieldLabel htmlFor="canvas-transition">Transition</FieldLabel>
+            <Select
+              items={TRANSITION_OPTIONS}
+              value={transition.kind}
+              onValueChange={(next) => next !== null && update({ transition: { ...transition, kind: String(next) as NonNullable<CanvasAlbum['transition']>['kind'] } })}
             >
-              Remove last scene
-            </Button>
-          </div>
+              <SelectTrigger id="canvas-transition" className="h-9 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {TRANSITION_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
+          <Field className="gap-1">
+            <FieldLabel htmlFor="canvas-transition-duration">Duration (ms)</FieldLabel>
+            <Input
+              id="canvas-transition-duration"
+              type="number"
+              min={0}
+              max={10000}
+              step={100}
+              value={transition.durationMs}
+              onChange={(event) => update({ transition: { ...transition, durationMs: Number(event.target.value) } })}
+              className="h-9 font-mono text-xs tabular-nums"
+            />
+          </Field>
+          <Field className="gap-1">
+            <FieldLabel htmlFor="canvas-transition-direction">Direction</FieldLabel>
+            <Select
+              items={DIRECTION_OPTIONS}
+              value={transition.direction}
+              onValueChange={(next) => next !== null && update({ transition: { ...transition, direction: String(next) as NonNullable<CanvasAlbum['transition']>['direction'] } })}
+            >
+              <SelectTrigger id="canvas-transition-direction" className="h-9 w-full text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {DIRECTION_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </Field>
         </div>
-      ))}
 
-      <Button
-        type="button"
-        variant="secondary"
-        size="sm"
-        disabled={layers.length >= 3}
-        onClick={() => update({
-          layers: [...layers, {
-            id: `layer-${layers.length + 1}`,
-            name: `Layer ${layers.length + 1}`,
-            enabled: true,
-            scenes: [newScene('sync-test')],
-            order: 'sequence',
-            crossfadeMs: 400,
-          }],
-        })}
-      >
-        Add layer
-      </Button>
-    </Section>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">Layers</h4>
+            <span className="text-[11px] tabular-nums text-muted-foreground">{layers.length} of 3</span>
+          </div>
+          {layers.map((layer, index) => (
+            <div key={layer.id} className="flex flex-col gap-3 rounded-md border border-border bg-muted/20 p-3">
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  checked={layer.enabled}
+                  onCheckedChange={(checked) => updateLayer(index, { enabled: checked === true })}
+                  aria-label={`Enable ${layer.name}`}
+                />
+                <Input
+                  value={layer.name}
+                  onChange={(event) => updateLayer(index, { name: event.target.value })}
+                  aria-label={`Name of layer ${index + 1}`}
+                  className="h-8 min-w-0 flex-1 text-xs font-medium"
+                />
+              </div>
+              <p className="font-mono text-[11px] text-muted-foreground">
+                {layer.scenes.length} scene(s), {layer.order}, {layer.crossfadeMs} ms fade
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <EditorButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => updateLayer(index, { scenes: [...layer.scenes, newScene('sync-test')] })}
+                  className="h-7 text-xs"
+                >
+                  Add sync test
+                </EditorButton>
+                <EditorButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => updateLayer(index, { scenes: [...layer.scenes, newScene('marquee')] })}
+                  className="h-7 text-xs"
+                >
+                  Add marquee
+                </EditorButton>
+                <EditorButton
+                  type="button"
+                  variant="quiet"
+                  size="sm"
+                  disabled={layer.scenes.length === 0}
+                  onClick={() => updateLayer(index, { scenes: layer.scenes.slice(0, -1) })}
+                  className="h-7 text-xs"
+                >
+                  Remove last scene
+                </EditorButton>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </ConsolePanel>
   )
 }
