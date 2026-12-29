@@ -11,6 +11,7 @@ import { SYSTEM_CLOCK, syncedCanvasTime } from '@/lib/canvas/clock'
 import { getCanvasClock } from '@/lib/canvas/clock-service'
 import { listCanvasStates } from '@/lib/canvas/state-store'
 import { summarizeFrameOutput } from '@/lib/frame-output'
+import { getDecision } from '@/lib/engine/state'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { remoteEntityId } from '@/lib/sync/ids'
 
@@ -46,13 +47,26 @@ export async function GET() {
   return NextResponse.json(await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
     const layouts = Array.isArray(store?.layouts) ? store.layouts : []
+    // Top-level layout fields are the configured local fallback that PATCH
+    // edits through activeId. output.* is what is actually on screen.
+    const fallbackLayout = layouts.find((layout) => layout.id === store?.activeId) ?? null
+    let decisionLayoutId: string | undefined
+    if (store?.experiences?.enabled === true && Array.isArray(store.experiences.rules) && store.experiences.rules.length > 0) {
+      try {
+        const { decision } = await getDecision(document.identifier, now, { recordHistory: false })
+        if (decision.layoutId) decisionLayoutId = decision.layoutId
+      } catch (error) {
+        console.error('[frames] Failed to resolve the display decision:', error)
+      }
+    }
     const row = canvasById.get(remoteEntityId(document.identifier))
-    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime())
+    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime(),
+      decisionLayoutId ? { localLayoutId: decisionLayoutId } : undefined)
     return {
       id: document.identifier,
       name: document.name,
-      layoutId: output.layoutId,
-      layoutName: output.layoutName,
+      layoutId: fallbackLayout?.id ?? null,
+      layoutName: fallbackLayout?.name ?? null,
       layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
       resolutionWidth: document.resolutionWidth,
       resolutionHeight: document.resolutionHeight,

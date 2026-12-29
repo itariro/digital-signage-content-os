@@ -166,6 +166,34 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('screen shows canvas background, slot 2 of 3')
   })
 
+  it('selects the configured fallback layout while the output shows the effective layout', () => {
+    state.frames = [{
+      ...frame,
+      layoutId: 'l1',
+      layoutName: 'Morning',
+      layouts: [{ id: 'l1', name: 'Morning' }, { id: 'l2', name: 'Evening' }],
+      output: {
+        mode: 'local',
+        layoutId: 'l2',
+        layoutName: 'Evening',
+        albumName: null,
+        canvasId: null,
+        canvasName: null,
+        canvasRevision: null,
+        slotId: null,
+        marker: null,
+        count: null,
+        effectiveAt: null,
+        releaseAt: null,
+        identifyUntil: null,
+        preRoll: false,
+      },
+    }]
+    const html = render()
+    expect(html).toContain('Screen: local layout Evening')
+    expect(html).toContain('data-slot="select-value" class="flex flex-1 text-left">Morning</span>')
+  })
+
   it('shows a sync error instead of unpaired status', () => {
     state.frames = [{
       ...frame,

@@ -142,7 +142,10 @@ export function CanvasStage({
         className={viewportProp
           ? 'relative overflow-hidden bg-black'
           : 'relative h-dvh w-screen overflow-hidden bg-black'}
-        style={viewportProp ? { width: viewportProp.width, height: viewportProp.height } : undefined}
+        style={{
+          ...(viewportProp ? { width: viewportProp.width, height: viewportProp.height } : {}),
+          containerType: 'size',
+        }}
         data-canvas-frame={frameId}
       >
         <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
@@ -162,7 +165,7 @@ export function CanvasStage({
   return (
     <div
       className="relative overflow-hidden bg-black"
-      style={{ width: slot.w * scale, height: slot.h * scale }}
+      style={{ width: slot.w * scale, height: slot.h * scale, containerType: 'size' }}
       data-canvas-frame={frameId}
     >
       <div
@@ -219,10 +222,10 @@ export function CanvasStage({
           </div>
         )}
 
-        <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
         {night && <NightOverlay night={night} />}
         {config.notifications === 'show' && <FrameNoticeLayer />}
       </div>
+      <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
     </div>
   )
 }

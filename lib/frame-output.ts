@@ -106,10 +106,24 @@ function normalizeSchedule(value: unknown): FrameSchedule {
   }
 }
 
-function localSelection(store: FrameOutputStore, nowMs: number): { layout: Layout | null; album: Album | null } {
+function albumFor(layout: Layout | null, albums: Album[]): Album | null {
+  return layout?.settings?.albumId
+    ? albums.find((entry) => entry.id === layout.settings.albumId) ?? null
+    : null
+}
+
+function localSelection(
+  store: FrameOutputStore,
+  nowMs: number,
+  localLayoutId?: string | null,
+): { layout: Layout | null; album: Album | null } {
   const raw = store as Partial<FrameOutputStore> | null | undefined
   const layouts = Array.isArray(raw?.layouts) ? raw.layouts : []
   const albums = Array.isArray(raw?.albums) ? raw.albums : []
+  if (localLayoutId) {
+    const selected = layouts.find((layout) => layout.id === localLayoutId)
+    if (selected) return { layout: selected, album: albumFor(selected, albums) }
+  }
   const timezone = rawTimezone(raw)
   const resolved = resolveDisplay(
     { activeId: raw?.activeId ?? null, layouts, schedule: normalizeSchedule(raw?.schedule) },
@@ -121,10 +135,7 @@ function localSelection(store: FrameOutputStore, nowMs: number): { layout: Layou
     const experience = experienceLayout(layouts, nowMs, experiences)
     if (experience) layout = experience
   }
-  const album = layout?.settings?.albumId
-    ? albums.find((entry) => entry.id === layout.settings.albumId) ?? null
-    : null
-  return { layout, album }
+  return { layout, album: albumFor(layout, albums) }
 }
 
 function baseSummary(mode: FrameOutputMode, layout: Layout | null, albumName: string | null): FrameOutputSummary {
@@ -171,14 +182,20 @@ function deploymentSummary(
   }
 }
 
+export type FrameOutputOptions = {
+  /** Local layout chosen by the live display decision, when available. */
+  localLayoutId?: string | null
+}
+
 export function summarizeFrameOutput(
   store: FrameOutputStore,
   canvasData: CanvasState | null | undefined,
   nowMs = Date.now(),
   localNowMs = nowMs,
+  options?: FrameOutputOptions,
 ): FrameOutputSummary {
   const canvas = sanitizeCanvasState(canvasData)
-  const { layout, album } = localSelection(store, localNowMs)
+  const { layout, album } = localSelection(store, localNowMs, options?.localLayoutId)
   if (!canvas) return baseSummary('local', layout, album?.name ?? null)
 
   const liveCandidate = canvas.pending && nowMs >= canvas.pending.effectiveAt ? canvas.pending : canvas.active

@@ -1,5 +1,7 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
+
+vi.mock('@/lib/weather', () => ({ fetchWeather: vi.fn().mockResolvedValue(undefined) }))
 
 const env = process.env as Record<string, string | undefined>
 
@@ -176,6 +178,87 @@ describe('GET /api/frames output metadata', () => {
       mode: 'local',
       layoutId: 'layout-2',
       layoutName: 'Scheduled Layout',
+    })
+    // Top-level layout fields stay on the configured fallback so PATCH and the
+    // selector edit the same value.
+    expect(body[0]).toMatchObject({
+      layoutId: 'layout-1',
+      layoutName: 'Local Layout',
+    })
+  })
+
+  it('reports the same Experience layout the display decision picks from history', async () => {
+    const experienceStore = {
+      ...baseStore,
+      activeId: 'layout-1',
+      layouts: [
+        {
+          ...baseStore.layouts[0],
+          id: 'layout-1',
+          name: 'Morning',
+          settings: { ...baseStore.layouts[0].settings, albumId: 'album-1' },
+        },
+        {
+          ...baseStore.layouts[0],
+          id: 'layout-2',
+          name: 'Evening',
+          settings: { ...baseStore.layouts[0].settings, albumId: 'album-2' },
+        },
+      ],
+      albums: [
+        { id: 'album-1', name: 'Morning Album' },
+        { id: 'album-2', name: 'Evening Album' },
+      ],
+      experiences: {
+        enabled: true,
+        rules: [
+          {
+            id: 'rule-morning',
+            name: 'Morning rule',
+            enabled: true,
+            priority: 100,
+            when: { days: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] },
+            then: { layoutId: 'layout-1', state: 'action', score: 0, durationMs: 0 },
+          },
+          {
+            id: 'rule-evening',
+            name: 'Evening rule',
+            enabled: true,
+            priority: 90,
+            when: { days: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] },
+            then: { layoutId: 'layout-2', state: 'action', score: 0, durationMs: 0 },
+          },
+        ],
+        settings: { schoolHolidays: [], timezone: 'UTC' },
+      },
+    }
+    await freshDb()
+    await seed(experienceStore)
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb().insert(getTables().displayHistory).values({
+      frameId: 'home',
+      decisionId: 'previous-decision',
+      ruleId: 'rule-morning',
+      layoutId: 'layout-1',
+      shownAt: new Date(),
+      score: 140,
+    })
+
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    // History penalises the 100-point rule enough for the 90-point rule to win,
+    // unlike a stateless resolution that would pick Morning.
+    expect(body[0].output).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Evening',
+      albumName: 'Evening Album',
+    })
+    expect(body[0]).toMatchObject({
+      layoutId: 'layout-1',
+      layoutName: 'Morning',
     })
   })
 

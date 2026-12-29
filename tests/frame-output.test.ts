@@ -286,6 +286,26 @@ describe('summarizeFrameOutput', () => {
       canvasName: 'Preview Wall',
     })
   })
+
+  it('uses the display decision layout override for local status and album', () => {
+    const s = store()
+    s.layouts.push({
+      ...s.layouts[0],
+      id: 'layout-2',
+      name: 'Decision Layout',
+      settings: { ...s.layouts[0].settings, albumId: 'album-1' },
+    })
+    expect(summarizeFrameOutput(s, null, 2_000, 2_000, { localLayoutId: 'layout-2' })).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Decision Layout',
+      albumName: 'Wall Album',
+    })
+    expect(summarizeFrameOutput(s, null, 2_000, 2_000, { localLayoutId: 'missing' })).toMatchObject({
+      layoutId: 'layout-1',
+      albumName: 'Local Album',
+    })
+  })
 })
 
 describe('liveCanvasOutput', () => {
