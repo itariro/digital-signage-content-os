@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resolveOptionalTimezone } from '@/lib/zoned-time'
+import { frameHostTimezone, resolveOptionalTimezone } from '@/lib/zoned-time'
 
 describe('resolveOptionalTimezone', () => {
   it('prefers a configured schedule timezone', () => {
@@ -13,5 +13,17 @@ describe('resolveOptionalTimezone', () => {
   it('returns undefined so callers keep browser-local time when neither is available', () => {
     expect(resolveOptionalTimezone(undefined, undefined)).toBeUndefined()
     expect(resolveOptionalTimezone('', '')).toBeUndefined()
+  })
+})
+
+describe('frameHostTimezone', () => {
+  it('only exposes the server timezone on a local sqlite frame host', () => {
+    expect(frameHostTimezone('postgres')).toBeUndefined()
+    expect(frameHostTimezone('sqlite')).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC')
+  })
+
+  it('keeps hosted screens on browser-local time unless an Experience timezone is configured', () => {
+    expect(resolveOptionalTimezone(undefined, frameHostTimezone('postgres'))).toBeUndefined()
+    expect(resolveOptionalTimezone('America/Los_Angeles', frameHostTimezone('postgres'))).toBe('America/Los_Angeles')
   })
 })

@@ -108,7 +108,31 @@ describe('local frame dashboard service', () => {
     await seed()
     env.INSTANCE_ID = 'local-1'
     const { putCanvasState } = await import('@/lib/canvas/state-store')
-    await putCanvasState('local-1', { v: 1, active: null, pending: null, identify: null })
+    await putCanvasState('local-1', {
+      v: 1,
+      active: {
+        canvasId: 'wall',
+        name: 'Wall',
+        revision: 1,
+        effectiveAt: 0,
+        releaseAt: null,
+        slotId: 'a',
+        config: {
+          arrangement: 'row',
+          gap: 0,
+          align: 'center',
+          slots: [{ id: 'a', frameId: null, offset: { x: 0, y: 0 }, scale: 1 }],
+          background: '#000000',
+          markers: 'identify',
+          notifications: 'suppress',
+          nightMode: 'inherit',
+          maxFps: 30,
+        },
+        album: null,
+      },
+      pending: null,
+      identify: null,
+    })
     const { recordDisplayReport } = await import('@/lib/canvas/reporter')
     recordDisplayReport('local-1', {
       appliedRevision: 7,

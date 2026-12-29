@@ -15,12 +15,24 @@ export type FrameClockSample = {
   frameTimeMs: number
   /** Browser clock when that snapshot arrived. */
   receivedAtMs: number
+  /** Browser clock when the snapshot request started. */
+  requestedAtMs?: number
 }
 
 function frameSkewMs(sample?: FrameClockSample | null): number {
   if (!sample) return 0
-  const { frameTimeMs, receivedAtMs } = sample
+  const { frameTimeMs, receivedAtMs, requestedAtMs } = sample
   if (!Number.isFinite(frameTimeMs) || !Number.isFinite(receivedAtMs)) return 0
+  if (
+    requestedAtMs !== undefined &&
+    Number.isFinite(requestedAtMs) &&
+    requestedAtMs <= receivedAtMs
+  ) {
+    // The frame clock is sampled somewhere during the request. Use the
+    // request midpoint so round-trip latency and parsing are not mistaken
+    // for a clock skew.
+    return frameTimeMs - (requestedAtMs + receivedAtMs) / 2
+  }
   return frameTimeMs - receivedAtMs
 }
 

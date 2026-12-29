@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import type { CanvasState } from '@/lib/types'
+import { clearDisplayReport } from './reporter'
 
 export type CanvasStateRow = {
   instanceId: string
@@ -28,6 +29,15 @@ export type MemberReport = {
 
 const EMPTY_STATE: CanvasState = { v: 1, active: null, pending: null, identify: null }
 const REPORT_THROTTLE_MS = 10_000
+
+function hasCanvasActivity(data: CanvasState): boolean {
+  return Boolean(data.active || data.pending || data.identify)
+}
+
+function affectedRows(result: unknown): number {
+  const counts = result as { changes?: number; rowCount?: number } | undefined
+  return Number(counts?.changes ?? counts?.rowCount ?? 0)
+}
 
 function table() {
   return getTables().canvasState
@@ -129,6 +139,7 @@ export async function putCanvasState(instanceId: string, data: CanvasState): Pro
     .insert(table())
     .values({ instanceId, revision, data, updatedAt: now })
     .onConflictDoUpdate({ target: table().instanceId, set: { revision, data, updatedAt: now } })
+  if (!hasCanvasActivity(data)) clearDisplayReport(instanceId)
   await rememberRevision(instanceId, revision)
   return revision
 }
@@ -145,6 +156,7 @@ export async function applyRemoteCanvasState(instanceId: string, revision: numbe
     .insert(table())
     .values({ instanceId, revision, data, updatedAt: now })
     .onConflictDoUpdate({ target: table().instanceId, set: { revision, data, updatedAt: now } })
+  if (!hasCanvasActivity(data)) clearDisplayReport(instanceId)
   await rememberRevision(instanceId, revision)
   return revision
 }
@@ -152,6 +164,7 @@ export async function applyRemoteCanvasState(instanceId: string, revision: numbe
 export async function deleteCanvasState(instanceId: string): Promise<void> {
   const db = getDb()
   await db.delete(table()).where(eq(table().instanceId, instanceId))
+  clearDisplayReport(instanceId)
 }
 
 function clampNumber(value: number | null, min: number, max: number): number | null {
@@ -206,9 +219,10 @@ export async function pruneCanvasState(
   })
   const db = getDb()
   for (const row of expired) {
-    await db
+    const result = await db
       .delete(table())
       .where(and(eq(table().instanceId, row.instanceId), eq(table().revision, row.revision)))
+    if (affectedRows(result) > 0) clearDisplayReport(row.instanceId)
   }
   return expired.length
 }

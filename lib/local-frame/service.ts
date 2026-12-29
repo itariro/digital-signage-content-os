@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
-import { getCanvasState } from '@/lib/canvas/state-store'
+import { getCanvasState, pruneCanvasState } from '@/lib/canvas/state-store'
 import { getDisplayReport } from '@/lib/canvas/reporter'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { computeUsagePct, type FleetFrameSummary, type InstanceCommandRecord, type InstanceDashboardData, type InstanceTelemetryPayload } from '@/lib/console/telemetry-types'
@@ -85,6 +85,7 @@ export async function buildLocalFleetSummary(): Promise<FleetFrameSummary> {
 export async function buildLocalDashboard(): Promise<InstanceDashboardData> {
   const instanceId = localFrameId()
   await recoverStaleCommands(instanceId)
+  await pruneCanvasState()
   const [telemetry, frame, canvas, conflicts, commands, enrollment, updateCommand] = await Promise.all([
     collectFrameTelemetry(),
     localFrameRow(),
@@ -130,14 +131,14 @@ export async function buildLocalDashboard(): Promise<InstanceDashboardData> {
       reportedAt: telemetryPayload.reportedAt ?? now,
       updatedAt: now,
     },
-    canvas: canvas || displayReport
+    canvas: canvas
       ? {
-          revision: canvas?.revision ?? 0,
-          reportedRevision: displayReport?.appliedRevision ?? canvas?.reportedRevision ?? null,
-          viewportW: displayReport?.viewportW ?? canvas?.viewportW ?? null,
-          viewportH: displayReport?.viewportH ?? canvas?.viewportH ?? null,
-          fpsAvg: displayReport?.fpsAvg ?? canvas?.fpsAvg ?? null,
-          reportedAt: toIso(canvas?.reportedAt),
+          revision: canvas.revision,
+          reportedRevision: displayReport?.appliedRevision ?? canvas.reportedRevision ?? null,
+          viewportW: displayReport?.viewportW ?? canvas.viewportW ?? null,
+          viewportH: displayReport?.viewportH ?? canvas.viewportH ?? null,
+          fpsAvg: displayReport?.fpsAvg ?? canvas.fpsAvg ?? null,
+          reportedAt: toIso(canvas.reportedAt),
         }
       : null,
     openConflictsCount: conflicts,

@@ -20,6 +20,11 @@ export function getDisplayReport(instanceId: string): DisplayReport | null {
   return reports.get(instanceId) ?? null
 }
 
+/** Drop the report when canvas playback ends so stale stats cannot outlive it. */
+export function clearDisplayReport(instanceId: string): void {
+  reports.delete(instanceId)
+}
+
 export function resetDisplayReport(): void {
   reports.clear()
 }

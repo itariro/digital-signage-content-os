@@ -9,7 +9,7 @@ import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
 import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
 import { clockParts, resolveDisplay } from '@/lib/schedule'
-import { liveCanvasOutput } from '@/lib/frame-output'
+import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
 import { FrameOutputStatus } from './frame-output-status'
@@ -94,7 +94,7 @@ export function Editor({
   clerkEnabled?: boolean
   initialPanel?: 'frames' | null
 }) {
-  const { store, call } = useFrameStore(initialStore, frameId)
+  const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
   const theme = useEditorTheme()
   const { state, dirty } = editor
@@ -119,23 +119,39 @@ export function Editor({
   // The canvas poll can see a deployment or Identify before the directory
   // does; prefer what the render model says is live right now.
   const canvasOutput = localOutput ? liveCanvasOutput(localOutput, localCanvas.model, syncedNowMs) : null
-  const effectiveOutput = canvasOutput ?? localOutput
+  const localNowMs = now?.getTime() ?? Date.now()
+  const canvasSnapshotKnown = singleFrame && localCanvas.snapshot !== null
+  // The directory polls slower than the canvas snapshot, so a mode the render
+  // model no longer confirms is stale. Fall back to the local layout summary
+  // and refresh the directory instead of keeping an old canvas status on screen.
+  const staleDirectoryMode = Boolean(
+    canvasSnapshotKnown &&
+    localOutput &&
+    localOutput.mode !== 'local' &&
+    (
+      localCanvas.model === null ||
+      ((localOutput.mode === 'canvas' || localOutput.mode === 'identify') && canvasOutput === null)
+    ),
+  )
+  const directoryOutput = staleDirectoryMode && localOutput
+    ? summarizeFrameOutput(store, null, syncedNowMs, localNowMs)
+    : localOutput
+  const effectiveOutput = canvasOutput ?? directoryOutput
   const takeoverEffectiveAt = localCanvas.model?.takeover?.deployment.effectiveAt
   // The directory is polled, so it can still say scheduled after the screen has switched.
   const scheduledDue = localOutput?.mode === 'scheduled' &&
     takeoverEffectiveAt !== undefined &&
     syncedNowMs >= takeoverEffectiveAt
   const directoryDrift = Boolean(
-    canvasOutput &&
-    localOutput &&
-    localOutput.mode !== canvasOutput.mode,
+    (canvasOutput && localOutput && localOutput.mode !== canvasOutput.mode) ||
+    (staleDirectoryMode && localOutput && localOutput.mode !== 'local'),
   )
   // Requiring directory output keeps the status strip, and its way back to the editor, on screen.
   const liveOutputActive = Boolean(
     singleFrame &&
     localCanvas.model &&
     localOutput &&
-    (canvasOutput !== null || localOutput.mode === 'canvas' || localOutput.mode === 'identify' || scheduledDue),
+    (canvasOutput !== null || scheduledDue),
   )
   const weather = useWeather(state.settings)
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>

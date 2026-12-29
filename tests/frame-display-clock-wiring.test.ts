@@ -13,9 +13,24 @@ describe('frame clock wiring', () => {
   })
 
   it('samples the frame host clock alongside the canvas snapshot', () => {
-    expect(display).toContain('receivedAt: Date.now()')
+    const fetchers = [
+      display.slice(display.indexOf('const canvasFetcher ='), display.indexOf('function subscribeResize')),
+      hook.slice(hook.indexOf('const fetcher ='), hook.indexOf('export function useCanvasOutput')),
+    ]
+    for (const fetcher of fetchers) {
+      const requestedAt = fetcher.indexOf('const requestedAt = Date.now()')
+      const fetched = fetcher.indexOf('await ')
+      const receivedAt = fetcher.indexOf('const receivedAt = Date.now()')
+      const parsed = fetcher.indexOf('.json()')
+      expect(requestedAt).toBeGreaterThanOrEqual(0)
+      expect(fetched).toBeGreaterThan(requestedAt)
+      expect(receivedAt).toBeGreaterThan(fetched)
+      expect(parsed).toBeGreaterThan(receivedAt)
+      expect(fetcher).toContain('return { ...data, requestedAt, receivedAt }')
+    }
     expect(display).toContain('useCanvasClock(canvasData?.clock ?? SYSTEM_CLOCK, frameClock)')
-    expect(hook).toContain('receivedAt: Date.now()')
+    expect(display).toContain('requestedAtMs: canvasData.requestedAt')
     expect(hook).toContain('useCanvasClock(data?.clock ?? SYSTEM_CLOCK, frameClock)')
+    expect(hook).toContain('requestedAtMs: data.requestedAt')
   })
 })

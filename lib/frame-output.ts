@@ -254,11 +254,14 @@ export function liveCanvasOutput(
     : null
   const identify = model.identify && model.identify.until > canvasNowMs ? model.identify : null
 
+  // A deployment without an album must not inherit a stale local/previous
+  // album name from the slower directory response.
+  const modelAlbumName = model.takeover?.deployment.album?.name ?? null
   if (identify) {
     return {
       ...directoryOutput,
       mode: 'identify',
-      albumName: liveTakeover?.album?.name ?? directoryOutput.albumName ?? null,
+      albumName: modelAlbumName,
       canvasId: liveTakeover?.canvasId ?? directoryOutput.canvasId ?? null,
       canvasName: identify.canvasName ?? liveTakeover?.name ?? directoryOutput.canvasName ?? null,
       canvasRevision: liveTakeover?.revision ?? directoryOutput.canvasRevision ?? null,
@@ -275,7 +278,7 @@ export function liveCanvasOutput(
   return {
     ...directoryOutput,
     mode: 'canvas',
-    albumName: liveTakeover.album?.name ?? directoryOutput.albumName ?? null,
+    albumName: liveTakeover.album?.name ?? null,
     canvasId: liveTakeover.canvasId ?? directoryOutput.canvasId ?? null,
     canvasName: liveTakeover.name ?? directoryOutput.canvasName ?? null,
     canvasRevision: liveTakeover.revision ?? directoryOutput.canvasRevision ?? null,

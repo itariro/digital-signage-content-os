@@ -347,10 +347,45 @@ describe('liveCanvasOutput', () => {
       mode: 'identify',
       canvasName: 'Preview Wall',
       layoutName: 'Local Layout',
+      albumName: null,
       marker: 1,
       count: 2,
       identifyUntil: 5_000,
     })
     expect(liveCanvasOutput(directoryOutput(), model, 5_000)).toBeNull()
+  })
+
+  it('does not reuse the directory album when the live deployment has no album', () => {
+    const model = {
+      identify: null,
+      takeover: { deployment: deployment({ album: null }) },
+    } as unknown as CanvasRenderModel
+
+    expect(directoryOutput().albumName).toBe('Local Album')
+    expect(liveCanvasOutput(directoryOutput(), model, 2_000)).toMatchObject({
+      mode: 'canvas',
+      canvasName: 'Preview Wall',
+      albumName: null,
+    })
+  })
+
+  it('clears the album name while identifying a deployment without an album', () => {
+    const model = {
+      identify: {
+        until: 5_000,
+        canvasName: 'Preview Wall',
+        frameId: 'frame-b',
+        label: null,
+        marker: 1,
+        count: 2,
+      },
+      takeover: { deployment: deployment({ album: null }) },
+    } as unknown as CanvasRenderModel
+
+    expect(liveCanvasOutput(directoryOutput(), model, 4_999)).toMatchObject({
+      mode: 'identify',
+      canvasName: 'Preview Wall',
+      albumName: null,
+    })
   })
 })

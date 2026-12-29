@@ -28,13 +28,15 @@ const fetcher = async (url: string) => {
 }
 
 const canvasFetcher = async (url: string): Promise<CanvasSnapshot> => {
+  const requestedAt = Date.now()
   const res = await fetch(url, {
     cache: 'no-store',
     headers: { 'Cache-Control': 'no-cache' },
   })
   if (!res.ok) throw new Error('Request failed')
+  const receivedAt = Date.now()
   const data = await res.json() as CanvasSnapshot
-  return { ...data, receivedAt: Date.now() }
+  return { ...data, requestedAt, receivedAt }
 }
 
 function subscribeResize(callback: () => void) {
@@ -56,6 +58,7 @@ type CanvasSnapshot = {
   clock: CanvasClock
   frameNow?: number
   timezone?: string
+  requestedAt?: number
   receivedAt?: number
   frame?: { screenWidthMm?: number | null; screenHeightMm?: number | null } | null
   frames?: { id: string; screenWidthMm?: number | null; screenHeightMm?: number | null }[] | null
@@ -91,7 +94,11 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
   const weather = useWeather(layout?.settings ?? { lat: 0, lon: 0, units: 'metric' })
 
   const frameClock = canvasData?.frameNow !== undefined && canvasData.receivedAt !== undefined
-    ? { frameTimeMs: canvasData.frameNow, receivedAtMs: canvasData.receivedAt }
+    ? {
+        frameTimeMs: canvasData.frameNow,
+        receivedAtMs: canvasData.receivedAt,
+        ...(canvasData.requestedAt !== undefined ? { requestedAtMs: canvasData.requestedAt } : {}),
+      }
     : null
   const syncedClock = useCanvasClock(canvasData?.clock ?? SYSTEM_CLOCK, frameClock)
   const syncedNow = syncedClock.now

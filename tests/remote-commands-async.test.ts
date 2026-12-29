@@ -22,9 +22,11 @@ beforeEach(() => {
 
 describe('executeRemoteCommand default executor', () => {
   it('uses async execFile and resolves only after the child exits', async () => {
-    let finish: (() => void) | null = null
+    const captured: { finish: () => void } = {
+      finish: () => { throw new Error('exec callback was not captured') },
+    }
     const impl: ExecCall = (_cmd, _args, _options, callback) => {
-      finish = () => callback(null, 'reloaded', '')
+      captured.finish = () => callback(null, 'reloaded', '')
     }
     cp.execFile.mockImplementation(impl)
 
@@ -36,14 +38,13 @@ describe('executeRemoteCommand default executor', () => {
       expect.any(Function),
     )
     expect(cp.execFileSync).not.toHaveBeenCalled()
-    expect(finish).not.toBeNull()
 
     let settled = false
     void pending.then(() => { settled = true })
     await Promise.resolve()
     expect(settled).toBe(false)
 
-    finish!()
+    captured.finish()
     await expect(pending).resolves.toMatchObject({ ok: true, stdout: 'reloaded' })
   })
 

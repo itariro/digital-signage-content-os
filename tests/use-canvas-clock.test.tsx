@@ -73,4 +73,16 @@ describe('useCanvasClock', () => {
     // Browser clock: 1,000,000. Frame host: +1,000,000. Console: +5,000.
     expect(Number(view.getByTestId('now').textContent)).toBe(2_005_000)
   })
+
+  it('compensates for request latency using the request midpoint', () => {
+    vi.setSystemTime(new Date(1_000_000))
+    const frameClock = {
+      frameTimeMs: 1_000_000,
+      requestedAtMs: 999_800,
+      receivedAtMs: 1_000_200,
+    }
+    const view = render(<Probe value={clock(5_000)} frameClock={frameClock} />)
+    // Frame host and browser agree at the midpoint, so only the console offset applies.
+    expect(Number(view.getByTestId('now').textContent)).toBe(1_005_000)
+  })
 })

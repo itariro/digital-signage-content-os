@@ -211,6 +211,16 @@ describe('local editor under live canvas output', () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2))
   })
 
+  it('falls back to the local editor when the canvas snapshot loses live output', async () => {
+    directory('canvas')
+    canvas.model = null
+    renderEditor()
+
+    expect(screen.getByTestId('local-editor')).toBeTruthy()
+    expect(screen.queryByTestId('live-preview')).toBeNull()
+    await waitFor(() => expect(screen.queryByText('Screen: canvas Wall')).toBeNull())
+  })
+
   it('shows an active Identify before the directory reports it and hides it when it expires', async () => {
     directory('local')
     canvas.model = {

@@ -173,6 +173,7 @@ export function CanvasStage({
         style={{
           width: slot.w,
           height: slot.h,
+          containerType: 'size',
           transform: `${rotationStyle.transform ? `${rotationStyle.transform} ` : ''}scale(${scale})`,
           transformOrigin: rotationStyle.transformOrigin,
         }}
@@ -224,8 +225,8 @@ export function CanvasStage({
 
         {night && <NightOverlay night={night} />}
         {config.notifications === 'show' && <FrameNoticeLayer />}
+        <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
       </div>
-      <IdentifyOverlay model={model} clock={clock} syncedNow={syncedNow} frameId={frameId} />
     </div>
   )
 }

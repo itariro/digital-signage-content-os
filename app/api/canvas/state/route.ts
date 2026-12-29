@@ -5,6 +5,8 @@ import { getTables } from '@/lib/db/tables'
 import { getCanvasClock, SYSTEM_CLOCK } from '@/lib/canvas/clock-service'
 import { getCanvasState } from '@/lib/canvas/state-store'
 import { frameIdParam } from '@/lib/frames/request'
+import { frameHostTimezone } from '@/lib/zoned-time'
+import { getDatabaseMode } from '@/lib/db/mode'
 import { remoteEntityId } from '@/lib/sync/ids'
 
 export const dynamic = 'force-dynamic'
@@ -22,7 +24,7 @@ export async function GET(request: Request) {
   ])
   const frameNow = Date.now()
   const clock = process.env.INSTANCE_ID ? getCanvasClock(frameNow) : SYSTEM_CLOCK
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+  const timezone = frameHostTimezone(getDatabaseMode())
   const frames = frameRows.map((frame) => ({
     id: frame.identifier,
     screenWidthMm: frame.screenWidthMm ?? null,

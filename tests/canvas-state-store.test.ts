@@ -83,6 +83,32 @@ describe('canvas state store', () => {
     expect((await getCanvasState('frame-a'))?.revision).toBe(2)
   })
 
+  it('clears the display report when canvas activity ends or the row is removed', async () => {
+    await freshDb()
+    const { putCanvasState, deleteCanvasState } = await import('@/lib/canvas/state-store')
+    const { getDisplayReport, recordDisplayReport, resetDisplayReport } = await import('@/lib/canvas/reporter')
+    resetDisplayReport()
+    const active = {
+      ...state,
+      active: {
+        canvasId: 'wall', name: 'Wall', revision: 1, effectiveAt: 0, releaseAt: null,
+        slotId: 'a',
+        config: { arrangement: 'row' as const, gap: 0, align: 'center' as const, slots: [{ id: 'a', frameId: null, offset: { x: 0, y: 0 }, scale: 1 }], background: '#000000', markers: 'identify' as const, notifications: 'suppress' as const, nightMode: 'inherit' as const, maxFps: 30 as const },
+        album: null,
+      },
+    }
+    await putCanvasState('frame-a', active)
+    recordDisplayReport('frame-a', { appliedRevision: 1, viewportW: 1080, viewportH: 1920, fpsAvg: 29.5 })
+    expect(getDisplayReport('frame-a')).not.toBeNull()
+
+    await putCanvasState('frame-a', state)
+    expect(getDisplayReport('frame-a')).toBeNull()
+
+    recordDisplayReport('frame-a', { appliedRevision: 1, viewportW: 1080, viewportH: 1920, fpsAvg: 29.5 })
+    await deleteCanvasState('frame-a')
+    expect(getDisplayReport('frame-a')).toBeNull()
+  })
+
   it('records a report once and throttles repeats', async () => {
     await freshDb()
     const { getCanvasState, putCanvasState, recordCanvasReport } = await import('@/lib/canvas/state-store')

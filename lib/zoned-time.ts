@@ -48,6 +48,16 @@ export function resolveTimezone(timezone?: string): string {
 }
 
 /**
+ * The server timezone is only a valid fallback on a local frame host, where
+ * the server and display share one OS clock. A hosted console runs in its own
+ * region and the display browser's local timezone must win instead.
+ */
+export function frameHostTimezone(mode: 'sqlite' | 'postgres'): string | undefined {
+  if (mode !== 'sqlite') return undefined
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+}
+
+/**
  * Resolves an explicit (store) timezone or a frame-host fallback. Returns
  * undefined when neither is available so callers keep browser-local behavior.
  */
