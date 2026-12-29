@@ -53,8 +53,8 @@ describe('canvas admin console design', () => {
     // The list lives in a sidebar whose right border runs the full height of the panel.
     expect(sources.sidebar).toContain('aria-label={title}')
     expect(sources.sidebar).toContain('bg-sidebar')
-    expect(sources.sidebar).toContain('lg:h-full')
-    expect(sources.sidebar).toContain('lg:border-r')
+    expect(sources.sidebar).toContain('@3xl:h-full')
+    expect(sources.sidebar).toContain('@3xl:border-r')
     expect(sources.sidebar).toContain('overflow-y-auto')
     expect(sources.sidebar).toContain('aria-current={selected ? \'true\' : undefined}')
     expect(sources.sidebar).toContain('@container')
@@ -71,7 +71,20 @@ describe('canvas admin console design', () => {
   it('gives layouts and albums the full drawer height so the sidebar rule reaches top to bottom', () => {
     expect(sources.panel).toContain('h-full min-h-0')
     expect(sources.panel).toContain('min-h-0 flex-1')
-    expect(sources.sidebar).toContain('flex min-h-0 flex-1 flex-col lg:flex-row')
+    expect(sources.sidebar).toContain('<div className="@container flex min-h-0 flex-1 flex-col">')
+    expect(sources.sidebar).toContain('<div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">')
+    expect(sources.sidebar).not.toContain('lg:flex-row')
+  })
+
+  it('switches the pane split on the drawer width and keeps a usable stacked sidebar', () => {
+    expect(sources.sidebar).toContain('max-h-[max(45%,12rem)]')
+    expect(sources.sidebar).toContain('@3xl:h-full')
+    expect(sources.sidebar).toContain('@3xl:max-h-none')
+    expect(sources.sidebar).toContain('@3xl:w-72')
+    expect(sources.sidebar).toContain('@3xl:border-b-0')
+    expect(sources.sidebar).toContain('@3xl:border-r')
+    expect(sources.sidebar).toContain('@4xl:w-80')
+    expect(sources.sidebar).toContain('@xl:p-5')
   })
 
   it('groups deployment actions separately from the arrangement editor', () => {

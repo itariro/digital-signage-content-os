@@ -4,7 +4,11 @@ import type { ReactNode } from 'react'
 import { cn } from '@/lib/utils'
 
 export function CanvasSidebarLayout({ children }: { children: ReactNode }) {
-  return <div className="flex min-h-0 flex-1 flex-col lg:flex-row">{children}</div>
+  return (
+    <div className="@container flex min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">{children}</div>
+    </div>
+  )
 }
 
 export function CanvasSidebar({
@@ -21,7 +25,7 @@ export function CanvasSidebar({
   return (
     <aside
       aria-label={title}
-      className="flex max-h-[45%] min-h-0 w-full shrink-0 flex-col border-b border-border bg-sidebar lg:h-full lg:max-h-none lg:w-72 lg:border-b-0 lg:border-r xl:w-80"
+      className="flex max-h-[max(45%,12rem)] min-h-0 w-full shrink-0 flex-col border-b border-border bg-sidebar @3xl:h-full @3xl:max-h-none @3xl:w-72 @3xl:border-b-0 @3xl:border-r @4xl:w-80"
     >
       <div className="shrink-0 space-y-2.5 border-b border-border px-3 py-3">
         <div className="flex items-baseline justify-between gap-2">
@@ -91,7 +95,7 @@ export function CanvasSidebarItem({
 export function CanvasDetail({ children }: { children: ReactNode }) {
   return (
     <div className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain bg-background">
-      <div className="flex min-h-full flex-col gap-4 p-4 lg:p-5">{children}</div>
+      <div className="flex min-h-full flex-col gap-4 p-4 @xl:p-5">{children}</div>
     </div>
   )
 }
