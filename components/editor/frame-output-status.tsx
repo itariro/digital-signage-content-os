@@ -68,7 +68,7 @@ export function FrameOutputStatus({
   editingLocal?: boolean
   onToggleLocalEditor?: () => void
 }) {
-  if (!enrollment && !output && !canvasError && !loading) return null
+  if (!enrollment && !canvasError && !loading && (!output || output.mode === 'local')) return null
   const source = loading ? 'Checking live output...' : outputSourceText(output, nowMs)
   const enrollmentTone = enrollment?.syncEnabled === false || enrollment?.lastError ? 'warning' : 'info'
   const sourceTone = canvasError ? 'danger' : liveOutputActive ? 'warning' : 'neutral'

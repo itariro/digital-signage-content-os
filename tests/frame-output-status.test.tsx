@@ -83,6 +83,22 @@ describe('FrameOutputStatus', () => {
     expect(screen.getByText('Identifying canvas Wall, slot 2 of 3')).toBeTruthy()
   })
 
+  it('renders nothing for local output without enrollment or canvas activity', () => {
+    const { container } = render(<FrameOutputStatus enrollment={null} output={output()} nowMs={NOW} />)
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('keeps canvas output visible without enrollment', () => {
+    render(
+      <FrameOutputStatus
+        enrollment={null}
+        output={output({ mode: 'canvas', canvasName: 'Wall', albumName: 'Sync Check', marker: 2, count: 3 })}
+        nowMs={NOW}
+      />,
+    )
+    expect(screen.getByText('Screen: canvas Wall, album Sync Check, slot 2 of 3')).toBeTruthy()
+  })
+
   it('shows paused sync, errors, and unconfirmed canvas state', () => {
     const { rerender } = render(
       <FrameOutputStatus
