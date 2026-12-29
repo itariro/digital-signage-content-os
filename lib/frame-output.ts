@@ -1,5 +1,5 @@
 import { clockParts, resolveDisplay } from '@/lib/schedule'
-import type { Album, CanvasState, FrameStore, Layout } from '@/lib/types'
+import type { Album, CanvasDeployment, CanvasState, FrameStore, Layout } from '@/lib/types'
 
 export type FrameOutputMode = 'local' | 'scheduled' | 'canvas' | 'identify'
 
@@ -59,6 +59,10 @@ function baseSummary(mode: FrameOutputMode, layout: Layout | null, albumName: st
   }
 }
 
+function hasSlot(deployment: CanvasDeployment | null | undefined): deployment is CanvasDeployment {
+  return !!deployment && deployment.config.slots.some((slot) => slot.id === deployment.slotId)
+}
+
 function deploymentSummary(
   deployment: CanvasState['active'],
   layout: Layout | null,
@@ -88,17 +92,17 @@ export function summarizeFrameOutput(
   if (!canvas) return baseSummary('local', layout, album?.name ?? null)
 
   const liveCandidate = canvas.pending && nowMs >= canvas.pending.effectiveAt ? canvas.pending : canvas.active
-  const live = liveCandidate &&
+  const live = hasSlot(liveCandidate) &&
     nowMs >= liveCandidate.effectiveAt &&
     (liveCandidate.releaseAt === null || nowMs < liveCandidate.releaseAt)
     ? liveCandidate
     : null
-  const preRoll = canvas.active &&
+  const preRoll = hasSlot(canvas.active) &&
     nowMs < canvas.active.effectiveAt &&
     (canvas.active.releaseAt === null || nowMs < canvas.active.releaseAt)
     ? canvas.active
     : null
-  const scheduled = preRoll ?? (canvas.pending && nowMs < canvas.pending.effectiveAt ? canvas.pending : null)
+  const scheduled = preRoll ?? (hasSlot(canvas.pending) && nowMs < canvas.pending.effectiveAt ? canvas.pending : null)
   const activeIdentify = canvas.identify && canvas.identify.until > nowMs ? canvas.identify : null
 
   if (activeIdentify) {

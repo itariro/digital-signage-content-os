@@ -137,6 +137,10 @@ describe('summarizeFrameOutput', () => {
     expect(summarizeFrameOutput(store(), state({ active: deployment({ releaseAt: 1_500 }) }), 2_000).mode).toBe('local')
   })
 
+  it('ignores a deployment whose slot is missing from the config', () => {
+    expect(summarizeFrameOutput(store(), state({ active: deployment({ slotId: 'slot-missing' }) }), 2_000).mode).toBe('local')
+  })
+
   it('reports an active identify request over the canvas', () => {
     expect(summarizeFrameOutput(store(), state({
       active: deployment(),
