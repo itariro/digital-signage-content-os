@@ -98,6 +98,7 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('Enrolled as')
     expect(html).toContain('inst-1')
     expect(html).toContain('console.example.com')
+    expect(html).not.toContain('https://console.example.com')
     expect(html).toContain('Screen: canvas Preview Wall, album Sync Check, slot 2 of 3')
   })
 })
