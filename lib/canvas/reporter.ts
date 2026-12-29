@@ -5,7 +5,9 @@ export type DisplayReport = {
   fpsAvg: number | null
 }
 
-const reports = new Map<string, DisplayReport>()
+// Written by a route handler, read by the instrumentation poll: share via globalThis
+const shared = globalThis as typeof globalThis & { __canvasDisplayReports?: Map<string, DisplayReport> }
+const reports = (shared.__canvasDisplayReports ??= new Map<string, DisplayReport>())
 const MAX_REPORTS = 32
 
 export function recordDisplayReport(instanceId: string, report: DisplayReport): void {

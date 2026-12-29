@@ -2,7 +2,9 @@ import { estimate, SYSTEM_CLOCK, type CanvasClock, type ClockSample } from './cl
 
 export { SYSTEM_CLOCK } from './clock'
 
-const samples: ClockSample[] = []
+// instrumentation and route handlers are bundled separately; share via globalThis
+const shared = globalThis as typeof globalThis & { __canvasClockSamples?: ClockSample[] }
+const samples: ClockSample[] = (shared.__canvasClockSamples ??= [])
 const MAX_SAMPLES = 16
 
 export function recordClockSample(sample: ClockSample | null): void {
