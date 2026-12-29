@@ -105,16 +105,16 @@ existing `/opt/dscos` reuse that tree and never download.
 The product is in beta until a polished release earns `v1.0`. Until then:
 
 - Releases use full semver tags: `vX.Y.Z`, optionally with a prerelease
-  suffix such as `v0.11.0-rc.1`. `package.json` `version` is the tag without
-  the `v`, so tag `v0.11.0` ships version `0.11.0`.
+  suffix such as `v0.12.0-rc.1`. `package.json` `version` is the tag without
+  the `v`, so tag `v0.12.0` ships version `0.12.0`.
 - `v0.8` was the last two-part tag and is read as `0.8.0`. New releases always
   use three parts.
 - Prereleases are GitHub prereleases. `kiosk update check` and the daily timer
   use `/releases/latest`, which excludes them. Install one explicitly with
-  `kiosk update apply --version 0.11.0-rc.1 --yes`.
+  `kiosk update apply --version 0.12.0-rc.1 --yes`.
 - Publishing a stable release makes it the latest release. Publishing a
   prerelease never does.
-- Pins follow the tag: `KIOSK_REF=v0.11.0` for this release.
+- Pins follow the tag: `KIOSK_REF=v0.12.0` for this release.
 - The installer's `INSTALLER_VERSION` (`2.3`) and the sync protocol's
   `apiVersion` are separate version spaces. They do not track product tags.
 
@@ -377,12 +377,17 @@ CANVAS_POLL_ACTIVE_SECONDS=5
 CANVAS_POLL_IDLE_SECONDS=30
 ```
 
-`CANVAS_POLL_ACTIVE_SECONDS` applies while the frame has a canvas deployment or
-an identify request. `CANVAS_POLL_IDLE_SECONDS` applies when it has no canvas
-work. Set either value to `0` to disable that fast poll and fall back to the
-regular sync interval from `SYNC_INTERVAL_MINUTES` (default `15` minutes). Check
-the Status tab in the console to see whether reports arrive within the expected
-5 seconds.
+`CANVAS_POLL_ACTIVE_SECONDS` applies while the frame has a pending, scheduled,
+or live canvas deployment or an identify request. `CANVAS_POLL_IDLE_SECONDS`
+applies when it has no canvas work. Set either value to `0` to disable that fast
+poll and fall back to the regular sync interval from `SYNC_INTERVAL_MINUTES`
+(default `15` minutes). Check the Status tab in the console to see whether
+reports arrive within the expected 5 seconds.
+
+The app also probes `GET /api/sync/time` every 2 seconds with the instance token
+on the same serial timer loop, so console processing time is excluded from the
+clock offset and many frames do not share the public `/api/time` quota. A frame
+on an older console without the sync route keeps clock samples from sync pulls.
 
 ## Storage management
 
@@ -459,7 +464,7 @@ Prereleases are never selected automatically. To install one on a test frame,
 name it explicitly:
 
 ```bash
-sudo kiosk update apply --version 0.11.0-rc.1 --yes
+sudo kiosk update apply --version 0.12.0-rc.1 --yes
 ```
 
 ### Device
@@ -475,10 +480,11 @@ command on a machine that may have no keyboard attached.
 
 ## Remote commands and telemetry
 
-Frames report telemetry during each sync cycle. The console Fleet tab lists
-enrolled frames with connection state and CPU, memory, and disk use. Selecting
-a frame opens its dashboard with the latest telemetry, installed package
-versions, sync and canvas state, open conflicts, and command history.
+Frames report telemetry during each sync cycle. The frame administration
+console lists enrolled frames in a sidebar with connection state and CPU,
+memory, and disk use, plus All, Online, and Offline filters. Selecting a frame
+opens its dashboard with the latest telemetry, installed package versions,
+sync and canvas state, open conflicts, and command history.
 
 Connection state comes from the last report time. A report within the sync
 interval plus 2 minutes is online, within twice that is stale, and older is

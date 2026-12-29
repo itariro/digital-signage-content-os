@@ -81,9 +81,15 @@ until the next deploy.
 
 ## Clock setup
 
-Every frame measures its offset to the console on each sync pull. Playback uses
-that offset so scenes line up across bezels. The operating system clock still
-needs network time, especially after a power cut.
+Every frame runs a dedicated clock probe against authenticated
+`GET /api/sync/time` every 2 seconds, separate from sync pulls. The probe and
+canvas poll share one serial timer loop. Measured offset and network delay use
+the full four-timestamp exchange, so console processing time is removed from
+the clock error. The first estimate applies immediately; later target changes
+slew instead of jumping. Playback uses this synced clock so scenes line up
+across bezels. A frame on an older console without `/api/sync/time` skips the
+failed probe and keeps clock samples from normal sync pulls. The operating
+system clock still needs network time, especially after a power cut.
 
 On a Debian kiosk, check network time with:
 
@@ -97,9 +103,17 @@ Wait a few minutes after boot before a deploy. Aim for clock skew at or below
 and the Status tab are the practical checks. A kiosk with a flat battery needs a
 board battery replacement if its clock resets on every power loss.
 
-The app drops clock samples with a round trip above 3 seconds. A frame that has
-never reached the console falls back to its system clock. The Status tab shows
-No sample in the Clock column until the first report arrives.
+The app drops clock samples with a round trip above 3 seconds. The authenticated
+sync probe applies an ingress cap and a per-token quota before registry
+authentication, so many kiosks do not share the public `/api/time` bucket. A
+frame that has never reached the console falls back to its system clock. The
+Status tab shows No sample in the Clock column until the first report arrives.
+
+For local frame hosts, the browser corrects its clock to the frame host using the
+request midpoint, so response latency is not mistaken for clock skew. Hosted
+displays keep browser-local time unless an Experience timezone is set. Wall
+Preview rejects error or malformed time responses and falls back to the local
+clock.
 
 ## Calibration
 
@@ -123,12 +137,24 @@ console status route.
 - "Deploy" creates a new deployment revision. The console sets `effectiveAt` in
   the future. Frames keep their old content until that time.
 - Deploying again writes a pending deployment. Frames that stay on the canvas
-  keep playing the active deployment until the new time. Frames that leave the
-  canvas get a release time, so there is no blank gap.
-- "Release" ends the deployment at a shared time. Frames return to their own
-  layouts and schedules.
+  keep playing the active deployment until the new time, and pending
+  deployments stay on the 5-second active poll. Frames that leave the canvas
+  get a release time, so there is no blank gap.
+- "Release" ends the deployment at a shared time. Releasing promotes a
+  pending-only deployment to active with the shared release time, while an
+  early release cancels a scheduled deployment without activating it. Frames
+  return to their own layouts and schedules.
+- Release, update, and member removal keep an earlier automatic cutoff instead
+  of extending it, and an expired deployment stays stopped.
 - "Identify" shows markers for a chosen number of seconds on draft, scheduled
-  and live canvases.
+  and live canvases. Markers follow slot rotation on the display and in
+  previews. Deadline timers clamp delays to the browser timer limit, re-arm the
+  remainder, and re-arm when a clock correction moves synced time backward.
+- Scene playback paints on a shared deployment frame grid, so a 24 fps canvas
+  advances one slot per paint instead of skipping slots on a faster display.
+  Returning to pre-roll clears the previous scene so its marker can show.
+- A timed replacement returns the frame to its own layout when it ends, and the
+  frame directory ignores canvas deployments without a matching slot.
 - Editing a layout or album does not change the wall. The Problems column shows
   Unpublished changes until you deploy again.
 
@@ -148,6 +174,11 @@ revisions match once `effectiveAt` has passed.
 | Viewport | Reported logical width and height. |
 | FPS | Reported average frames per second. |
 | Problems | Labels from the health checks below. |
+
+The Status tab summary counts slots reporting inside the three-poll freshness
+window used by the problem checks, 15 seconds at the default 5-second active
+poll. A newly scheduled wall with no reports shows 0 instead of counting every
+silent slot.
 
 ## Troubleshooting
 
@@ -201,7 +232,7 @@ for a draft or live canvas. No change reaches a frame until you deploy.
 
 | Variable | Where | Default | Purpose |
 | --- | --- | --- | --- |
-| `CANVAS_POLL_ACTIVE_SECONDS` | frame service | `5` | Poll interval while the frame has a deployment or identify request. `0` disables the fast active poll and falls back to the regular sync interval. |
+| `CANVAS_POLL_ACTIVE_SECONDS` | frame service | `5` | Poll interval while the frame has a pending, scheduled, or live deployment or an identify request. `0` disables the fast active poll and falls back to the regular sync interval. |
 | `CANVAS_POLL_IDLE_SECONDS` | frame service | `30` | Poll interval while the frame has no canvas work. `0` disables the idle fast poll. |
 | `SYNC_INTERVAL_MINUTES` | frame service | `15` | Regular sync fallback used when an active or idle override is `0`. |
 | `CANVAS_DEMO` | local app | unset | Set to `1` to allow the demo route in production. |
