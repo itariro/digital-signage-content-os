@@ -1,13 +1,18 @@
 'use client'
 
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
-import { mutate as mutateCache } from 'swr'
+import useSWR, { mutate as mutateCache } from 'swr'
 import { Bell, CalendarClock, Frame, GalleryVerticalEnd, Grid2X2, Layers, LayoutTemplate, MonitorPlay, SlidersHorizontal, Sparkles, Type } from 'lucide-react'
 import { toast, Toaster } from 'sonner'
 import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, FrameStore, Layout, Widget } from '@/lib/types'
 import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
 import { formatLocalInputValue } from '@/lib/zoned-time'
+import { clockParts, resolveDisplay } from '@/lib/schedule'
+import { useCanvasOutput } from '@/hooks/use-canvas-output'
+import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
+import { FrameOutputStatus } from './frame-output-status'
+import { fetchFrames, type Frame as DirectoryFrame } from './frame-switcher'
 import { AlbumsPanel } from './albums-panel'
 import { ExperiencesPanel } from './experiences-panel'
 import { SchedulePanel } from './schedule-panel'
@@ -93,6 +98,31 @@ export function Editor({
   const theme = useEditorTheme()
   const { state, dirty } = editor
   const now = useNow()
+  const viewFrameId = frameId ?? 'home'
+  const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
+  const { data: directoryFrames } = useSWR<DirectoryFrame[]>(
+    singleFrame ? '/api/frames' : null,
+    fetchFrames,
+    { refreshInterval: 10_000, revalidateOnFocus: false },
+  )
+  const localDirectoryFrame = directoryFrames?.find((entry) => entry.id === 'home') ?? directoryFrames?.[0] ?? null
+  const localEnrollment = localDirectoryFrame?.enrollment ?? null
+  const localOutput = localDirectoryFrame?.output ?? null
+  const [showLocalEditor, setShowLocalEditor] = useState(false)
+  const resolvedDisplay = resolveDisplay(store, clockParts(now ?? new Date()))
+  const canvasNight = localCanvas.model?.takeover?.deployment.config.nightMode === 'inherit'
+    ? (resolvedDisplay.night ? store.schedule.night : null)
+    : null
+  const liveOutputActive = Boolean(
+    singleFrame &&
+    localCanvas.model &&
+    (localOutput
+      ? localOutput.mode === 'canvas' || localOutput.mode === 'identify'
+      : Boolean(
+          localCanvas.model.identify ||
+          (localCanvas.model.takeover && localCanvas.syncedNow() >= localCanvas.model.takeover.deployment.effectiveAt),
+        )),
+  )
   const weather = useWeather(state.settings)
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
     canManageFrames && initialPanel === 'frames' ? 'frames' : null,
@@ -435,7 +465,15 @@ export function Editor({
   }, [dirty])
 
   useEffect(() => {
+    if (!liveOutputActive) setShowLocalEditor(false)
+  }, [liveOutputActive])
+
+  useEffect(() => {
     if (!previewOpen) return
+    if (liveOutputActive) {
+      setPreviewDecision(null)
+      return
+    }
     setPreviewDecision(null)
     let cancelled = false
     ;(async () => {
@@ -463,7 +501,7 @@ export function Editor({
     return () => {
       cancelled = true
     }
-  }, [previewOpen])
+  }, [previewOpen, liveOutputActive])
 
   const liveData = useMemo(
     () => ({ now, weather, settings: state.settings, slide: activeSlide(layoutAlbum, now) }),
@@ -559,18 +597,46 @@ export function Editor({
 
           <main className="canvas-surface editor-canvas relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <h1 className="sr-only">Lockscreen layout editor</h1>
-            <Canvas
-              editor={editor}
-              weather={weather}
-              now={now}
-              album={layoutAlbum}
-              night={store.schedule.night}
-              nightPreview={nightPreview}
-              overlay={overlay}
-              onOverlayChange={setOverlay}
-              onToggleNight={() => setNightPreview((value) => !value)}
-              onDrop={addItem}
-            />
+            {singleFrame ? (
+              <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
+                <div className="pointer-events-auto max-w-[calc(100%-1rem)]">
+                  <FrameOutputStatus
+                    enrollment={localEnrollment}
+                    output={localOutput}
+                    nowMs={now?.getTime() ?? Date.now()}
+                    canvasError={localCanvas.error}
+                    loading={localCanvas.loading}
+                    liveOutputActive={liveOutputActive}
+                    editingLocal={showLocalEditor}
+                    onToggleLocalEditor={liveOutputActive ? () => setShowLocalEditor((value) => !value) : undefined}
+                  />
+                </div>
+              </div>
+            ) : null}
+            {liveOutputActive && !showLocalEditor && localCanvas.model ? (
+              <div className="isolate h-full w-full">
+                <CanvasOutputPreview
+                  model={localCanvas.model}
+                  clock={localCanvas.clock}
+                  syncedNow={localCanvas.syncedNow}
+                  night={canvasNight}
+                  frameId={viewFrameId}
+                />
+              </div>
+            ) : (
+              <Canvas
+                editor={editor}
+                weather={weather}
+                now={now}
+                album={layoutAlbum}
+                night={store.schedule.night}
+                nightPreview={nightPreview}
+                overlay={overlay}
+                onOverlayChange={setOverlay}
+                onToggleNight={() => setNightPreview((value) => !value)}
+                onDrop={addItem}
+              />
+            )}
             <EditorDrawer
               id="editor-drawer"
               title={drawerTitle}
@@ -642,6 +708,18 @@ export function Editor({
           album={layoutAlbum}
           night={nightPreview ? store.schedule.night : null}
           decision={previewDecision}
+          canvas={liveOutputActive && localCanvas.model ? {
+            model: localCanvas.model,
+            clock: localCanvas.clock,
+            syncedNow: localCanvas.syncedNow,
+            night: canvasNight,
+            frameId: viewFrameId,
+            title: localOutput?.canvasName ? `Canvas ${localOutput.canvasName}` : 'Canvas',
+            detail: [
+              localOutput?.albumName ? `Album ${localOutput.albumName}` : null,
+              localOutput?.marker != null ? `Slot ${localOutput.marker} of ${localOutput.count ?? localOutput.marker}` : null,
+            ].filter(Boolean).join(' · ') || undefined,
+          } : null}
           onClose={() => setPreviewOpen(false)}
         />
       )}
