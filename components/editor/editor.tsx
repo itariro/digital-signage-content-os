@@ -10,6 +10,7 @@ import { activeSlide } from '@/components/frame/frame-scene'
 import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
 import { clockParts, resolveDisplay } from '@/lib/schedule'
 import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
+import { resolveCanvasPreRoll, resolvePendingCanvasDeployment } from '@/lib/canvas/takeover'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
 import { FrameOutputStatus } from './frame-output-status'
@@ -121,6 +122,11 @@ export function Editor({
   const canvasOutput = localOutput ? liveCanvasOutput(localOutput, localCanvas.model, syncedNowMs) : null
   const localNowMs = now?.getTime() ?? Date.now()
   const canvasSnapshotKnown = singleFrame && localCanvas.snapshot !== null
+  const snapshotState = localCanvas.snapshot?.state ?? null
+  const futureScheduled = localOutput?.mode === 'scheduled' && Boolean(
+    resolveCanvasPreRoll(snapshotState, syncedNowMs) ||
+    resolvePendingCanvasDeployment(snapshotState, syncedNowMs),
+  )
   // The directory polls slower than the canvas snapshot, so a mode the render
   // model no longer confirms is stale. Fall back to the local layout summary
   // and refresh the directory instead of keeping an old canvas status on screen.
@@ -129,12 +135,13 @@ export function Editor({
     localOutput &&
     localOutput.mode !== 'local' &&
     (
-      localCanvas.model === null ||
+      (localCanvas.model === null && !futureScheduled) ||
       ((localOutput.mode === 'canvas' || localOutput.mode === 'identify') && canvasOutput === null)
     ),
   )
   const directoryOutput = staleDirectoryMode && localOutput
-    ? summarizeFrameOutput(store, null, syncedNowMs, localNowMs)
+    ? summarizeFrameOutput(store, null, syncedNowMs, localNowMs,
+      localOutput.layoutId ? { localLayoutId: localOutput.layoutId } : undefined)
     : localOutput
   const effectiveOutput = canvasOutput ?? directoryOutput
   const takeoverEffectiveAt = localCanvas.model?.takeover?.deployment.effectiveAt

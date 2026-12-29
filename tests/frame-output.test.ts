@@ -206,7 +206,7 @@ describe('summarizeFrameOutput', () => {
     }), 2_000).mode).toBe('local')
   })
 
-  it('prefers an active Experience layout over the base schedule layout', () => {
+  it('uses the schedule layout supplied by the display decision instead of re-scoring experiences', () => {
     const s = store()
     s.layouts.push({
       ...s.layouts[0],
@@ -226,11 +226,11 @@ describe('summarizeFrameOutput', () => {
       }],
       settings: { schoolHolidays: [], timezone: 'UTC' },
     }
-    expect(summarizeFrameOutput(s, null, Date.parse('2026-01-01T12:00:00Z'))).toMatchObject({
+    expect(summarizeFrameOutput(s, null, Date.parse('2026-01-01T12:00:00Z'), Date.parse('2026-01-01T12:00:00Z'), { localLayoutId: 'layout-1' })).toMatchObject({
       mode: 'local',
-      layoutId: 'layout-2',
-      layoutName: 'Experience Layout',
-      albumName: 'Wall Album',
+      layoutId: 'layout-1',
+      layoutName: 'Local Layout',
+      albumName: 'Local Album',
     })
   })
 

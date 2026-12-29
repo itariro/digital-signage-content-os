@@ -1,12 +1,14 @@
 import { clockParts, DEFAULT_SCHEDULE, resolveDisplay } from '@/lib/schedule'
-import type { Album, CanvasDeployment, CanvasState, Experiences, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
+import type { Album, CanvasDeployment, CanvasState, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
 import { sanitizeCanvasState } from '@/lib/canvas/state-validation'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
-import { buildContext } from '@/lib/engine/context'
-import { evaluateRules } from '@/lib/engine/evaluator'
-import { scoreCandidates } from '@/lib/engine/scoring'
-import { selectWinner } from '@/lib/engine/selector'
-import type { HistorySummary } from '@/lib/engine/types'
+import {
+  isCanvasDeploymentLive,
+  isCanvasIdentifyLive,
+  resolveCanvasPreRoll,
+  resolveCanvasTakeover,
+  resolvePendingCanvasDeployment,
+} from '@/lib/canvas/takeover'
 import { resolveTimezone } from '@/lib/zoned-time'
 
 export type FrameOutputMode = 'local' | 'scheduled' | 'canvas' | 'identify'
@@ -40,54 +42,6 @@ export type LocalFrameEnrollmentSummary = {
 
 export type FrameOutputStore = Pick<FrameStore, 'activeId' | 'layouts' | 'albums' | 'schedule'>
   & Partial<Pick<FrameStore, 'experiences'>>
-
-const EMPTY_HISTORY: HistorySummary = { recent: [], seenLayouts: new Set(), latestLayoutId: null }
-
-function normalizeExperiences(raw: unknown): Experiences | null {
-  if (!raw || typeof raw !== 'object') return null
-  const value = raw as Partial<Experiences>
-  if (value.enabled !== true || !Array.isArray(value.rules)) return null
-  const rules = value.rules.filter((rule): rule is Experiences['rules'][number] =>
-    !!rule && typeof rule === 'object' &&
-    typeof rule.id === 'string' &&
-    !!rule.then && typeof rule.then === 'object' &&
-    typeof rule.then.layoutId === 'string' &&
-    rule.when !== undefined && rule.when !== null && typeof rule.when === 'object')
-  if (rules.length === 0) return null
-  const settings = value.settings && typeof value.settings === 'object'
-    ? value.settings
-    : { schoolHolidays: [] }
-  return {
-    enabled: true,
-    rules,
-    settings: {
-      schoolHolidays: Array.isArray(settings.schoolHolidays) ? settings.schoolHolidays : [],
-      ...(typeof settings.timezone === 'string' ? { timezone: settings.timezone } : {}),
-    },
-  }
-}
-
-function experienceLayout(
-  layouts: Layout[],
-  nowMs: number,
-  experiences: Experiences,
-): Layout | null {
-  try {
-    const context = buildContext({ experiences } as FrameStore, new Date(nowMs))
-    const layoutIds = new Set(layouts.map((layout) => layout.id))
-    const evaluated = evaluateRules(experiences.rules.filter((rule) => layoutIds.has(rule.then.layoutId)), context)
-    if (evaluated.length === 0) return null
-    const winner = selectWinner(scoreCandidates(evaluated, EMPTY_HISTORY, '', nowMs))
-    return winner ? layouts.find((layout) => layout.id === winner.layoutId) ?? null : null
-  } catch {
-    return null
-  }
-}
-
-function rawTimezone(store: { experiences?: { settings?: { timezone?: unknown } } } | null | undefined): string | undefined {
-  const timezone = store?.experiences?.settings?.timezone
-  return typeof timezone === 'string' && timezone.trim() ? resolveTimezone(timezone) : undefined
-}
 
 function normalizeSchedule(value: unknown): FrameSchedule {
   if (!value || typeof value !== 'object') return DEFAULT_SCHEDULE
@@ -124,17 +78,12 @@ function localSelection(
     const selected = layouts.find((layout) => layout.id === localLayoutId)
     if (selected) return { layout: selected, album: albumFor(selected, albums) }
   }
-  const timezone = rawTimezone(raw)
+  const timezone = resolveTimezone(raw?.experiences?.settings?.timezone)
   const resolved = resolveDisplay(
     { activeId: raw?.activeId ?? null, layouts, schedule: normalizeSchedule(raw?.schedule) },
     clockParts(new Date(nowMs), timezone),
   )
-  let layout = resolved.layout ?? null
-  const experiences = normalizeExperiences(raw?.experiences)
-  if (experiences) {
-    const experience = experienceLayout(layouts, nowMs, experiences)
-    if (experience) layout = experience
-  }
+  const layout = resolved.layout ?? null
   return { layout, album: albumFor(layout, albums) }
 }
 
@@ -155,11 +104,6 @@ function baseSummary(mode: FrameOutputMode, layout: Layout | null, albumName: st
     identifyUntil: null,
     preRoll: false,
   }
-}
-
-function hasSlot(deployment: CanvasDeployment | null | undefined): deployment is CanvasDeployment {
-  return !!deployment && Array.isArray(deployment.config?.slots) &&
-    deployment.config.slots.some((slot) => slot?.id === deployment.slotId)
 }
 
 function deploymentSummary(
@@ -198,19 +142,10 @@ export function summarizeFrameOutput(
   const { layout, album } = localSelection(store, localNowMs, options?.localLayoutId)
   if (!canvas) return baseSummary('local', layout, album?.name ?? null)
 
-  const liveCandidate = canvas.pending && nowMs >= canvas.pending.effectiveAt ? canvas.pending : canvas.active
-  const live = hasSlot(liveCandidate) &&
-    nowMs >= liveCandidate.effectiveAt &&
-    (liveCandidate.releaseAt === null || nowMs < liveCandidate.releaseAt)
-    ? liveCandidate
-    : null
-  const preRoll = hasSlot(canvas.active) &&
-    nowMs < canvas.active.effectiveAt &&
-    (canvas.active.releaseAt === null || nowMs < canvas.active.releaseAt)
-    ? canvas.active
-    : null
-  const scheduled = preRoll ?? (hasSlot(canvas.pending) && nowMs < canvas.pending.effectiveAt ? canvas.pending : null)
-  const activeIdentify = canvas.identify && canvas.identify.until > nowMs ? canvas.identify : null
+  const live = resolveCanvasTakeover(canvas, nowMs)?.deployment ?? null
+  const preRoll = resolveCanvasPreRoll(canvas, nowMs)?.deployment ?? null
+  const scheduled = preRoll ?? resolvePendingCanvasDeployment(canvas, nowMs)
+  const activeIdentify = isCanvasIdentifyLive(canvas.identify, nowMs) ? canvas.identify : null
 
   if (activeIdentify) {
     const deployment = live ?? preRoll ?? scheduled ?? null
@@ -247,12 +182,8 @@ export function liveCanvasOutput(
 ): FrameOutputSummary | null {
   if (!model) return null
   const deployment = model.takeover?.deployment ?? null
-  const liveTakeover = deployment &&
-    canvasNowMs >= deployment.effectiveAt &&
-    (deployment.releaseAt === null || canvasNowMs < deployment.releaseAt)
-    ? deployment
-    : null
-  const identify = model.identify && model.identify.until > canvasNowMs ? model.identify : null
+  const liveTakeover = deployment && isCanvasDeploymentLive(deployment, canvasNowMs) ? deployment : null
+  const identify = isCanvasIdentifyLive(model.identify, canvasNowMs) ? model.identify : null
 
   // A deployment without an album must not inherit a stale local/previous
   // album name from the slower directory response.

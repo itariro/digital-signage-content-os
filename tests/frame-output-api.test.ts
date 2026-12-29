@@ -165,6 +165,13 @@ describe('GET /api/frames output metadata', () => {
         }],
         night: { enabled: false, start: '22:00', end: '06:00', brightness: 50, warmth: 0, hideSeconds: false },
       },
+      experiences: {
+        ...baseStore.experiences,
+        settings: {
+          schoolHolidays: [],
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+        },
+      },
     }
     await freshDb()
     await seed(scheduledStore)
@@ -259,6 +266,50 @@ describe('GET /api/frames output metadata', () => {
     expect(body[0]).toMatchObject({
       layoutId: 'layout-1',
       layoutName: 'Morning',
+    })
+  })
+
+  it('keeps the display rule layout while its duration window is active', async () => {
+    const experienceStore = {
+      ...baseStore,
+      activeId: 'layout-1',
+      layouts: [
+        { ...baseStore.layouts[0], id: 'layout-1', name: 'Morning' },
+        { ...baseStore.layouts[0], id: 'layout-2', name: 'Evening' },
+      ],
+      experiences: {
+        enabled: true,
+        rules: [{
+          id: 'rule-evening',
+          name: 'Evening rule',
+          enabled: true,
+          priority: 100,
+          when: { days: ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'] },
+          then: { layoutId: 'layout-2', state: 'action', score: 0, durationMs: 60_000 },
+        }],
+        settings: { schoolHolidays: [], timezone: 'UTC' },
+      },
+    }
+    await freshDb()
+    await seed(experienceStore)
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb().insert(getTables().displayHistory).values({
+      frameId: 'home',
+      decisionId: 'current-decision',
+      ruleId: 'rule-evening',
+      layoutId: 'layout-2',
+      shownAt: new Date(),
+      score: 100,
+    })
+
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    expect(body[0].output).toMatchObject({
+      mode: 'local',
+      layoutId: 'layout-2',
+      layoutName: 'Evening',
     })
   })
 

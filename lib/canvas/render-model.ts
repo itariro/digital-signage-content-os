@@ -1,7 +1,12 @@
 import type { CanvasIdentify, CanvasState, DeploymentAlbum } from '@/lib/types'
 import { sanitizeCanvasState } from './state-validation'
-import { resolveGeometry, type FrameScreenSize, type ResolvedGeometry, type ResolvedSlot } from './geometry'
-import { resolveCanvasTakeover, type CanvasTakeover } from './takeover'
+import { type FrameScreenSize, type ResolvedGeometry, type ResolvedSlot } from './geometry'
+import {
+  isCanvasIdentifyLive,
+  resolveCanvasPreRoll,
+  resolveCanvasTakeover,
+  type CanvasTakeover,
+} from './takeover'
 import { sceneAt, type ScenePlan } from './scheduler'
 import { computeSceneState, type SceneRenderState } from './scenes/registry'
 import { seedFromString } from './prng'
@@ -34,21 +39,6 @@ export type CanvasRenderModel = {
   slotRect: string | null
   bezelMode: 'show' | 'hide' | 'collapse'
   gaps: Array<{ x: number; y: number; w: number; h: number }>
-}
-
-/**
- * A scheduled deployment still owns its slot before `effectiveAt`, so the
- * render model can show the pre-roll background and marker. Takeover itself
- * stays null until go-live; this only supplies the framing for pre-roll.
- */
-function preRollTakeover(state: CanvasState, synced: number, frames: FrameScreenSize[]): CanvasTakeover | null {
-  const deployment = state.active
-  if (!deployment || synced >= deployment.effectiveAt) return null
-  if (deployment.releaseAt !== null && synced >= deployment.releaseAt) return null
-
-  const geometry = resolveGeometry(deployment.config, frames)
-  const slot = geometry.slots.find((entry) => entry.slotId === deployment.slotId)
-  return slot ? { deployment, geometry, slot } : null
 }
 
 /** Next canvas deadline after `syncedMs`, in console time. */
@@ -116,8 +106,8 @@ export function canvasRenderModel(
   const canvas = sanitizeCanvasState(state)
   if (!canvas) return null
   const synced = nowMs + clockOffsetMs
-  const identify = canvas.identify && canvas.identify.until > synced ? canvas.identify : null
-  const takeover = resolveCanvasTakeover(canvas, synced, frames) ?? preRollTakeover(canvas, synced, frames)
+  const identify = isCanvasIdentifyLive(canvas.identify, synced) ? canvas.identify : null
+  const takeover = resolveCanvasTakeover(canvas, synced, frames) ?? resolveCanvasPreRoll(canvas, synced, frames)
   if (!takeover && !identify) return null
 
   let plan: ScenePlan | null = null

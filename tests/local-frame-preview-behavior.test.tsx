@@ -14,12 +14,13 @@ const canvas = vi.hoisted(() => ({
   effectiveAt: 500,
   save: vi.fn(),
   model: null as unknown,
+  snapshot: { timezone: 'UTC' } as unknown,
 }))
 
 vi.mock('@/hooks/use-canvas-output', () => ({
   useCanvasOutput: () => ({
     model: canvas.model,
-    snapshot: { timezone: 'UTC' },
+    snapshot: canvas.snapshot,
     clock: {},
     syncedNow: () => canvas.now,
     loading: false,
@@ -126,6 +127,7 @@ beforeEach(() => {
   canvas.model = takeoverModel()
   canvas.save.mockReset()
   canvas.save.mockResolvedValue({ store })
+  canvas.snapshot = { timezone: 'UTC' }
   previewProps.night = null
   notificationProps.notifications = null
   store.experiences = {} as FrameStore['experiences']
@@ -209,6 +211,52 @@ describe('local editor under live canvas output', () => {
 
     expect(await screen.findByText('Screen: canvas Wall')).toBeTruthy()
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2))
+  })
+
+  it('keeps the scheduled countdown before a pending deployment starts', async () => {
+    canvas.now = 1_000_000
+    canvas.model = null
+    canvas.snapshot = {
+      timezone: 'UTC',
+      state: {
+        v: 1,
+        active: null,
+        pending: {
+          canvasId: 'wall-1', name: 'Wall', revision: 1, effectiveAt: canvas.now + 42_000, releaseAt: null,
+          slotId: 's1',
+          config: {
+            arrangement: 'row', gap: 0, align: 'center',
+            slots: [{ id: 's1', frameId: 'home', offset: { x: 0, y: 0 }, scale: 1 }],
+            background: '#000000', markers: 'identify', notifications: 'suppress',
+            nightMode: 'inherit', maxFps: 30,
+          },
+          album: null,
+        },
+        identify: null,
+      },
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify([{
+      id: 'home',
+      output: {
+        mode: 'scheduled',
+        preRoll: false,
+        layoutId: 'l1',
+        layoutName: 'Morning',
+        albumName: null,
+        canvasId: 'wall-1',
+        canvasName: 'Wall',
+        canvasRevision: 1,
+        slotId: null,
+        marker: null,
+        count: null,
+        effectiveAt: canvas.now + 42_000,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+    }]))))
+    renderEditor()
+    await screen.findByText(/Canvas Wall starts in 42s; screen still shows Morning/)
+    expect(screen.getByTestId('local-editor')).toBeTruthy()
   })
 
   it('falls back to the local editor when the canvas snapshot loses live output', async () => {

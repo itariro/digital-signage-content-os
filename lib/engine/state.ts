@@ -82,6 +82,12 @@ export interface GetDecisionOptions {
    * ones. Lets the editor preview unsaved drafts.
    */
   experiencesOverride?: FrameStore['experiences']
+  /**
+   * Read-only observers such as the frame directory should report the rule the
+   * display just recorded while its duration window is still active, instead
+   * of putting it on cooldown and falling back to the schedule.
+   */
+  preferActiveDecision?: boolean
 }
 
 export interface GetDecisionResult {
@@ -134,6 +140,31 @@ export async function getDecision(
     history = await queryHistory(frameId, time, windowMs)
   } catch (error) {
     log('error', 'Failed to query history', { frameId, error: String(error) })
+  }
+
+  if (options?.preferActiveDecision) {
+    const latest = history.recent.toSorted((a, b) => b.shownAt.getTime() - a.shownAt.getTime())[0]
+    const rule = latest?.ruleId ? eligibleRules.find((candidate) => candidate.id === latest.ruleId) : undefined
+    const duration = rule?.then.durationMs ?? 0
+    const elapsed = latest ? time.getTime() - latest.shownAt.getTime() : -1
+    if (rule && duration > 0 && elapsed >= 0 && elapsed < duration && evaluateRules([rule], context).length > 0) {
+      return {
+        decision: {
+          id: decisionId(rule.id, rule.then.layoutId, rule.then.state, rule.then.bob?.expression, rule.then.bob?.speech),
+          state: rule.then.state,
+          layoutId: rule.then.layoutId,
+          bob: rule.then.bob,
+          priority: rule.priority,
+          score: 0,
+          reason: rule.then.reason || rule.name,
+          ruleId: rule.id,
+          durationMs: rule.then.durationMs,
+          generatedAt: time.toISOString(),
+        },
+        context,
+        store,
+      }
+    }
   }
 
   const incumbent = history.latestLayoutId ?? ''

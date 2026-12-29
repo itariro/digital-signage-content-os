@@ -51,13 +51,14 @@ export async function GET() {
     // edits through activeId. output.* is what is actually on screen.
     const fallbackLayout = layouts.find((layout) => layout.id === store?.activeId) ?? null
     let decisionLayoutId: string | undefined
-    if (store?.experiences?.enabled === true && Array.isArray(store.experiences.rules) && store.experiences.rules.length > 0) {
-      try {
-        const { decision } = await getDecision(document.identifier, now, { recordHistory: false })
-        if (decision.layoutId) decisionLayoutId = decision.layoutId
-      } catch (error) {
-        console.error('[frames] Failed to resolve the display decision:', error)
-      }
+    try {
+      const { decision } = await getDecision(document.identifier, now, {
+        recordHistory: false,
+        preferActiveDecision: true,
+      })
+      if (decision.layoutId) decisionLayoutId = decision.layoutId
+    } catch (error) {
+      console.error('[frames] Failed to resolve the display decision:', error)
     }
     const row = canvasById.get(remoteEntityId(document.identifier))
     const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime(),
