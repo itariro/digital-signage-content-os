@@ -32,6 +32,13 @@ Frame administration (available to authorized operators) includes a protected fr
 
 The Frame admin drawer adds a Fleet tab with connection state and CPU, memory, and disk readings for every enrolled frame. Selecting a frame opens a dashboard with its latest telemetry, installed package versions, sync and canvas state, open conflicts, and command history. From the dashboard operators can queue remote commands: sync now, diagnostics, service restart, update check, apply or rollback, display reload, database checkpoint, sync error reset, log fetch, and device reboot. Frames send telemetry and claim queued commands on each sync cycle, so command latency follows `SYNC_INTERVAL_MINUTES`. See `docs/operations.md` for the action list and privileged helper.
 
+On the frame's own management UI, the portal reports enrollment, sync state, and
+whether the screen is showing the local layout or a canvas from the console.
+The Preview overlay matches the display, and the "This frame" rail entry opens
+a local health and operations dashboard backed by local telemetry and sync
+state. Local actions run on the frame itself and are recorded in the local
+command history.
+
 ### Visual layout editor
 
 The editor provides a canvas-oriented authoring workflow for arranging content on a frame. Layouts contain positioned widgets, layout-level display settings, and optional album associations.
