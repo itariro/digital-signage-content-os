@@ -102,3 +102,8 @@ export const SYSTEM_CLOCK: CanvasClock = {
   source: 'system',
   sampledAt: null,
 }
+
+/** Convert local wall time into console (canvas) time for the given clock. */
+export function syncedCanvasTime(clock: CanvasClock, localNowMs = Date.now()): number {
+  return localNowMs + (clock.source === 'console' ? clock.offsetMs : 0)
+}

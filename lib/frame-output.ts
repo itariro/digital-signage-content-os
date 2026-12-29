@@ -1,5 +1,6 @@
-import { clockParts, resolveDisplay } from '@/lib/schedule'
-import type { Album, CanvasDeployment, CanvasState, FrameStore, Layout } from '@/lib/types'
+import { clockParts, DEFAULT_SCHEDULE, resolveDisplay } from '@/lib/schedule'
+import type { Album, CanvasDeployment, CanvasState, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
+import { sanitizeCanvasState } from '@/lib/canvas/state-validation'
 
 export type FrameOutputMode = 'local' | 'scheduled' | 'canvas' | 'identify'
 
@@ -17,6 +18,7 @@ export type FrameOutputSummary = {
   effectiveAt: number | null
   releaseAt: number | null
   identifyUntil: number | null
+  preRoll: boolean
 }
 
 export type LocalFrameEnrollmentSummary = {
@@ -31,12 +33,34 @@ export type LocalFrameEnrollmentSummary = {
 
 export type FrameOutputStore = Pick<FrameStore, 'activeId' | 'layouts' | 'albums' | 'schedule'>
 
+function normalizeSchedule(value: unknown): FrameSchedule {
+  if (!value || typeof value !== 'object') return DEFAULT_SCHEDULE
+  const schedule = value as Partial<FrameSchedule>
+  const rules = Array.isArray(schedule.rules)
+    ? schedule.rules.filter((rule): rule is ScheduleRule =>
+        !!rule && typeof rule === 'object' && typeof rule.start === 'string' && typeof rule.end === 'string')
+    : []
+  const night = schedule.night && typeof schedule.night === 'object'
+    ? { ...DEFAULT_SCHEDULE.night, ...schedule.night }
+    : DEFAULT_SCHEDULE.night
+  return {
+    enabled: schedule.enabled === true,
+    rules,
+    night,
+  }
+}
+
 function localSelection(store: FrameOutputStore, nowMs: number): { layout: Layout | null; album: Album | null } {
-  const layouts = store.layouts ?? []
-  const resolved = resolveDisplay({ ...store, layouts }, clockParts(new Date(nowMs)))
+  const raw = store as Partial<FrameOutputStore> | null | undefined
+  const layouts = Array.isArray(raw?.layouts) ? raw.layouts : []
+  const albums = Array.isArray(raw?.albums) ? raw.albums : []
+  const resolved = resolveDisplay(
+    { activeId: raw?.activeId ?? null, layouts, schedule: normalizeSchedule(raw?.schedule) },
+    clockParts(new Date(nowMs)),
+  )
   const layout = resolved.layout ?? null
-  const album = layout?.settings.albumId
-    ? (store.albums ?? []).find((entry) => entry.id === layout.settings.albumId) ?? null
+  const album = layout?.settings?.albumId
+    ? albums.find((entry) => entry.id === layout.settings.albumId) ?? null
     : null
   return { layout, album }
 }
@@ -56,11 +80,13 @@ function baseSummary(mode: FrameOutputMode, layout: Layout | null, albumName: st
     effectiveAt: null,
     releaseAt: null,
     identifyUntil: null,
+    preRoll: false,
   }
 }
 
 function hasSlot(deployment: CanvasDeployment | null | undefined): deployment is CanvasDeployment {
-  return !!deployment && deployment.config.slots.some((slot) => slot.id === deployment.slotId)
+  return !!deployment && Array.isArray(deployment.config?.slots) &&
+    deployment.config.slots.some((slot) => slot?.id === deployment.slotId)
 }
 
 function deploymentSummary(
@@ -85,9 +111,10 @@ function deploymentSummary(
 
 export function summarizeFrameOutput(
   store: FrameOutputStore,
-  canvas: CanvasState | null | undefined,
+  canvasData: CanvasState | null | undefined,
   nowMs = Date.now(),
 ): FrameOutputSummary {
+  const canvas = sanitizeCanvasState(canvasData)
   const { layout, album } = localSelection(store, nowMs)
   if (!canvas) return baseSummary('local', layout, album?.name ?? null)
 
@@ -124,6 +151,6 @@ export function summarizeFrameOutput(
   }
 
   if (live) return deploymentSummary(live, layout, 'canvas')
-  if (scheduled) return deploymentSummary(scheduled, layout, 'scheduled')
+  if (scheduled) return { ...deploymentSummary(scheduled, layout, 'scheduled'), preRoll: Boolean(preRoll) }
   return baseSummary('local', layout, album?.name ?? null)
 }

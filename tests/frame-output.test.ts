@@ -122,6 +122,7 @@ describe('summarizeFrameOutput', () => {
   it('reports a future pending canvas as scheduled and keeps local layout visible', () => {
     expect(summarizeFrameOutput(store(), state({ pending: deployment({ effectiveAt: 5_000 }) }), 2_000)).toMatchObject({
       mode: 'scheduled',
+      preRoll: false,
       layoutName: 'Local Layout',
       canvasName: 'Preview Wall',
       albumName: 'Wall Album',
@@ -129,8 +130,45 @@ describe('summarizeFrameOutput', () => {
     })
   })
 
-  it('reports active pre-roll as scheduled', () => {
-    expect(summarizeFrameOutput(store(), state({ active: deployment({ effectiveAt: 5_000 }) }), 2_000).mode).toBe('scheduled')
+  it('reports active pre-roll as scheduled with pre-roll set', () => {
+    expect(summarizeFrameOutput(store(), state({ active: deployment({ effectiveAt: 5_000 }) }), 2_000)).toMatchObject({
+      mode: 'scheduled',
+      preRoll: true,
+      layoutName: 'Local Layout',
+      canvasName: 'Preview Wall',
+    })
+  })
+
+  it('treats malformed canvas state and deployments as local output', () => {
+    const malformed = { v: 1, active: { canvasId: 'broken', config: null }, pending: null, identify: null } as unknown as CanvasState
+    expect(summarizeFrameOutput(store(), malformed, 2_000)).toMatchObject({ mode: 'local', layoutId: 'layout-1' })
+
+    const badPending = {
+      v: 1,
+      active: null,
+      pending: { ...deployment({ effectiveAt: 5_000 }), config: { ...deployment().config, slots: null } },
+      identify: null,
+    } as unknown as CanvasState
+    expect(summarizeFrameOutput(store(), badPending, 2_000).mode).toBe('local')
+
+    const badIdentify = { v: 1, active: null, pending: null, identify: { until: 5_000 } } as unknown as CanvasState
+    expect(summarizeFrameOutput(store(), badIdentify, 2_000).mode).toBe('local')
+
+    expect(summarizeFrameOutput(store(), 'corrupt' as unknown as CanvasState, 2_000).mode).toBe('local')
+    expect(summarizeFrameOutput(store(), [] as unknown as CanvasState, 2_000).mode).toBe('local')
+  })
+
+  it('drops only the malformed part of a canvas state', () => {
+    const mixed = {
+      v: 1,
+      active: { canvasId: 'broken' },
+      pending: deployment({ effectiveAt: 5_000 }),
+      identify: null,
+    } as unknown as CanvasState
+    expect(summarizeFrameOutput(store(), mixed, 2_000)).toMatchObject({
+      mode: 'scheduled',
+      canvasName: 'Preview Wall',
+    })
   })
 
   it('ignores a released active deployment', () => {

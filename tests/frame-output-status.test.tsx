@@ -31,6 +31,7 @@ function output(overrides: Partial<FrameOutputSummary> = {}): FrameOutputSummary
     effectiveAt: null,
     releaseAt: null,
     identifyUntil: null,
+    preRoll: false,
     ...overrides,
   }
 }
@@ -76,11 +77,48 @@ describe('FrameOutputStatus', () => {
     rerender(
       <FrameOutputStatus
         enrollment={enrollment}
+        output={output({ mode: 'scheduled', preRoll: true, canvasName: 'Wall', marker: 2, count: 3, effectiveAt: NOW + 42_000 })}
+        nowMs={NOW}
+      />,
+    )
+    expect(screen.getByText('Canvas Wall starts in 42s; screen shows canvas background, slot 2 of 3')).toBeTruthy()
+    rerender(
+      <FrameOutputStatus
+        enrollment={enrollment}
         output={output({ mode: 'identify', canvasName: 'Wall', marker: 2, count: 3 })}
         nowMs={NOW}
       />,
     )
     expect(screen.getByText('Identifying canvas Wall, slot 2 of 3')).toBeTruthy()
+  })
+
+  it('uses the synced canvas clock for countdowns while sync age stays on local wall time', () => {
+    render(
+      <FrameOutputStatus
+        enrollment={{ ...enrollment, lastSyncAt: new Date(NOW - 120_000).toISOString() }}
+        output={output({
+          mode: 'scheduled',
+          canvasName: 'Wall',
+          effectiveAt: NOW + 102_000,
+        })}
+        nowMs={NOW}
+        canvasNowMs={NOW + 60_000}
+      />,
+    )
+    expect(screen.getByText(/Canvas Wall starts in 42s/)).toBeTruthy()
+    expect(screen.getByText(/Synced 2m ago/)).toBeTruthy()
+  })
+
+  it('shows a sync error before unpaired status', () => {
+    render(
+      <FrameOutputStatus
+        enrollment={{ ...enrollment, paired: false, lastError: 'Sync rejected (401)' }}
+        output={output()}
+        nowMs={NOW}
+      />,
+    )
+    expect(screen.getByText(/Sync rejected \(401\)/)).toBeTruthy()
+    expect(screen.queryByText(/Sync not configured/)).toBeNull()
   })
 
   it('renders nothing for local output without enrollment or canvas activity', () => {

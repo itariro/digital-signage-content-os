@@ -15,6 +15,8 @@ import { toast } from 'sonner'
 type TopBarProps = {
   singleFrame?: boolean
   clerkEnabled?: boolean
+  localNowMs?: number
+  canvasNowMs?: number
   editor: EditorApi
   isActive: boolean
   saving: boolean
@@ -43,7 +45,7 @@ export function ThemeToggle() {
   )
 }
 
-export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, singleFrame = false, clerkEnabled = false }: TopBarProps) {
+export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, singleFrame = false, clerkEnabled = false, localNowMs, canvasNowMs }: TopBarProps) {
   const { state, dirty } = editor
   return (
     <header className="editor-panel sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 lg:px-4">
@@ -74,7 +76,7 @@ export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, 
         )}
       </div>
 
-      <FrameSwitcher singleFrame={singleFrame} />
+      <FrameSwitcher singleFrame={singleFrame} localNowMs={localNowMs} canvasNowMs={canvasNowMs} />
 
       <div className="flex items-center gap-0.5">
         <IconButton label="Undo (⌘Z)" onClick={editor.undo} disabled={state.past.length === 0}>

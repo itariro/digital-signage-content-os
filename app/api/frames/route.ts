@@ -5,9 +5,10 @@ import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import { readStore } from '@/lib/store'
 import type { FrameStore } from '@/lib/types'
-import { resolveDisplay, clockParts } from '@/lib/schedule'
 import { requireHostedOperator } from '@/lib/http-auth'
 import { CANVAS_LIBRARY_ID, isLibraryFrame } from '@/lib/canvas/library'
+import { SYSTEM_CLOCK, syncedCanvasTime } from '@/lib/canvas/clock'
+import { getCanvasClock } from '@/lib/canvas/clock-service'
 import { listCanvasStates } from '@/lib/canvas/state-store'
 import { summarizeFrameOutput } from '@/lib/frame-output'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
@@ -38,19 +39,21 @@ export async function GET() {
     listCanvasStates(),
   ])
   const now = new Date()
+  const clock = process.env.INSTANCE_ID ? getCanvasClock(now.getTime()) : SYSTEM_CLOCK
+  const canvasNowMs = syncedCanvasTime(clock, now.getTime())
   const canvasById = new Map(canvasRows.map((row) => [row.instanceId, row]))
   const enrollment = getLocalEnrollmentSummary()
   return NextResponse.json(await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
-    const display = resolveDisplay(store, clockParts(now))
+    const layouts = Array.isArray(store?.layouts) ? store.layouts : []
     const row = canvasById.get(remoteEntityId(document.identifier))
-    const output = summarizeFrameOutput(store, row?.data ?? null, now.getTime())
+    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs)
     return {
       id: document.identifier,
       name: document.name,
-      layoutId: display.layout?.id ?? null,
-      layoutName: display.layout?.name ?? null,
-      layouts: store.layouts.map((layout) => ({ id: layout.id, name: layout.name })),
+      layoutId: output.layoutId,
+      layoutName: output.layoutName,
+      layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
       resolutionWidth: document.resolutionWidth,
       resolutionHeight: document.resolutionHeight,
       screenWidthMm: document.screenWidthMm,

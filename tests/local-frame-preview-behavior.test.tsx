@@ -8,7 +8,7 @@ import { createWidget } from '@/lib/widgets'
 import type { FrameOutputSummary } from '@/lib/frame-output'
 import type { FrameStore } from '@/lib/types'
 
-const canvas = vi.hoisted(() => ({ now: 1_000, effectiveAt: 500, save: vi.fn() }))
+const canvas = vi.hoisted(() => ({ now: 1_000, localNow: 1_700_000_000_000, effectiveAt: 500, save: vi.fn() }))
 
 vi.mock('@/hooks/use-canvas-output', () => ({
   useCanvasOutput: () => ({
@@ -23,6 +23,7 @@ vi.mock('@/hooks/use-frame-store', () => ({
   useFrameStore: (store: FrameStore) => ({ store, call: canvas.save }),
   useWeather: () => null,
 }))
+vi.mock('@/hooks/use-now', () => ({ useNow: () => new Date(canvas.localNow) }))
 vi.mock('@/hooks/use-editor-theme', () => ({ useEditorTheme: () => 'light' }))
 vi.mock('@/components/editor/canvas', () => ({
   Canvas: ({ editor }: { editor: { state: { widgets: unknown[] } } }) => (
@@ -85,6 +86,7 @@ function selectAllAndDelete() {
 
 beforeEach(() => {
   canvas.now = 1_000
+  canvas.localNow = 1_700_000_000_000
   canvas.effectiveAt = 500
   canvas.save.mockReset()
   canvas.save.mockResolvedValue({ store })
@@ -120,6 +122,44 @@ describe('local editor under live canvas output', () => {
     expect(screen.getByTestId('live-preview')).toBeTruthy()
     await screen.findByText('Screen: canvas Wall')
     expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('uses the synced canvas clock for the scheduled status countdown', async () => {
+    canvas.localNow = 1_700_000_000_000
+    canvas.now = canvas.localNow + 60_000
+    canvas.effectiveAt = canvas.now + 42_000
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify([{
+      id: 'home',
+      output: {
+        mode: 'scheduled',
+        preRoll: false,
+        layoutId: 'l1',
+        layoutName: 'Morning',
+        albumName: null,
+        canvasId: 'wall-1',
+        canvasName: 'Wall',
+        canvasRevision: 1,
+        slotId: null,
+        marker: null,
+        count: null,
+        effectiveAt: canvas.effectiveAt,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+      enrollment: {
+        instanceId: 'frame-abc',
+        endpointOrigin: 'https://console.example.com',
+        paired: true,
+        syncEnabled: true,
+        lastSyncAt: new Date(canvas.localNow - 120_000).toISOString(),
+        lastError: null,
+        running: false,
+      },
+    }])))
+    vi.stubGlobal('fetch', fetchMock)
+    renderEditor()
+    await screen.findByText(/Canvas Wall starts in 42s; screen still shows Morning/)
+    expect(screen.getByText(/Synced 2m ago/)).toBeTruthy()
   })
 
   it('ignores editing shortcuts while the live preview hides the editor', async () => {

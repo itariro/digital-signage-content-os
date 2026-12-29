@@ -10,7 +10,9 @@ beforeAll(() => {
   env.FRAME_DATA_DIR = '/tmp/scratchpad/frame-output-api'
 })
 
-afterEach(() => {
+afterEach(async () => {
+  const { resetClockSamples } = await import('@/lib/canvas/clock-service')
+  resetClockSamples()
   delete env.INSTANCE_ID
   delete env.SYNC_ENDPOINT
   delete env.SYNC_TOKEN
@@ -115,5 +117,53 @@ describe('GET /api/frames output metadata', () => {
     const body = await res.json()
     expect(body[0].output.mode).toBe('local')
     expect(body[0].enrollment).toBeUndefined()
+  })
+
+  it('treats a malformed stored canvas state as local output instead of failing the list', async () => {
+    await freshDb()
+    await seed()
+    env.INSTANCE_ID = 'inst-local'
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb().insert(getTables().canvasState).values({
+      instanceId: 'inst-local',
+      revision: 3,
+      data: { v: 1, active: { canvasId: 'broken', config: { slots: null } }, pending: null, identify: null } as never,
+      updatedAt: new Date(),
+    })
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    expect(res.status).toBe(200)
+    const body = await res.json()
+    expect(body[0].output).toMatchObject({ mode: 'local', layoutId: 'layout-1' })
+  })
+
+  it('uses the console clock offset for canvas timing', async () => {
+    await freshDb()
+    await seed()
+    env.INSTANCE_ID = 'inst-local'
+    const { recordClockSample } = await import('@/lib/canvas/clock-service')
+    recordClockSample({ at: Date.now(), rttMs: 10, offsetMs: 60_000 })
+    const { putCanvasState } = await import('@/lib/canvas/state-store')
+    const effectiveAt = Date.now() + 30_000
+    await putCanvasState('inst-local', {
+      v: 1,
+      active: {
+        canvasId: 'wall-1', name: 'Preview Wall', revision: 2, effectiveAt, releaseAt: null, slotId: 's1',
+        config: {
+          arrangement: 'row', gap: 0, align: 'center',
+          slots: [{ id: 's1', frameId: 'inst-local', offset: { x: 0, y: 0 }, scale: 1 }],
+          background: '#000000', markers: 'identify', notifications: 'suppress',
+          nightMode: 'inherit', maxFps: 30, bezelMode: 'show', unitMode: 'pixels',
+        },
+        album: { id: 'a1', name: 'Wall Album', scenes: [], order: 'sequence', crossfadeMs: 400 },
+      },
+      pending: null,
+      identify: null,
+    })
+    const { GET } = await import('@/app/api/frames/route')
+    const res = await GET()
+    const body = await res.json()
+    expect(body[0].output).toMatchObject({ mode: 'canvas', canvasName: 'Preview Wall', preRoll: false })
   })
 })

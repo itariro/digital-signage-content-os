@@ -1,4 +1,5 @@
 import type { CanvasIdentify, CanvasState, DeploymentAlbum } from '@/lib/types'
+import { sanitizeCanvasState } from './state-validation'
 import { resolveGeometry, type FrameScreenSize, type ResolvedGeometry, type ResolvedSlot } from './geometry'
 import { resolveCanvasTakeover, type CanvasTakeover } from './takeover'
 import { sceneAt, type ScenePlan } from './scheduler'
@@ -52,13 +53,14 @@ function preRollTakeover(state: CanvasState, synced: number, frames: FrameScreen
 
 /** Next canvas deadline after `syncedMs`, in console time. */
 export function nextCanvasDeadlineMs(state: CanvasState | null, syncedMs: number): number | null {
-  if (!state || !Number.isFinite(syncedMs)) return null
+  const canvas = sanitizeCanvasState(state)
+  if (!canvas || !Number.isFinite(syncedMs)) return null
   const candidates = [
-    state.active?.effectiveAt,
-    state.active?.releaseAt,
-    state.pending?.effectiveAt,
-    state.pending?.releaseAt,
-    state.identify?.until,
+    canvas.active?.effectiveAt,
+    canvas.active?.releaseAt,
+    canvas.pending?.effectiveAt,
+    canvas.pending?.releaseAt,
+    canvas.identify?.until,
   ].filter((value): value is number => typeof value === 'number' && Number.isFinite(value) && value > syncedMs)
   return candidates.length === 0 ? null : Math.min(...candidates)
 }
@@ -111,10 +113,11 @@ export function canvasRenderModel(
   clockOffsetMs = 0,
   frames: FrameScreenSize[] = [],
 ): CanvasRenderModel | null {
-  if (!state) return null
+  const canvas = sanitizeCanvasState(state)
+  if (!canvas) return null
   const synced = nowMs + clockOffsetMs
-  const identify = state.identify && state.identify.until > synced ? state.identify : null
-  const takeover = resolveCanvasTakeover(state, synced, frames) ?? preRollTakeover(state, synced, frames)
+  const identify = canvas.identify && canvas.identify.until > synced ? canvas.identify : null
+  const takeover = resolveCanvasTakeover(canvas, synced, frames) ?? preRollTakeover(canvas, synced, frames)
   if (!takeover && !identify) return null
 
   let plan: ScenePlan | null = null

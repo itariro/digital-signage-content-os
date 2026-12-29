@@ -533,6 +533,8 @@ export function Editor({
         <TopBar
           singleFrame={singleFrame}
           clerkEnabled={clerkEnabled}
+          localNowMs={now?.getTime() ?? Date.now()}
+          canvasNowMs={singleFrame ? localCanvas.syncedNow() : undefined}
           editor={editor}
           isActive={store.activeId === state.layoutId}
           saving={saving}
@@ -611,6 +613,7 @@ export function Editor({
                     enrollment={localEnrollment}
                     output={localOutput}
                     nowMs={now?.getTime() ?? Date.now()}
+                    canvasNowMs={localCanvas.syncedNow()}
                     canvasError={localCanvas.error}
                     loading={localCanvas.loading}
                     liveOutputActive={liveOutputActive}
