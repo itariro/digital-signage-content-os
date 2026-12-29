@@ -14,12 +14,12 @@ describe('editor navigation shell', () => {
     }
   })
 
-  it('renders the Frames rail entry only for users who can manage frames', () => {
+  it('renders the Frames rail entry for users who can manage frames or the local frame', () => {
     expect(editorSource).toMatch(
-      /\{canManageFrames && \(\s*<IconButton[\s\S]*?label="Frames"[\s\S]*?aria-expanded=\{activeDrawer === 'frames'\}[\s\S]*?aria-controls="editor-drawer"[\s\S]*?toggleDrawer\('frames', event\.currentTarget\)/,
+      /\{\(canManageFrames \|\| singleFrame\) && \(\s*<IconButton[\s\S]*?label=\{singleFrame \? 'This frame' : 'Frames'\}[\s\S]*?aria-expanded=\{activeDrawer === 'frames'\}[\s\S]*?aria-controls="editor-drawer"[\s\S]*?toggleDrawer\('frames', event\.currentTarget\)/,
     )
     expect(editorSource).toContain('<Frame aria-hidden />')
-    expect(editorSource).toMatch(/activeDrawer === 'frames'\s*\?\s*'Frame administration'/)
+    expect(editorSource).toContain("singleFrame ? 'This frame' : 'Frame administration'")
   })
 
   it('mounts the existing library and connects it to the existing add path', () => {
@@ -59,9 +59,9 @@ describe('editor navigation shell', () => {
     expect(editorSource).toContain("{activeDrawer === 'notifications' && <NotificationsPanel")
   })
 
-  it('mounts administration only for an authorized user with its drawer active', () => {
-    expect(editorSource).toContain(
-      "{canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}",
+  it('mounts administration only for an authorized user or the local frame with its drawer active', () => {
+    expect(editorSource).toMatch(
+      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel local=\{singleFrame\} \/>/,
     )
   })
 

@@ -518,7 +518,7 @@ export function Editor({
     activeDrawer === 'widgets'
       ? 'Widgets'
       : activeDrawer === 'frames'
-        ? 'Frame administration'
+        ? singleFrame ? 'This frame' : 'Frame administration'
         : activeDrawer === 'canvas' ? 'Canvas'
           : activeDrawer === 'properties' ? 'Properties'
             : PANELS.find((panel) => panel.id === activeDrawer)?.label ?? 'Editor panel'
@@ -551,9 +551,9 @@ export function Editor({
             >
               <Grid2X2 aria-hidden />
             </IconButton>
-            {canManageFrames && (
+            {(canManageFrames || singleFrame) && (
               <IconButton
-                label="Frames"
+                label={singleFrame ? 'This frame' : 'Frames'}
                 active={activeDrawer === 'frames'}
                 aria-expanded={activeDrawer === 'frames'}
                 aria-controls="editor-drawer"
@@ -652,7 +652,9 @@ export function Editor({
               config={activeDrawer ? DRAWER_CONFIGS[activeDrawer] : undefined}
               drawerKey={activeDrawer ?? undefined}
             >
-                {canManageFrames && activeDrawer === 'frames' && <FrameAdminPanel />}
+                {activeDrawer === 'frames' && (canManageFrames || singleFrame) && (
+                  <FrameAdminPanel local={singleFrame} />
+                )}
                 {canManageFrames && !singleFrame && activeDrawer === 'canvas' && <CanvasAdminPanel />}
                 {activeDrawer === 'widgets' && (
                   <LibraryPanel
