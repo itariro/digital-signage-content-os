@@ -100,7 +100,7 @@ export function Editor({
   const now = useNow()
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
-  const { data: directoryFrames } = useSWR<DirectoryFrame[]>(
+  const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
     singleFrame ? '/api/frames' : null,
     fetchFrames,
     { refreshInterval: 10_000, revalidateOnFocus: false },
@@ -113,15 +113,17 @@ export function Editor({
   const canvasNight = localCanvas.model?.takeover?.deployment.config.nightMode === 'inherit'
     ? (resolvedDisplay.night ? store.schedule.night : null)
     : null
+  const takeoverEffectiveAt = localCanvas.model?.takeover?.deployment.effectiveAt
+  // The directory is polled, so it can still say scheduled after the screen has switched.
+  const scheduledDue = localOutput?.mode === 'scheduled' &&
+    takeoverEffectiveAt !== undefined &&
+    localCanvas.syncedNow() >= takeoverEffectiveAt
+  // Requiring directory output keeps the status strip, and its way back to the editor, on screen.
   const liveOutputActive = Boolean(
     singleFrame &&
     localCanvas.model &&
-    (localOutput
-      ? localOutput.mode === 'canvas' || localOutput.mode === 'identify'
-      : Boolean(
-          localCanvas.model.identify ||
-          (localCanvas.model.takeover && localCanvas.syncedNow() >= localCanvas.model.takeover.deployment.effectiveAt),
-        )),
+    localOutput &&
+    (localOutput.mode === 'canvas' || localOutput.mode === 'identify' || scheduledDue),
   )
   const weather = useWeather(state.settings)
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
@@ -390,6 +392,7 @@ export function Editor({
       return
     }
     if (previewOpen || isTyping(e.target)) return
+    if (liveOutputActive && !showLocalEditor) return
     const ids = state.selected
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault()
@@ -463,6 +466,10 @@ export function Editor({
     window.addEventListener('beforeunload', handler)
     return () => window.removeEventListener('beforeunload', handler)
   }, [dirty])
+
+  useEffect(() => {
+    if (scheduledDue) void refreshDirectory()
+  }, [scheduledDue, refreshDirectory])
 
   useEffect(() => {
     if (!liveOutputActive) setShowLocalEditor(false)
