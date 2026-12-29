@@ -19,8 +19,60 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import type { FrameOutputSummary, LocalFrameEnrollmentSummary } from '@/lib/frame-output'
+import { formatRelative } from './frame-admin/format'
 
-type Frame = { id: string; name: string; layoutId: string | null; layoutName: string | null; layouts: { id: string; name: string }[]; resolutionWidth: number; resolutionHeight: number; screenWidthMm: number | null; screenHeightMm: number | null }
+export type Frame = {
+  id: string
+  name: string
+  layoutId: string | null
+  layoutName: string | null
+  layouts: { id: string; name: string }[]
+  resolutionWidth: number
+  resolutionHeight: number
+  screenWidthMm: number | null
+  screenHeightMm: number | null
+  output?: FrameOutputSummary
+  enrollment?: LocalFrameEnrollmentSummary
+}
+
+function outputLine(output: FrameOutputSummary): string {
+  if (output.mode === 'local') {
+    return `Screen: local layout ${output.layoutName ?? 'Untitled'}${output.albumName ? `, album ${output.albumName}` : ''}`
+  }
+  if (output.mode === 'canvas') {
+    const slot = output.marker != null ? `, slot ${output.marker} of ${output.count ?? output.marker}` : ''
+    return `Screen: canvas ${output.canvasName ?? 'Canvas'}${output.albumName ? `, album ${output.albumName}` : ''}${slot}`
+  }
+  if (output.mode === 'scheduled') {
+    return `Scheduled canvas ${output.canvasName ?? 'Canvas'}${output.albumName ? `, album ${output.albumName}` : ''}`
+  }
+  const slot = output.marker != null ? `, slot ${output.marker} of ${output.count ?? output.marker}` : ''
+  return `Identifying canvas ${output.canvasName ?? 'Canvas'}${slot}`
+}
+
+function endpointHost(endpointOrigin: string): string {
+  try {
+    return new URL(endpointOrigin).host
+  } catch {
+    return endpointOrigin
+  }
+}
+
+function enrollmentLine(enrollment: LocalFrameEnrollmentSummary): string {
+  const status = !enrollment.syncEnabled
+    ? 'Sync paused'
+    : !enrollment.paired
+      ? 'Sync not configured'
+      : enrollment.running
+        ? 'Syncing'
+        : enrollment.lastError
+          ? enrollment.lastError
+          : enrollment.lastSyncAt
+            ? `Synced ${formatRelative(enrollment.lastSyncAt)}`
+            : 'Waiting for first sync'
+  return `Enrolled as ${enrollment.instanceId}${enrollment.endpointOrigin ? ` at ${endpointHost(enrollment.endpointOrigin)}` : ''} · ${status}`
+}
 
 export async function fetchFrames(url: string): Promise<Frame[]> {
   const response = await fetch(url)
@@ -34,8 +86,12 @@ type FormState = { id: string; name: string; resolutionWidth: string; resolution
 const blank: FormState = { id: '', name: '', resolutionWidth: '1920', resolutionHeight: '1080', screenWidthMm: '', screenHeightMm: '' }
 
 export function FrameSwitcher({ singleFrame = false }: { singleFrame?: boolean }) {
-  const { data, mutate } = useSWR<Frame[]>('/api/frames', fetchFrames, { revalidateOnFocus: true })
+  const { data, mutate } = useSWR<Frame[]>('/api/frames', fetchFrames, {
+    revalidateOnFocus: true,
+    refreshInterval: singleFrame ? 10_000 : 0,
+  })
   const frames = Array.isArray(data) ? data : []
+  const localEnrollment = frames.find((frame) => frame.enrollment)?.enrollment ?? null
   const [open, setOpen] = useState(false)
   const [editing, setEditing] = useState<FormState | null>(null)
   const [busy, setBusy] = useState(false)
@@ -91,6 +147,7 @@ export function FrameSwitcher({ singleFrame = false }: { singleFrame?: boolean }
             <p className="mt-0.5 text-xs text-muted-foreground">
               {singleFrame ? 'This screen manages only the home frame.' : 'Target specs and the layout assigned to each screen.'}
             </p>
+            {localEnrollment ? <p className="mt-1 text-[11px] text-muted-foreground">{enrollmentLine(localEnrollment)}</p> : null}
           </div>
           {!singleFrame && (
             <EditorButton
@@ -188,13 +245,18 @@ export function FrameSwitcher({ singleFrame = false }: { singleFrame?: boolean }
                       {frame.resolutionWidth}×{frame.resolutionHeight}
                       {frame.screenWidthMm ? ` · ${frame.screenWidthMm}×${frame.screenHeightMm} mm` : ''}
                     </p>
+                    {frame.output ? (
+                      <p className={`mt-1 text-[11px] ${frame.output.mode === 'local' ? 'text-muted-foreground' : 'text-primary'}`}>
+                        {outputLine(frame.output)}
+                      </p>
+                    ) : null}
                     <div className="mt-2 flex items-center gap-1.5">
                       <Select
                         items={[{ value: 'none', label: 'No layout' }, ...frame.layouts.map((layout) => ({ value: layout.id, label: layout.name }))]}
                         value={frame.layoutId ?? 'none'}
                         onValueChange={(next) => next !== null && void assignLayout(frame, next === 'none' ? '' : String(next))}
                       >
-                        <SelectTrigger size="sm" aria-label={`Assigned layout for ${frame.name}`} className="h-7 text-xs">
+                        <SelectTrigger size="sm" aria-label={`Local layout for ${frame.name}`} className="h-7 text-xs">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent alignItemWithTrigger={false}>
@@ -208,6 +270,9 @@ export function FrameSwitcher({ singleFrame = false }: { singleFrame?: boolean }
                       </Select>
                       {frame.layoutId && <Check className="size-3 text-primary" aria-hidden />}
                     </div>
+                    {frame.output && frame.output.mode !== 'local' ? (
+                      <p className="mt-1 text-[10px] text-muted-foreground">Local layout is overridden while the canvas is active.</p>
+                    ) : null}
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <a

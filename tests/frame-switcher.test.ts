@@ -63,6 +63,43 @@ describe('FrameSwitcher frame list', () => {
     state.frames = null
     expect(() => render()).not.toThrow()
   })
+
+  it('renders enrollment and canvas output metadata when present', () => {
+    state.frames = [{
+      ...frame,
+      id: 'inst-1',
+      name: 'Lobby screen',
+      output: {
+        mode: 'canvas',
+        layoutId: 'l1',
+        layoutName: 'Local Layout',
+        albumName: 'Sync Check',
+        canvasId: 'wall-1',
+        canvasName: 'Preview Wall',
+        canvasRevision: 2,
+        slotId: 's1',
+        marker: 2,
+        count: 3,
+        effectiveAt: 1,
+        releaseAt: null,
+        identifyUntil: null,
+      },
+      enrollment: {
+        instanceId: 'inst-1',
+        endpointOrigin: 'https://console.example.com',
+        paired: true,
+        syncEnabled: true,
+        lastSyncAt: new Date().toISOString(),
+        lastError: null,
+        running: false,
+      },
+    }]
+    const html = render()
+    expect(html).toContain('Enrolled as')
+    expect(html).toContain('inst-1')
+    expect(html).toContain('console.example.com')
+    expect(html).toContain('Screen: canvas Preview Wall, album Sync Check, slot 2 of 3')
+  })
 })
 
 describe('fetchFrames', () => {
