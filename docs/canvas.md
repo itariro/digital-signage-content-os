@@ -83,7 +83,8 @@ until the next deploy.
 
 Every frame runs a dedicated clock probe against authenticated
 `GET /api/sync/time` every 2 seconds, separate from sync pulls. The probe and
-canvas poll share one serial timer loop. Measured offset and network delay use
+canvas poll each run on their own serial timer from the shared helper, so
+repeated runs of each loop do not overlap. Measured offset and network delay use
 the full four-timestamp exchange, so console processing time is removed from
 the clock error. The first estimate applies immediately; later target changes
 slew instead of jumping. Playback uses this synced clock so scenes line up

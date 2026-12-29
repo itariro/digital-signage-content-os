@@ -385,7 +385,7 @@ poll and fall back to the regular sync interval from `SYNC_INTERVAL_MINUTES`
 reports arrive within the expected 5 seconds.
 
 The app also probes `GET /api/sync/time` every 2 seconds with the instance token
-on the same serial timer loop, so console processing time is excluded from the
+using the serial timer helper, so console processing time is excluded from the
 clock offset and many frames do not share the public `/api/time` quota. A frame
 on an older console without the sync route keeps clock samples from sync pulls.
 
