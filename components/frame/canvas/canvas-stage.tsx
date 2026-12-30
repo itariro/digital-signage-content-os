@@ -4,10 +4,11 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { NightMode } from '@/lib/types'
 import type { CanvasClock } from '@/lib/canvas/clock'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
-import { layerRendersAt } from '@/lib/canvas/render-model'
+import { CONTINUOUS_SCENES, layerRendersAt } from '@/lib/canvas/render-model'
 import { canvasLoopKey, fitScale, quantizeSceneTimeMs } from '@/lib/canvas/stage'
 import { rotatedSlotStyle } from '@/lib/canvas/geometry'
 import { sceneAt } from '@/lib/canvas/scheduler'
+import { transitionProgress } from '@/lib/canvas/transitions'
 import { seedFromString } from '@/lib/canvas/prng'
 import { fontStack } from '@/lib/fonts'
 import { NightOverlay } from '@/components/frame/frame-scene'
@@ -85,17 +86,23 @@ export function CanvasStage({
     let frames = 0
     let windowStart = Date.now()
     let lastGridTime = Number.NaN
+    let moving = false
 
     const tick = () => {
       handle = requestAnimationFrame(tick)
       const rawT = syncedNowRef.current() - deployment.effectiveAt
       const t = rawT >= 0 ? quantizeSceneTimeMs(rawT, deployment.config.maxFps) : -1
-      if (t === lastGridTime) return
+      const newGridSlot = t !== lastGridTime
+      const transitionActive = t >= 0 && album != null
+        && transitionProgress(album.transition, Math.max(0, rawT)) < 1
+      if (transitionActive) moving = true
+      // Between grid slots only continuously moving scenes and active wipes need paint.
+      if (!newGridSlot && !moving) return
       lastGridTime = t
       frames += 1
 
       const plan = album && t >= 0 ? sceneAt(album, seed, t, album.crossfadeMs) : null
-      const plans = album && t >= 0 ? layerRendersAt(album, seed, Math.max(0, t), geometry, slot) : []
+      const plans = album && t >= 0 ? layerRendersAt(album, seed, Math.max(0, t), geometry, slot, Math.max(0, rawT)) : []
       const key = layerChangeKey(plans)
 
       if (plan) {
@@ -116,12 +123,16 @@ export function CanvasStage({
       if (plan && sceneOpacityRef.current) sceneOpacityRef.current.style.opacity = String(plan.fade)
       for (const layer of plans) {
         if (!layer.render) continue
-        paintScene(layer.render, geometry, slot, refsForLayer(refsByLayer.current, layer.layerId))
+        if (newGridSlot || CONTINUOUS_SCENES.has(layer.render.type)) {
+          paintScene(layer.render, geometry, slot, refsForLayer(refsByLayer.current, layer.layerId))
+        }
         const wrapper = layerOpacityRefs.current.get(layer.layerId)
         if (!wrapper) continue
         wrapper.style.clipPath = layer.clipPath
         wrapper.style.opacity = String(layerOpacity(layer))
       }
+
+      moving = transitionActive || plans.some((layer) => layer.render && CONTINUOUS_SCENES.has(layer.render.type))
 
       const wall = Date.now()
       if (wall - windowStart >= 10_000) {

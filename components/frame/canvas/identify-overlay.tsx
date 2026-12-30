@@ -71,7 +71,7 @@ export function IdentifyOverlay({
         {`Frame ${identify.marker} of ${identify.count}`}
       </div>
       <div style={{ ...line, fontFamily: fontStack('mono'), fontSize: 'clamp(7px, 2.4cqmin, 22px)', color: '#94a3b8' }}>
-        {model.slotRect ?? 'No slot rectangle'} · Clock {clock.quality}
+        {model.slotRect ?? 'No slot rectangle'} · Clock {clock.osDisciplined ? 'OS' : clock.quality}
       </div>
     </div>
   )

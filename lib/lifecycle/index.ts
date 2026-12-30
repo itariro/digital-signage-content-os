@@ -68,8 +68,11 @@ export async function initInstance() {
       startSyncWorker(config, Number(process.env.SYNC_INTERVAL_MINUTES) || 15)
       const { startCanvasPoll } = await import('@/lib/canvas/poll')
       startCanvasPoll(config)
-      const { startClockProbe } = await import('@/lib/canvas/clock-probe')
-      startClockProbe(config)
+      const { usesSystemClock } = await import('@/lib/canvas/clock-service')
+      if (!usesSystemClock()) {
+        const { startClockProbe } = await import('@/lib/canvas/clock-probe')
+        startClockProbe(config)
+      }
     } catch (e: unknown) {
       console.error('sync worker failed to start:', e)
     }

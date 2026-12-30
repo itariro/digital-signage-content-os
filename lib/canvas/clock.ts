@@ -92,6 +92,8 @@ export type CanvasClock = {
   uncertaintyMs: number
   quality: ClockQuality
   source: 'console' | 'system'
+  /** The OS clock is kept in step externally (LAN time server), so no offsets apply. */
+  osDisciplined?: boolean
   sampledAt: number | null
 }
 
