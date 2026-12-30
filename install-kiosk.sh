@@ -1952,12 +1952,25 @@ t_lan_time() {
     write_file "$LAN_SOURCES" 0644 <<EOF
 server ${TIME_SERVER} iburst minpoll 4 maxpoll 6
 EOF
-    # Follow only the LAN server, so every frame tracks the same source.
-    sed -i -E 's/^(pool|server|peer) /#&/; s|^sourcedir /run/chrony-dhcp|#&|' /etc/chrony/chrony.conf
-    systemctl enable chrony && systemctl restart chrony || echo "could not start chrony now (a reboot will)"
+    # Follow only the LAN server, so every frame tracks the same source. Leave
+    # kiosk-lan.sources active and only comment pool/server/peer lines elsewhere.
+    sed -i -E 's/^([[:space:]]*)(pool|server|peer)([[:space:]])/\1#\2\3/; s|^sourcedir /run/chrony-dhcp|#&|' /etc/chrony/chrony.conf
+    local f
+    for f in /etc/chrony/conf.d/*.conf /etc/chrony/sources.d/*.sources; do
+        [[ -f $f && $f != "$LAN_SOURCES" ]] || continue
+        sed -i -E 's/^([[:space:]]*)(pool|server|peer)([[:space:]])/\1#\2\3/' "$f"
+    done
+    if ! systemctl enable chrony; then
+        echo "could not enable chrony; not switching to the system clock" >&2
+        return 1
+    fi
+    if ! systemctl restart chrony; then
+        echo "could not start chrony; not switching to the system clock" >&2
+        return 1
+    fi
 
-    local env=/etc/dscos/frame.env
-    install -d -m 0755 /etc/dscos
+    local env=${FRAME_ENV_PATH:-/etc/dscos/frame.env}
+    install -d -m 0755 "${env%/*}"
     if [[ ! -f $env ]]; then
         install -m 0640 -g kiosk /dev/null "$env"
     fi
