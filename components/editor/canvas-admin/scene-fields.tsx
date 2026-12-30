@@ -134,7 +134,16 @@ function FieldControl({
             colorMode={field.key === 'tint.colors'}
             onChange={(next, strip) => {
               const updated = setPath(config, field.key, next)
-              onChange(field.key === 'lines' && strip !== undefined ? { ...updated, strip } : updated)
+              if (field.key !== 'lines' || strip === undefined) {
+                onChange(updated)
+                return
+              }
+              if (strip === null) {
+                const { strip: _removed, ...withoutStrip } = updated
+                onChange(withoutStrip)
+                return
+              }
+              onChange({ ...updated, strip })
             }}
           />
         </FieldRow>

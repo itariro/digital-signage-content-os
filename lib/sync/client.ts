@@ -130,8 +130,17 @@ export async function pullRemote(config: SyncConfig, since?: string, retried = f
   if (data.canvas && typeof data.canvas.revision === 'number') {
     const { canvasStateSchema } = await import('@/lib/canvas/schema')
     const { applyRemoteCanvasState } = await import('@/lib/canvas/state-store')
-    const remoteState = data.canvas.state === null ? null : canvasStateSchema.parse(data.canvas.state ?? null)
-    await applyRemoteCanvasState(config.instanceId, data.canvas.revision, remoteState)
+    const rawState = data.canvas.state ?? null
+    if (rawState === null) {
+      await applyRemoteCanvasState(config.instanceId, data.canvas.revision, null)
+    } else {
+      const parsed = canvasStateSchema.safeParse(rawState)
+      if (parsed.success) {
+        await applyRemoteCanvasState(config.instanceId, data.canvas.revision, parsed.data)
+      } else {
+        console.error('rejected remote canvas state:', parsed.error.issues[0]?.message ?? 'invalid state')
+      }
+    }
   }
 
   const { mutateStore } = await import('@/lib/store')

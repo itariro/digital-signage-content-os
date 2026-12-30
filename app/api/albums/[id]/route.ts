@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server'
 import { albumItemSchema, albumUpdateSchema } from '@/lib/schema'
+import { marqueeAuthoringIssues } from '@/lib/canvas/schema'
 import { mutateStore, readStore } from '@/lib/store'
 import { frameIdParam } from '@/lib/frames/request'
 import { requireHostedOperator } from '@/lib/http-auth'
@@ -60,6 +61,10 @@ export async function PUT(request: Request, { params }: { params: Promise<{ id: 
   const isCanvas = parsed.data.theme === 'canvas'
   if (library !== isCanvas || library !== (existing.theme === 'canvas')) {
     return invalid(library ? 'The canvas library accepts only canvas albums' : 'Canvas albums belong in the canvas library')
+  }
+  if (parsed.data.theme === 'canvas') {
+    const issues = marqueeAuthoringIssues(parsed.data, existing)
+    if (issues.length > 0) return invalid(issues[0])
   }
 
   let found = false

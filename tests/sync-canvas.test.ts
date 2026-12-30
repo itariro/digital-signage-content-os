@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const env = process.env as Record<string, string | undefined>
 const ORIGINAL_FETCH = globalThis.fetch
@@ -125,7 +125,7 @@ describe('pullRemote canvas apply', () => {
     expect(getCanvasClock().source).toBe('console')
   })
 
-  it('rejects a remote deployment whose slot is absent from the config', async () => {
+  it('skips an invalid remote canvas state but still applies frame changes and returns the cursor', async () => {
     const invalid = {
       ...state,
       active: {
@@ -133,16 +133,28 @@ describe('pullRemote canvas apply', () => {
         slotId: 'missing', config: canvasConfig, album: null,
       },
     }
+    const { seed } = await import('@/lib/store')
+    const payload = seed()
+    payload.customFonts = ['synced']
     globalThis.fetch = (async () => new Response(JSON.stringify({
-      changes: [], cursor: 'c', resolvedConflicts: [],
+      changes: [{ entityType: 'frame_document', entityId: 'inst-3', operation: 'upsert', payload, revision: 2 }],
+      cursor: 'c',
+      resolvedConflicts: [],
       canvas: { revision: 4, state: invalid },
     }), { status: 200 })) as typeof fetch
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
 
-    const { pullRemote } = await import('@/lib/sync/client')
-    await expect(pullRemote({ endpoint: 'http://console.test', token: 't', instanceId: 'inst-3' })).rejects.toThrow(/slot/i)
+    try {
+      const { pullRemote } = await import('@/lib/sync/client')
+      await expect(pullRemote({ endpoint: 'http://console.test', token: 't', instanceId: 'inst-3' })).resolves.toBe('c')
+    } finally {
+      quiet.mockRestore()
+    }
 
     const { getCanvasState } = await import('@/lib/canvas/state-store')
     expect(await getCanvasState('inst-3')).toBeNull()
+    const { readStore } = await import('@/lib/store')
+    expect((await readStore('inst-3'))?.customFonts).toEqual(['synced'])
   })
 
   it('sends cvRev and the last report as query parameters', async () => {

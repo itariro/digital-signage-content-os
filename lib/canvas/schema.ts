@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { widgetStyleSchema as baseWidgetStyleSchema } from '@/lib/widget-style-schema'
 import { CANVAS_PALETTE_IDS, CANVAS_TRANSITION_KINDS } from '@/lib/types'
-import { FRAME_HEIGHT, FRAME_WIDTH, type CanvasState } from '@/lib/types'
+import { FRAME_HEIGHT, FRAME_WIDTH, type CanvasScene, type CanvasState } from '@/lib/types'
 import { CATALOG_TYPES, catalogConfigSchema } from '@/lib/canvas/catalog-kit'
 
 const hexLiteral = z.string().regex(/^#[0-9a-fA-F]{6}$/)
@@ -32,15 +32,77 @@ const imageDataUri = z
     return bytes > 0 && bytes <= MAX_LOGO_BYTES
   }, 'Use a PNG, WebP or JPEG data URI under 200 KB')
 
+// Wire format ceiling: matches the original schema so existing strips and
+// older kiosks keep validating. New authoring stays below this safe ceiling.
+export const MAX_MARQUEE_STRIP_PX = 32_000
+export const MAX_MARQUEE_STRIP_AUTHORING_PX = 16_384
+
+type MarqueeAlbumLike = {
+  scenes?: CanvasScene[]
+  layers?: { scenes?: CanvasScene[] }[]
+}
+
+function marqueeScenes(album: MarqueeAlbumLike | null | undefined): CanvasScene[] {
+  const scenes: CanvasScene[] = []
+  const seen = new Set<string>()
+  for (const scene of [...(album?.scenes ?? []), ...((album?.layers ?? []).flatMap((layer) => layer.scenes ?? []))]) {
+    if (seen.has(scene.id)) continue
+    seen.add(scene.id)
+    scenes.push(scene)
+  }
+  return scenes
+}
+
+function overLimitMarqueeSignature(scene: CanvasScene): string | null {
+  if (scene.type !== 'marquee' || scene.config.layout === 'block') return null
+  const strip = scene.config.strip
+  if (!strip || strip.lengthPx <= MAX_MARQUEE_STRIP_AUTHORING_PX) return null
+  return JSON.stringify([
+    scene.config.lines,
+    scene.config.layout,
+    scene.config.separator,
+    scene.config.fontSize,
+    scene.config.lineHeight,
+    scene.config.style?.fontFamily,
+    scene.config.style?.fontWeight,
+    strip.lengthPx,
+    strip.crossPx,
+    strip.segments.map((segment) => [segment.text, segment.at, segment.w]),
+  ])
+}
+
+/**
+ * Readiness problems for newly measured marquee strips above the authoring
+ * ceiling. An unchanged legacy strip that already exists in the saved album is
+ * still allowed so upgrades can save other edits and recover deployments.
+ */
+export function marqueeAuthoringIssues(
+  album: MarqueeAlbumLike | null | undefined,
+  saved?: MarqueeAlbumLike | null,
+): string[] {
+  if (!album) return []
+  const savedSignatures = new Map<string, string | null>()
+  for (const scene of marqueeScenes(saved)) savedSignatures.set(scene.id, overLimitMarqueeSignature(scene))
+  const issues: string[] = []
+  for (const scene of marqueeScenes(album)) {
+    const signature = overLimitMarqueeSignature(scene)
+    if (!signature) continue
+    if (savedSignatures.has(scene.id) && savedSignatures.get(scene.id) === signature) continue
+    const lengthPx = scene.type === 'marquee' ? Math.round(scene.config.strip?.lengthPx ?? 0) : 0
+    issues.push(`${scene.name}: marquee text is ${lengthPx} px long; limit is ${MAX_MARQUEE_STRIP_AUTHORING_PX} px. Use fewer lines, shorter text or a smaller font.`)
+  }
+  return issues
+}
+
 const stripSegmentSchema = z.object({
   text: z.string().max(300),
-  at: z.number().min(0).max(32000),
-  w: z.number().min(0).max(32000),
+  at: z.number().min(0).max(MAX_MARQUEE_STRIP_PX),
+  w: z.number().min(0).max(MAX_MARQUEE_STRIP_PX),
 })
 
 export const marqueeStripSchema = z
   .object({
-    lengthPx: z.number().min(1).max(32000),
+    lengthPx: z.number().min(1).max(MAX_MARQUEE_STRIP_PX),
     crossPx: z.number().min(0).max(32000),
     segments: z.array(stripSegmentSchema).max(400),
   })

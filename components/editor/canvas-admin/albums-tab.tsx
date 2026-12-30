@@ -9,7 +9,8 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { useCanvasLibrary } from '@/hooks/use-canvas-library'
 import { resolveGeometry } from '@/lib/canvas/geometry'
 import { emptyCanvasConfig } from '@/lib/canvas/defaults'
-import type { Album, CanvasTemplateId } from '@/lib/types'
+import { marqueeAuthoringIssues } from '@/lib/canvas/schema'
+import type { Album, CanvasAlbum, CanvasTemplateId } from '@/lib/types'
 import { consoleTemplateWriteClient, createCanvasTemplate } from '@/lib/canvas/template-service'
 import { StatusBadge } from '../frame-admin/status-badge'
 import { AlbumEditor } from './album-editor'
@@ -61,11 +62,18 @@ export function AlbumsTab() {
     setDraft(visibleAlbums.find((album) => album.id === openId) ?? null)
   }, [openId, visibleAlbums])
 
+  const savedAlbum = useMemo(
+    () => (draft ? store.albums.find((album) => album.id === draft.id) ?? null : null),
+    [draft, store.albums],
+  )
+  const authoringIssues = useMemo(
+    () => marqueeAuthoringIssues(draft as CanvasAlbum | null, savedAlbum as CanvasAlbum | null),
+    [draft, savedAlbum],
+  )
   const dirty = useMemo(() => {
     if (!draft) return false
-    const saved = store.albums.find((album) => album.id === draft.id)
-    return JSON.stringify(draft) !== JSON.stringify(saved)
-  }, [draft, store.albums])
+    return JSON.stringify(draft) !== JSON.stringify(savedAlbum)
+  }, [draft, savedAlbum])
 
   async function create() {
     setBusy(true)
@@ -81,7 +89,7 @@ export function AlbumsTab() {
   }
 
   async function save() {
-    if (!draft) return
+    if (!draft || authoringIssues.length > 0) return
     setBusy(true)
     try {
       await updateAlbum(draft.id, draft)
@@ -190,6 +198,7 @@ export function AlbumsTab() {
           <>
             <AlbumEditor
               album={draft}
+              savedAlbum={savedAlbum}
               geometry={geometry}
               dirty={dirty}
               onChange={setDraft}
@@ -198,7 +207,9 @@ export function AlbumsTab() {
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-card px-4 py-3">
               <p className="text-[11px] leading-snug text-muted-foreground">
                 {dirty
-                  ? 'Save to publish these album changes to the library.'
+                  ? authoringIssues.length > 0
+                    ? authoringIssues[0]
+                    : 'Save to publish these album changes to the library.'
                   : 'This album matches the saved library.'}
               </p>
               <EditorButton
@@ -206,7 +217,7 @@ export function AlbumsTab() {
                 variant="primary"
                 size="sm"
                 onClick={() => void save()}
-                disabled={!dirty || busy}
+                disabled={!dirty || busy || authoringIssues.length > 0}
                 className="h-8 text-xs"
               >
                 <Save className="mr-1.5 size-3.5" aria-hidden />
