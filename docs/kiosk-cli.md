@@ -106,16 +106,16 @@ existing `/opt/dscos` reuse that tree and never download.
 The product is in beta until a polished release earns `v1.0`. Until then:
 
 - Releases use full semver tags: `vX.Y.Z`, optionally with a prerelease
-  suffix such as `v0.13.0-rc.1`. `package.json` `version` is the tag without
-  the `v`, so tag `v0.13.0` ships version `0.13.0`.
+  suffix such as `v0.13.1-rc.1`. `package.json` `version` is the tag without
+  the `v`, so tag `v0.13.1` ships version `0.13.1`.
 - `v0.8` was the last two-part tag and is read as `0.8.0`. New releases always
   use three parts.
 - Prereleases are GitHub prereleases. `kiosk update check` and the daily timer
   use `/releases/latest`, which excludes them. Install one explicitly with
-  `kiosk update apply --version 0.13.0-rc.1 --yes`.
+  `kiosk update apply --version 0.13.1-rc.1 --yes`.
 - Publishing a stable release makes it the latest release. Publishing a
   prerelease never does.
-- Pins follow the tag: `KIOSK_REF=v0.13.0` for this release.
+- Pins follow the tag: `KIOSK_REF=v0.13.1` for this release.
 - The installer's `INSTALLER_VERSION` (`2.3`) and the sync protocol's
   `apiVersion` are separate version spaces. They do not track product tags.
 
@@ -389,6 +389,10 @@ The app also probes `GET /api/sync/time` every 2 seconds with the instance token
 using the serial timer helper, so console processing time is excluded from the
 clock offset and many frames do not share the public `/api/time` quota. A frame
 on an older console without the sync route keeps clock samples from sync pulls.
+A frame installed with `--time-server HOST` sets `CANVAS_CLOCK_SOURCE=system`
+in `/etc/dscos/frame.env`. It skips the console clock probe and applies no
+request-timing correction, because chrony keeps the OS clock in step with the
+shared LAN server. Leave the variable unset to keep console offset sampling.
 
 ## Storage management
 
@@ -465,7 +469,7 @@ Prereleases are never selected automatically. To install one on a test frame,
 name it explicitly:
 
 ```bash
-sudo kiosk update apply --version 0.13.0-rc.1 --yes
+sudo kiosk update apply --version 0.13.1-rc.1 --yes
 ```
 
 ### Device

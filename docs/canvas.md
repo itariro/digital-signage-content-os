@@ -97,6 +97,16 @@ across bezels. A frame on an older console without `/api/sync/time` skips the
 failed probe and keeps clock samples from normal sync pulls. The operating
 system clock still needs network time, especially after a power cut.
 
+When a site runs its own time server, `install-kiosk.sh --time-server HOST`
+configures chrony to follow that host only and writes
+`CANVAS_CLOCK_SOURCE=system` to `/etc/dscos/frame.env`. Frames in that mode
+skip the console clock probe and apply no request-timing correction, because
+chrony keeps the OS clock in step with the shared LAN source. Use the same
+server for every frame on a canvas. The identify overlay shows `Clock OS`
+instead of a sample quality, and the Status tab shows no sample. If chrony
+cannot be enabled or restarted, the installer fails without switching clock
+sources.
+
 On a Debian kiosk, check network time with:
 
 ```bash
@@ -156,9 +166,13 @@ console status route.
   and live canvases. Markers follow slot rotation on the display and in
   previews. Deadline timers clamp delays to the browser timer limit, re-arm the
   remainder, and re-arm when a clock correction moves synced time backward.
-- Scene playback paints on a shared deployment frame grid, so a 24 fps canvas
-  advances one slot per paint instead of skipping slots on a faster display.
-  Returning to pre-roll clears the previous scene so its marker can show.
+- Scene choice and catalog repaints use the shared deployment frame grid, so a
+  24 fps canvas advances one slot per paint instead of skipping slots on a
+  faster display. Continuous scenes (marquee, bounce, pong and sync-test) and
+  active wall transitions update every animation frame between grid slots, so
+  mixed layers keep the same wipe front and catalog-only albums still animate
+  their transition. Returning to pre-roll clears the previous scene so its
+  marker can show.
 - A timed replacement returns the frame to its own layout when it ends, and the
   frame directory ignores canvas deployments without a matching slot.
 - Editing a layout or album does not change the wall. The Problems column shows
@@ -241,6 +255,7 @@ for a draft or live canvas. No change reaches a frame until you deploy.
 | `CANVAS_POLL_ACTIVE_SECONDS` | frame service | `5` | Poll interval while the frame has a pending, scheduled, or live deployment or an identify request. `0` disables the fast active poll and falls back to the regular sync interval. |
 | `CANVAS_POLL_IDLE_SECONDS` | frame service | `30` | Poll interval while the frame has no canvas work. `0` disables the idle fast poll. |
 | `SYNC_INTERVAL_MINUTES` | frame service | `15` | Regular sync fallback used when an active or idle override is `0`. |
+| `CANVAS_CLOCK_SOURCE` | frame service | unset | Set to `system` to play from the OS clock disciplined by a shared LAN time server and skip the console clock probe. |
 | `CANVAS_DEMO` | local app | unset | Set to `1` to allow the demo route in production. |
 | `SYNC_ENDPOINT`, `SYNC_TOKEN`, `INSTANCE_ID` | frame service | unset | Required for canvas delivery. Without them the display has no canvas row. |
 | `CONSOLE_ADMIN_TOKEN` | console | unset | Operator token for `GET /api/canvas/status` and other console APIs. |
