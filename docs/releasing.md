@@ -19,7 +19,7 @@ and when to publish the draft.
 
 1. Create a branch.
 2. Set `package.json` `version` to the release version without `v`, for
-   example `0.12.0` or `0.12.0-rc.1`.
+   example `0.13.0` or `0.13.0-rc.1`.
 3. Update the README and the operator docs under `docs/` for features and
    behavior changes since the previous release.
 4. Add a `## Release notes` section to the PR body. Everything until the next
@@ -97,16 +97,16 @@ Publishing is the only step that makes the release visible to frames.
 
 ## Prereleases
 
-Use a semver suffix such as `0.12.0-rc.1`. The workflow marks the GitHub release
+Use a semver suffix such as `0.13.0-rc.1`. The workflow marks the GitHub release
 as a prerelease. Frames on stable do not see it.
 
 To test it on a frame:
 
 ```bash
-sudo kiosk update apply --version 0.12.0-rc.1 --yes
+sudo kiosk update apply --version 0.13.0-rc.1 --yes
 ```
 
-A frame on `0.12.0-rc.1` is offered `0.12.0` after the final release is
+A frame on `0.13.0-rc.1` is offered `0.13.0` after the final release is
 published.
 
 ## Reruns and recovery

@@ -62,6 +62,11 @@ Parade, Arcade Night and Wall Clock). A starter show creates a matching canvas
 album and layout in one step, so a new wall has something to show after its
 first deploy.
 
+The editor measures marquee text when the text or its font settings change and
+stores the measured strip with the scene. New strips are limited to 16,384 px.
+Existing strips up to the original 32,000 px limit stay valid so older albums
+can still be saved and updated frames keep accepting their deployed snapshots.
+
 ## Composition
 
 Scenes in one album can play as layers over a single shared timeline instead of
