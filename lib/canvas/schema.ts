@@ -32,9 +32,10 @@ const imageDataUri = z
     return bytes > 0 && bytes <= MAX_LOGO_BYTES
   }, 'Use a PNG, WebP or JPEG data URI under 200 KB')
 
-// Keep marquee strips within a realistic size. Older kiosks still validate
-// against the original 32000 px ceiling, so this ceiling stays below it.
-export const MAX_MARQUEE_STRIP_PX = 16_384
+// Wire format ceiling: matches the original schema so existing strips and
+// older kiosks keep validating. New authoring stays below this safe ceiling.
+export const MAX_MARQUEE_STRIP_PX = 32_000
+export const MAX_MARQUEE_STRIP_AUTHORING_PX = 16_384
 
 const stripSegmentSchema = z.object({
   text: z.string().max(300),

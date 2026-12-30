@@ -67,7 +67,7 @@ describe('measureMarquee', () => {
 
   it('rejects a measured strip above the safe ceiling', async () => {
     const { measureMarquee } = await import('@/lib/canvas/measure-client')
-    const { marqueeStripSchema, MAX_MARQUEE_STRIP_PX } = await import('@/lib/canvas/schema')
+    const { marqueeStripSchema, MAX_MARQUEE_STRIP_AUTHORING_PX } = await import('@/lib/canvas/schema')
     stubCanvas({ '--font-bebas': "'Resolved Bebas', Impact" })
 
     const strip = measureMarquee({
@@ -76,7 +76,19 @@ describe('measureMarquee', () => {
       style: { ...config.style },
     })
 
-    expect(strip.lengthPx).toBeGreaterThan(MAX_MARQUEE_STRIP_PX)
+    expect(strip.lengthPx).toBeGreaterThan(MAX_MARQUEE_STRIP_AUTHORING_PX)
     expect(marqueeStripSchema.safeParse(strip).success).toBe(false)
+  })
+
+  it('accepts legacy strips between the authoring ceiling and the original 32000 px limit', async () => {
+    const { marqueeStripSchema, MAX_MARQUEE_STRIP_AUTHORING_PX } = await import('@/lib/canvas/schema')
+    const legacy = {
+      lengthPx: 20_000,
+      crossPx: 200,
+      segments: [{ text: 'Hello, wall', at: 0, w: 20_000 }],
+    }
+
+    expect(legacy.lengthPx).toBeGreaterThan(MAX_MARQUEE_STRIP_AUTHORING_PX)
+    expect(marqueeStripSchema.safeParse(legacy).success).toBe(true)
   })
 })
