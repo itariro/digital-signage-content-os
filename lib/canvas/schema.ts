@@ -32,10 +32,9 @@ const imageDataUri = z
     return bytes > 0 && bytes <= MAX_LOGO_BYTES
   }, 'Use a PNG, WebP or JPEG data URI under 200 KB')
 
-// A marquee strip can easily run longer than the largest canvas when text has
-// many lines or a large font. Keep a browser-safe ceiling that still accepts
-// the editor's 200-line, 300-character content at the largest UI font.
-const MAX_MARQUEE_STRIP_PX = 32_000_000
+// Keep marquee strips within a realistic size. Older kiosks still validate
+// against the original 32000 px ceiling, so this ceiling stays below it.
+export const MAX_MARQUEE_STRIP_PX = 16_384
 
 const stripSegmentSchema = z.object({
   text: z.string().max(300),

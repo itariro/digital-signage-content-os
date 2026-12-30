@@ -22,6 +22,7 @@ describe('canvas scene authoring forms', () => {
     const lines = read('components/editor/canvas-admin/marquee-lines-editor.tsx')
     expect(lines).toContain('withMeasuredStrip({ ...config, lines }')
     expect(lines).toContain('config: ConfigObject')
+    expect(lines).toContain('MAX_MARQUEE_STRIP_PX')
   })
 
   it('renders every SceneField kind and writes dot paths', () => {

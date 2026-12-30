@@ -65,9 +65,9 @@ describe('measureMarquee', () => {
     expect(strip.lengthPx).toBe(65)
   })
 
-  it('keeps a long multi-line strip valid for saving', async () => {
+  it('rejects a measured strip above the safe ceiling', async () => {
     const { measureMarquee } = await import('@/lib/canvas/measure-client')
-    const { marqueeStripSchema } = await import('@/lib/canvas/schema')
+    const { marqueeStripSchema, MAX_MARQUEE_STRIP_PX } = await import('@/lib/canvas/schema')
     stubCanvas({ '--font-bebas': "'Resolved Bebas', Impact" })
 
     const strip = measureMarquee({
@@ -76,7 +76,7 @@ describe('measureMarquee', () => {
       style: { ...config.style },
     })
 
-    expect(strip.lengthPx).toBeGreaterThan(32000)
-    expect(marqueeStripSchema.safeParse(strip).success).toBe(true)
+    expect(strip.lengthPx).toBeGreaterThan(MAX_MARQUEE_STRIP_PX)
+    expect(marqueeStripSchema.safeParse(strip).success).toBe(false)
   })
 })

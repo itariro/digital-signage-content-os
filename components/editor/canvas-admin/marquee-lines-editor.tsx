@@ -5,6 +5,7 @@ import { EditorButton } from '@/components/editor/controls'
 import { FieldError } from '@/components/ui/field'
 import { Textarea } from '@/components/ui/textarea'
 import { withMeasuredStrip } from '@/lib/canvas/measure-client'
+import { MAX_MARQUEE_STRIP_PX } from '@/lib/canvas/schema'
 import type { MarqueeConfig, MarqueeStrip } from '@/lib/types'
 
 type ConfigObject = Record<string, unknown>
@@ -45,9 +46,14 @@ export function MarqueeLinesEditor({
     }
     try {
       const measured = withMeasuredStrip({ ...config, lines } as MarqueeConfig)
-      onChange(lines, (measured as { strip?: MarqueeStrip }).strip ?? null)
+      const strip = (measured as { strip?: MarqueeStrip }).strip ?? null
+      if (strip && strip.lengthPx > MAX_MARQUEE_STRIP_PX) {
+        setError(`Text is too long (${Math.round(strip.lengthPx)} px, limit ${MAX_MARQUEE_STRIP_PX} px). Use fewer lines, shorter text or a smaller font.`)
+        return
+      }
+      onChange(lines, strip)
     } catch {
-      onChange(lines, null)
+      setError('Could not measure marquee text. Try again.')
     }
   }
 
