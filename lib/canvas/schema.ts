@@ -67,7 +67,7 @@ function overLimitMarqueeSignature(scene: CanvasScene): string | null {
     scene.config.style?.fontWeight,
     strip.lengthPx,
     strip.crossPx,
-    strip.segments,
+    strip.segments.map((segment) => [segment.text, segment.at, segment.w]),
   ])
 }
 

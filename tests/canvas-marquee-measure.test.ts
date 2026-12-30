@@ -115,6 +115,17 @@ describe('measureMarquee', () => {
 
     expect(marqueeAuthoringIssues({ scenes: [scene] }, null)).toHaveLength(1)
     expect(marqueeAuthoringIssues({ scenes: [scene] }, { scenes: [scene] })).toHaveLength(0)
+    const reordered = {
+      ...scene,
+      config: {
+        ...scene.config,
+        strip: {
+          ...scene.config.strip,
+          segments: [{ w: 20_000, at: 0, text: 'Hello, person' }],
+        },
+      },
+    }
+    expect(marqueeAuthoringIssues({ scenes: [reordered] }, { scenes: [scene] })).toHaveLength(0)
     const edited = { ...scene, config: { ...scene.config, fontSize: 200 } }
     expect(marqueeAuthoringIssues({ scenes: [edited] }, { scenes: [scene] })).toHaveLength(1)
   })
