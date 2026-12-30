@@ -56,6 +56,12 @@ export function nextCanvasDeadlineMs(state: CanvasState | null, syncedMs: number
 }
 
 /**
+ * Scenes that move every animation frame. They are cheap style updates; catalog
+ * scenes redraw a whole canvas, so they stay on the `maxFps` grid.
+ */
+export const CONTINUOUS_SCENES: ReadonlySet<string> = new Set(['marquee', 'bounce', 'pong', 'sync-test'])
+
+/**
  * One layer stack for one slot at one instant. `tMs` is wall time since
  * deployment, never a scene-local time, so every layer and frame shares the
  * same transition front. Scene state still uses `plan.sceneTimeMs`.
@@ -66,17 +72,22 @@ export function layerRendersAt(
   tMs: number,
   geometry: ResolvedGeometry,
   slot: ResolvedSlot,
+  motionMs = tMs,
 ): LayerRender[] {
   const kind = album.transition?.kind ?? 'none'
   const direction = album.transition?.direction ?? 'left'
-  const progress = transitionProgress(album.transition, tMs)
+  const progress = transitionProgress(album.transition, motionMs)
+  // Scenes are chosen at `tMs`; continuous movement runs on from there.
+  const sinceGridMs = Math.max(0, motionMs - tMs)
 
   return layerPlanAt(album, albumSeed, tMs).map((planned) => {
     const render = planned.plan
       ? computeSceneState(resolveSceneColors(planned.plan.scene, album.palette), {
           bounds: { width: geometry.width, height: geometry.height },
           geometry,
-          tMs: planned.plan.sceneTimeMs,
+          tMs: CONTINUOUS_SCENES.has(planned.plan.scene.type)
+            ? Math.min(planned.plan.scene.durationSec * 1000, planned.plan.sceneTimeMs + sinceGridMs)
+            : planned.plan.sceneTimeMs,
           seed: planned.plan.seed,
         })
       : null

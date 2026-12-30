@@ -62,11 +62,12 @@ describe('frame display canvas takeover', () => {
     expect(display).not.toContain('Date.now() + clockOffsetMs')
   })
 
-  it('drives every frame from the shared frame grid', () => {
+  it('chooses scenes on the shared grid and moves them continuously', () => {
     expect(stage).toContain('quantizeSceneTimeMs(')
     expect(stage).toContain('syncedNowRef.current()')
     expect(stage).toContain('lastGridTime')
-    expect(stage).toContain('if (t === lastGridTime) return')
+    expect(stage).toContain('if (!newGridSlot && !moving) return')
+    expect(stage).toContain('Math.max(0, rawT)')
     expect(stage).not.toContain('timestamp - last')
     expect(stage).not.toContain('clockRef')
     expect(overlay).toContain('syncedNow')
