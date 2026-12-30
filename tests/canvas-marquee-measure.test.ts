@@ -64,4 +64,19 @@ describe('measureMarquee', () => {
     expect(context.font).toContain('Impact')
     expect(strip.lengthPx).toBe(65)
   })
+
+  it('keeps a long multi-line strip valid for saving', async () => {
+    const { measureMarquee } = await import('@/lib/canvas/measure-client')
+    const { marqueeStripSchema } = await import('@/lib/canvas/schema')
+    stubCanvas({ '--font-bebas': "'Resolved Bebas', Impact" })
+
+    const strip = measureMarquee({
+      ...config,
+      lines: Array.from({ length: 44 }, () => 'Hello, person'),
+      style: { ...config.style },
+    })
+
+    expect(strip.lengthPx).toBeGreaterThan(32000)
+    expect(marqueeStripSchema.safeParse(strip).success).toBe(true)
+  })
 })
