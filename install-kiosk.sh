@@ -21,6 +21,8 @@
 #
 # System options:
 #       --tz ZONE          set the system timezone, e.g. Australia/Melbourne
+#       --time-server HOST sync the clock to a LAN time server with chrony and
+#                          play canvas from the OS clock (same host on every frame)
 #       --restart-hours N  restart the browser every N hours (default 24, 0 = never)
 #       --no-zram          do not configure compressed-RAM swap
 #
@@ -133,6 +135,8 @@ MODE=""
 SCALE=""
 TOUCH=0
 TZ_NAME=""
+TIME_SERVER=""
+LAN_SOURCES=/etc/chrony/sources.d/kiosk-lan.sources
 RESTART_HOURS=24
 ZRAM=1
 YES=0
@@ -153,6 +157,7 @@ while (($#)); do
         --console-url)      [[ $# -ge 2 ]] || die "$1 requires a value"; CONSOLE_URL=$2; shift 2 ;;
         --enroll-code)      [[ $# -ge 2 ]] || die "$1 requires a value"; ENROLL_CODE=$2; shift 2 ;;
         --tz)               [[ $# -ge 2 ]] || die "$1 requires a value"; TZ_NAME=$2; shift 2 ;;
+        --time-server)      [[ $# -ge 2 ]] || die "$1 requires a value"; TIME_SERVER=$2; shift 2 ;;
         --restart-hours)    [[ $# -ge 2 ]] || die "$1 requires a value"; RESTART_HOURS=$2; shift 2 ;;
         --touch)            TOUCH=1; shift ;;
         --no-zram)          ZRAM=0; shift ;;
@@ -190,6 +195,12 @@ fi
 [[ -z $SCALE ]]  || [[ $SCALE =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "--scale must be a number"
 [[ $RESTART_HOURS =~ ^[0-9]+$ ]] || die "--restart-hours must be a whole number"
 [[ -z $TZ_NAME ]] || [[ $TZ_NAME =~ ^[A-Za-z0-9_+/-]+$ ]] || die "--tz has an invalid name"
+
+# A re-run without the flag keeps the time server chosen earlier.
+if [[ -z $TIME_SERVER && -f $LAN_SOURCES ]]; then
+    TIME_SERVER=$(awk '$1 == "server" { print $2; exit }' "$LAN_SOURCES")
+fi
+[[ -z $TIME_SERVER ]] || [[ $TIME_SERVER =~ ^[A-Za-z0-9][A-Za-z0-9.:-]*$ ]] || die "--time-server must be a hostname or IP address"
 
 if (( ! DRY )); then
     [[ $EUID -eq 0 ]] || die "run as root: sudo bash $0 ${URL}"
@@ -1936,6 +1947,25 @@ t_timesync() {
     systemctl enable --now systemd-timesyncd || echo "could not enable systemd-timesyncd now"
 }
 
+t_lan_time() {
+    install -d -m 0755 "${LAN_SOURCES%/*}"
+    write_file "$LAN_SOURCES" 0644 <<EOF
+server ${TIME_SERVER} iburst minpoll 4 maxpoll 6
+EOF
+    # Follow only the LAN server, so every frame tracks the same source.
+    sed -i -E 's/^(pool|server|peer) /#&/; s|^sourcedir /run/chrony-dhcp|#&|' /etc/chrony/chrony.conf
+    systemctl enable chrony && systemctl restart chrony || echo "could not start chrony now (a reboot will)"
+
+    local env=/etc/dscos/frame.env
+    install -d -m 0755 /etc/dscos
+    if [[ ! -f $env ]]; then
+        install -m 0640 -g kiosk /dev/null "$env"
+    fi
+    sed -i '/^CANVAS_CLOCK_SOURCE=/d' "$env"
+    if [[ -s $env && -n $(tail -c 1 "$env") ]]; then echo >>"$env"; fi
+    echo 'CANVAS_CLOCK_SOURCE=system' >>"$env"
+}
+
 t_timezone() {
     timedatectl set-timezone "$TZ_NAME" || ln -sf "/usr/share/zoneinfo/${TZ_NAME}" /etc/localtime
 }
@@ -2164,6 +2194,8 @@ PACKAGES=(
     build-essential python3
 )
 if (( TOUCH )); then PACKAGES+=(xinput); fi
+# chrony and systemd-timesyncd conflict, so swap rather than add.
+if [[ -n $TIME_SERVER ]]; then PACKAGES=("${PACKAGES[@]/#systemd-timesyncd/chrony}"); fi
 if (( ZRAM && ! DRY )); then
     apt-cache show systemd-zram-generator >/dev/null 2>&1 || ZRAM=0
 fi
@@ -2226,7 +2258,11 @@ step "$n_tasks" \
     "Logs are kept in RAM and Surf's cache lives on tmpfs (XDG_CACHE_HOME), so the flash storage is not worn out by constant writes. Time sync keeps HTTPS working even if the clock battery is flat." \
     "Compressed swap (zram) gives the 2 GB of RAM some breathing room without touching the disk."
 task "Keeping system logs in RAM" t_journald
-task "Enabling network time sync" t_timesync
+if [[ -n $TIME_SERVER ]]; then
+    task "Syncing the clock to ${TIME_SERVER}" t_lan_time
+else
+    task "Enabling network time sync" t_timesync
+fi
 task "Scheduling daily 03:00 reboot" t_cron_reboot
 if [[ -n $TZ_NAME ]]; then task "Setting timezone to ${TZ_NAME}" t_timezone; fi
 if (( ZRAM )); then task "Configuring zram swap" t_zram_conf; fi

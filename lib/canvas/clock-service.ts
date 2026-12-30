@@ -13,7 +13,13 @@ export function recordClockSample(sample: ClockSample | null): void {
   if (samples.length > MAX_SAMPLES) samples.splice(0, samples.length - MAX_SAMPLES)
 }
 
+/** `CANVAS_CLOCK_SOURCE=system` plays from the OS clock instead of the console offset. */
+export function usesSystemClock(): boolean {
+  return process.env.CANVAS_CLOCK_SOURCE?.trim().toLowerCase() === 'system'
+}
+
 export function getCanvasClock(now = Date.now()): CanvasClock {
+  if (usesSystemClock()) return { ...SYSTEM_CLOCK, osDisciplined: true }
   const result = estimate(samples, now)
   if (!result) return SYSTEM_CLOCK
   return {

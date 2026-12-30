@@ -42,7 +42,11 @@ function frameSkewMs(sample?: FrameClockSample | null): number {
  * relative to the frame host), then apply the console offset if sampled.
  */
 export function useCanvasClock(clock: CanvasClock, frameClock?: FrameClockSample | null): SyncedClock {
-  const targetOffset = frameSkewMs(frameClock) + (clock.source === 'console' ? clock.offsetMs : 0)
+  // With a disciplined OS clock, a browser on the frame itself shares that clock,
+  // so measuring it against the local server would only add request noise.
+  const sharesOsClock = Boolean(clock.osDisciplined) && typeof window !== 'undefined'
+    && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+  const targetOffset = (sharesOsClock ? 0 : frameSkewMs(frameClock)) + (clock.source === 'console' ? clock.offsetMs : 0)
   const configured = clock.source === 'console' || frameClock != null
   const targetRef = useRef(targetOffset)
   const appliedRef = useRef(configured ? targetOffset : 0)

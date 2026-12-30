@@ -57,6 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/itariro/digital-signage-content-os/
 | `--console-url URL` | Console base URL for frame enrollment | empty |
 | `--enroll-code CODE` | One-time enrollment code; pulls per-frame keys from the console | empty |
 | `--tz ZONE` | System timezone (IANA name) | unchanged |
+| `--time-server HOST` | Sync the clock to a LAN time server with chrony and set `CANVAS_CLOCK_SOURCE=system`. Use one server for every frame on a canvas | console offset |
 | `--restart-hours N` | Restart the browser every N hours to contain memory growth; `0` = never | 24 |
 | `--no-zram` | Skip compressed-RAM swap setup | zram on |
 | `-y, --yes` | No confirmations, no reboot prompt | interactive |
