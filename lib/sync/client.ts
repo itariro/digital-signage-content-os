@@ -128,22 +128,18 @@ export async function pullRemote(config: SyncConfig, since?: string, retried = f
     recordClockSample(sample)
   }
   if (data.canvas && typeof data.canvas.revision === 'number') {
-    try {
-      const { canvasStateSchema } = await import('@/lib/canvas/schema')
-      const { applyRemoteCanvasState } = await import('@/lib/canvas/state-store')
-      const rawState = data.canvas.state ?? null
-      if (rawState === null) {
-        await applyRemoteCanvasState(config.instanceId, data.canvas.revision, null)
+    const { canvasStateSchema } = await import('@/lib/canvas/schema')
+    const { applyRemoteCanvasState } = await import('@/lib/canvas/state-store')
+    const rawState = data.canvas.state ?? null
+    if (rawState === null) {
+      await applyRemoteCanvasState(config.instanceId, data.canvas.revision, null)
+    } else {
+      const parsed = canvasStateSchema.safeParse(rawState)
+      if (parsed.success) {
+        await applyRemoteCanvasState(config.instanceId, data.canvas.revision, parsed.data)
       } else {
-        const parsed = canvasStateSchema.safeParse(rawState)
-        if (parsed.success) {
-          await applyRemoteCanvasState(config.instanceId, data.canvas.revision, parsed.data)
-        } else {
-          console.error('rejected remote canvas state:', parsed.error.issues[0]?.message ?? 'invalid state')
-        }
+        console.error('rejected remote canvas state:', parsed.error.issues[0]?.message ?? 'invalid state')
       }
-    } catch (e: unknown) {
-      console.error('remote canvas state apply failed:', e)
     }
   }
 

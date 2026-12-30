@@ -91,4 +91,31 @@ describe('measureMarquee', () => {
     expect(legacy.lengthPx).toBeGreaterThan(MAX_MARQUEE_STRIP_AUTHORING_PX)
     expect(marqueeStripSchema.safeParse(legacy).success).toBe(true)
   })
+
+  it('blocks new over-limit strips but allows unchanged legacy strips', async () => {
+    const { marqueeAuthoringIssues } = await import('@/lib/canvas/schema')
+    const scene = {
+      id: 'scene-1',
+      name: 'Marquee',
+      enabled: true,
+      durationSec: 60,
+      seed: 1,
+      type: 'marquee' as const,
+      config: {
+        ...config,
+        lines: ['Hello, person'],
+        style: { ...config.style },
+        strip: {
+          lengthPx: 20_000,
+          crossPx: 200,
+          segments: [{ text: 'Hello, person', at: 0, w: 20_000 }],
+        },
+      },
+    }
+
+    expect(marqueeAuthoringIssues({ scenes: [scene] }, null)).toHaveLength(1)
+    expect(marqueeAuthoringIssues({ scenes: [scene] }, { scenes: [scene] })).toHaveLength(0)
+    const edited = { ...scene, config: { ...scene.config, fontSize: 200 } }
+    expect(marqueeAuthoringIssues({ scenes: [edited] }, { scenes: [scene] })).toHaveLength(1)
+  })
 })

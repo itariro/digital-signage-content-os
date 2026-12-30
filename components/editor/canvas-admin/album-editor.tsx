@@ -6,7 +6,7 @@ import { EditorButton, IconButton, SelectField, SliderField } from '@/components
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
-import { canvasSceneSchema } from '@/lib/canvas/schema'
+import { canvasSceneSchema, marqueeAuthoringIssues } from '@/lib/canvas/schema'
 import { syncCanvasAlbumLayers } from '@/lib/canvas/composition'
 import { SCENE_FIELDS } from '@/lib/canvas/scenes/fields'
 import { SCENE_META, defaultScene } from '@/lib/canvas/scenes/registry'
@@ -37,7 +37,7 @@ function normaliseConfig(scene: CanvasScene): CanvasScene {
   return { ...scene, config } as CanvasScene
 }
 
-function problemsFor(album: Album): string[] {
+function problemsFor(album: Album, savedAlbum?: Album | null): string[] {
   const problems: string[] = []
   const scenes = (album.scenes ?? []).filter((scene) => scene.enabled)
   if (scenes.length === 0) problems.push('Enable at least one scene before going live.')
@@ -53,17 +53,20 @@ function problemsFor(album: Album): string[] {
       problems.push(`${scene.name}: embed logos as data URIs, not upload URLs.`)
     }
   }
+  problems.push(...marqueeAuthoringIssues(album as CanvasAlbum, savedAlbum as CanvasAlbum | null | undefined))
   return problems
 }
 
 export function AlbumEditor({
   album,
+  savedAlbum,
   geometry,
   dirty,
   onChange,
   onDelete,
 }: {
   album: Album
+  savedAlbum?: Album | null
   geometry: ResolvedGeometry
   dirty: boolean
   onChange: (album: Album) => void
@@ -71,7 +74,7 @@ export function AlbumEditor({
 }) {
   const [expanded, setExpanded] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
-  const problems = problemsFor(album)
+  const problems = problemsFor(album, savedAlbum)
   const scenes = album.scenes ?? []
   const enabledCount = scenes.filter((scene) => scene.enabled).length
 

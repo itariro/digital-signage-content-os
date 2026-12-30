@@ -46,6 +46,7 @@ export function MarqueeLinesEditor({
 
   function emit(lines: string[]) {
     if (colorMode) {
+      setError(null)
       onChange(lines)
       return
     }
@@ -62,6 +63,16 @@ export function MarqueeLinesEditor({
       onChange(lines, strip)
     } catch {
       setError('Could not measure marquee text. Try again.')
+    }
+  }
+
+  function refreshCommitted(lines: string[]) {
+    try {
+      const measured = withMeasuredStrip({ ...config, lines } as MarqueeConfig)
+      const strip = (measured as { strip?: MarqueeStrip }).strip ?? null
+      onChange(lines, strip)
+    } catch {
+      // Keep the current draft, error and strip.
     }
   }
 
@@ -83,10 +94,17 @@ export function MarqueeLinesEditor({
     if (previousKey.current === measureKey) return
     previousKey.current = measureKey
     if (colorMode) return
-    const lines = parseLines(draft)
-    if (lines.length === 0 || lines.length > maxLines || lines.some((line) => line.length > maxLength)) return
-    if (JSON.stringify(lines) !== JSON.stringify(value)) return
-    emit(lines)
+    const draftLines = parseLines(draft)
+    const draftInvalid = draftLines.length === 0
+      || draftLines.length > maxLines
+      || draftLines.some((line) => line.length > maxLength)
+      || JSON.stringify(draftLines) !== JSON.stringify(value)
+    if (!draftInvalid) {
+      emit(draftLines)
+      return
+    }
+    if (value.length === 0 || value.length > maxLines || value.some((line) => line.length > maxLength)) return
+    refreshCommitted(value)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [measureKey])
 
