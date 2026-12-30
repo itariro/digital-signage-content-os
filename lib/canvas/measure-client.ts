@@ -5,12 +5,33 @@ import type { MarqueeConfig, MarqueeStrip } from '@/lib/types'
 
 const MAX_SEGMENTS = 400
 
+/**
+ * Canvas 2D `font` does not resolve CSS custom properties. Replace var(--font-*)
+ * entries with the computed family so built-in Next fonts measure correctly.
+ */
+function canvasFontFamily(id: string | undefined): string {
+  const stack = fontStack(id ?? '')
+  if (!stack.includes('var(')) return stack
+  const root = typeof document !== 'undefined' ? document.documentElement : null
+  const computed = root && typeof getComputedStyle === 'function' ? getComputedStyle(root) : null
+  const parts = stack
+    .split(',')
+    .map((part) => part.trim())
+    .flatMap((part) => {
+      const match = /^var\((--[^),]+)\)$/.exec(part)
+      if (!match) return part ? [part] : []
+      const resolved = computed?.getPropertyValue(match[1]).trim() ?? ''
+      return resolved && !resolved.includes('var(') ? [resolved] : []
+    })
+  return parts.join(', ') || 'sans-serif'
+}
+
 export function measureMarquee(config: MarqueeConfig): MarqueeStrip {
   const canvas = document.createElement('canvas')
   const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('Canvas unavailable')
   const style = config.style ?? {}
-  ctx.font = `${style.fontWeight ?? 400} ${config.fontSize}px ${fontStack(style.fontFamily ?? '')}`
+  ctx.font = `${style.fontWeight ?? 400} ${config.fontSize}px ${canvasFontFamily(style.fontFamily)}`
 
   const segments: MarqueeStrip['segments'] = []
   let at = 0

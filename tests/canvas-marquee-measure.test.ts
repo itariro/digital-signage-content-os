@@ -1,0 +1,67 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MarqueeConfig } from '@/lib/types'
+
+function stubCanvas(fonts: Record<string, string>) {
+  let font = '10px sans-serif'
+  const context = {
+    get font() {
+      return font
+    },
+    set font(value: string) {
+      if (!value.includes('var(')) font = value
+    },
+    measureText(text: string) {
+      return { width: font.includes('Resolved Bebas') ? text.length * 100 : text.length * 5 }
+    },
+  }
+  vi.stubGlobal('document', {
+    documentElement: {},
+    createElement: () => ({ getContext: () => context }),
+  })
+  vi.stubGlobal('getComputedStyle', () => ({
+    getPropertyValue: (name: string) => fonts[name] ?? '',
+  }))
+  return context
+}
+
+const config = {
+  lines: ['Hello, person'],
+  layout: 'line',
+  separator: '   •   ',
+  direction: 'left',
+  orientation: 'upright',
+  speed: 240,
+  repeat: true,
+  gap: 600,
+  lineHeight: 200,
+  fontSize: 160,
+  align: 'center',
+  crossOffset: 0,
+  style: { fontFamily: 'bebas', fontWeight: 700, letterSpacing: 0 },
+} as MarqueeConfig
+
+describe('measureMarquee', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('resolves CSS font variables before measuring text', async () => {
+    const { measureMarquee } = await import('@/lib/canvas/measure-client')
+    const context = stubCanvas({ '--font-bebas': "'Resolved Bebas', Impact" })
+
+    const strip = measureMarquee({ ...config, style: { ...config.style } })
+
+    expect(context.font).not.toContain('var(')
+    expect(context.font).toContain('Resolved Bebas')
+    expect(strip.lengthPx).toBe(1300)
+  })
+
+  it('falls back to literal font families when the CSS variable is missing', async () => {
+    const { measureMarquee } = await import('@/lib/canvas/measure-client')
+    const context = stubCanvas({})
+
+    const strip = measureMarquee({ ...config, style: { ...config.style } })
+
+    expect(context.font).not.toContain('var(')
+    expect(context.font).toContain('Impact')
+    expect(strip.lengthPx).toBe(65)
+  })
+})
