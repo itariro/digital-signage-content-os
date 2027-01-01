@@ -114,6 +114,13 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
   }
 
   useEffect(() => {
+    setPickedFrameId(null)
+    setDropCell(null)
+    setMessage('')
+    setFocusedCell({ row: 0, col: 0 })
+  }, [canvasId])
+
+  useEffect(() => {
     if (visibleFocusedCell.row === focusedCell.row && visibleFocusedCell.col === focusedCell.col) return
     setFocusedCell(visibleFocusedCell)
   }, [visibleFocusedCell.row, visibleFocusedCell.col, focusedCell.row, focusedCell.col])

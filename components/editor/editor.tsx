@@ -110,7 +110,7 @@ export function Editor({
   const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
   const { state, dirty } = editor
   const now = useNow()
-  useEffect(() => onDirtyChange?.(dirty, state.version), [dirty, state.version, onDirtyChange])
+  useEffect(() => onDirtyChange?.(dirty, editor.revision), [dirty, editor.revision, onDirtyChange])
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
   const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(

@@ -4,8 +4,9 @@ import { getTables } from '@/lib/db/tables'
 
 /** Explicit capabilities reported in kiosk telemetry details. */
 export const CAPABILITY_CANVAS_64 = 'canvas-64'
+export const CAPABILITY_CANVAS_GRID = 'canvas-grid'
 export const CAPABILITY_SCHEDULE_DATES = 'schedule-dates'
-export const KIOSK_CAPABILITIES = [CAPABILITY_CANVAS_64, CAPABILITY_SCHEDULE_DATES] as const
+export const KIOSK_CAPABILITIES = [CAPABILITY_CANVAS_64, CAPABILITY_CANVAS_GRID, CAPABILITY_SCHEDULE_DATES] as const
 
 export type DeviceCapabilityInfo = {
   appVersion: string | null

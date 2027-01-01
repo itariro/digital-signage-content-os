@@ -298,9 +298,13 @@ export function ConsoleFrameWorkspace({
         setRestoreMessage(result.error)
         return
       }
-      if (storeKey) {
-        const restoredStore = await fetchStore(storeKey)
-        await mutateCache(storeKey, restoredStore, { revalidate: false })
+      try {
+        if (storeKey) {
+          const restoredStore = await fetchStore(storeKey)
+          await mutateCache(storeKey, restoredStore, { revalidate: false })
+        }
+      } catch (error) {
+        setRestoreMessage(error instanceof Error ? error.message : 'The frame record was restored, but its content could not be loaded.')
       }
       await mutate()
     } catch (error) {

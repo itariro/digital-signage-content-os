@@ -13,6 +13,7 @@ type State = Snapshot & {
   future: Snapshot[]
   version: number
   savedVersion: number
+  revision: number
 }
 
 type Action =
@@ -41,13 +42,14 @@ function fromLayout(layout: Layout): State {
     future: [],
     version: 0,
     savedVersion: 0,
+    revision: 0,
   }
 }
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
     case 'load':
-      return fromLayout(action.layout)
+      return { ...fromLayout(action.layout), revision: state.revision + 1 }
     case 'select':
       return { ...state, selected: action.ids }
     case 'checkpoint':
@@ -62,6 +64,7 @@ function reducer(state: State, action: Action): State {
         past: action.record ? [...state.past, snap(state)].slice(-HISTORY_LIMIT) : state.past,
         future: action.record ? [] : state.future,
         version: state.version + 1,
+        revision: state.revision + 1,
       }
     }
     case 'undo': {
@@ -73,6 +76,7 @@ function reducer(state: State, action: Action): State {
         past: state.past.slice(0, -1),
         future: [snap(state), ...state.future],
         version: state.version + 1,
+        revision: state.revision + 1,
       }
     }
     case 'redo': {
@@ -84,6 +88,7 @@ function reducer(state: State, action: Action): State {
         past: [...state.past, snap(state)],
         future: state.future.slice(1),
         version: state.version + 1,
+        revision: state.revision + 1,
       }
     }
     case 'saved':
@@ -175,7 +180,7 @@ export function useEditor(initial: Layout) {
     [change],
   )
 
-  return { state, dirty: state.version !== state.savedVersion, ...actions }
+  return { state, dirty: state.version !== state.savedVersion, revision: state.revision, ...actions }
 }
 
 export type EditorApi = ReturnType<typeof useEditor>

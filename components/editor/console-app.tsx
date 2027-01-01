@@ -75,7 +75,8 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
     targetIndex?: number,
   ) => {
     if (history === 'push') {
-      const nextIndex = historyIndexRef.current + 1
+      const currentIndex = readHistoryIndex() ?? historyIndexRef.current
+      const nextIndex = currentIndex + 1
       window.history.pushState({ [HISTORY_INDEX_KEY]: nextIndex }, '', href)
       historyIndexRef.current = nextIndex
     } else if (targetIndex !== undefined) {

@@ -81,6 +81,32 @@ describe('ConsoleApp navigation', () => {
     expect(window.location.search).toBe('?frame=b')
   })
 
+  it('bases a pushed history index on the current browser entry during a pending Back load', async () => {
+    let resolveBack!: (response: Response) => void
+    const backPromise = new Promise<Response>((resolve) => { resolveBack = resolve })
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === '/api/store?frame=b') return backPromise
+      if (url === '/api/store?frame=d') {
+        return Promise.resolve(new Response(JSON.stringify(store('d')), { status: 200 }))
+      }
+      return Promise.resolve(new Response(JSON.stringify({ error: 'not mocked' }), { status: 404 }))
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    render(<ConsoleApp initialStore={store('c')} initialView={{ frameId: 'c' }} canManageFrames={false} clerkEnabled={false} />)
+    window.history.replaceState({ __muralConsoleIndex: 1 }, '', '/?frame=b')
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+
+    act(() => editorMock.navigate?.({ frameId: 'd' }))
+    await waitFor(() => expect(screen.getByTestId('editor').textContent).toBe('d:d'))
+    expect(window.history.state.__muralConsoleIndex).toBe(2)
+
+    resolveBack(new Response(JSON.stringify(store('b')), { status: 200 }))
+  })
+
   it('restores the history entry instead of pushing when a Back navigation is cancelled', () => {
     const goSpy = vi.spyOn(window.history, 'go').mockImplementation(() => {})
     const pushSpy = vi.spyOn(window.history, 'pushState')

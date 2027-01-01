@@ -235,6 +235,19 @@ describe('CanvasGridEditor', () => {
     expect(screen.getByText('Frame placement cancelled.')).toBeTruthy()
   })
 
+  it('clears frame placement when the selected wall changes', () => {
+    const config = makeConfig({ gridRows: 1, gridColumns: 2, slots: [] })
+    const { rerender } = render(
+      <CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={vi.fn()} />,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /^Lobby display/ }))
+    expect(screen.queryAllByText('Place frame here').length).toBeGreaterThan(0)
+
+    rerender(<CanvasGridEditor canvasId="wall-b" config={config} frames={[frame]} onChange={vi.fn()} />)
+    expect(screen.queryByText('Place frame here')).toBeNull()
+  })
+
   it('disables frames owned by another live or scheduled wall', () => {
     const ownedFrame = {
       ...frame,

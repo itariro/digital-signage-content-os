@@ -7,6 +7,7 @@ import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { resolveDisplay, clockParts } from '@/lib/schedule'
 import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
 import { resolveFrameViewport } from '@/lib/frame-viewport'
+import { googleFontHref } from '@/lib/fonts'
 import type { Frame } from '@/lib/frame-directory'
 import { FRAME_HEIGHT, FRAME_WIDTH, type FrameStore } from '@/lib/types'
 import { useWeather } from '@/hooks/use-frame-store'
@@ -90,10 +91,14 @@ export function FramePreview({
     (liveOutput?.mode === 'identify' ? 'Canvas identification' : 'Canvas')
 
   return (
-    <figure
-      data-orientation={landscape ? 'landscape' : 'portrait'}
-      className="flex min-h-0 flex-1 flex-col items-center gap-2"
-    >
+    <>
+      {(store.customFonts ?? []).map((family) => (
+        <link key={family} rel="stylesheet" href={googleFontHref(family)} precedence="default" />
+      ))}
+      <figure
+        data-orientation={landscape ? 'landscape' : 'portrait'}
+        className="flex min-h-0 flex-1 flex-col items-center gap-2"
+      >
       <div ref={boxRef} className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
         {showCanvas ? (
           canvasOutput.model ? (
@@ -172,7 +177,8 @@ export function FramePreview({
         <span aria-label={`${landscape ? 'Landscape' : 'Portrait'} orientation, ${resolution}`}>
           {landscape ? 'Landscape' : 'Portrait'} · {resolution}
         </span>
-      </figcaption>
-    </figure>
+        </figcaption>
+      </figure>
+    </>
   )
 }

@@ -7,6 +7,7 @@ import type { Frame } from '@/lib/frame-directory'
 import type { FrameStore } from '@/lib/types'
 import { DEFAULT_SCHEDULE } from '@/lib/schedule'
 import { SYSTEM_CLOCK } from '@/lib/canvas/clock'
+import { googleFontHref } from '@/lib/fonts'
 
 const mocks = vi.hoisted(() => ({
   useCanvasOutput: vi.fn(),
@@ -108,6 +109,12 @@ describe('FramePreview', () => {
     render(<FramePreview frame={canvasFrame} store={store} now={null} />)
 
     expect(screen.getByRole('alert').textContent).toContain('Could not load the live canvas preview: Request failed')
+  })
+
+  it('loads the selected frame custom fonts for its preview', () => {
+    render(<FramePreview frame={frame} store={{ ...store, customFonts: ['Inter'] }} now={null} />)
+
+    expect(document.querySelector(`link[href="${googleFontHref('Inter')}"]`)).toBeTruthy()
   })
 
   it('keeps the cached canvas preview while flagging a failed refresh as stale', () => {
