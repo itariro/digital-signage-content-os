@@ -2665,13 +2665,14 @@ export function SchedulePanel({
                   No layout available
                 </p>
               )}
-              {draft.enabled && nextChange && nextRule && (
+              {draft.enabled && nextChange && (
                 <p className="text-[11px] leading-relaxed text-muted-foreground">
                   Next change at{' '}
                   <span className="font-mono text-foreground">
                     {minutesToTime(nextChange.minutes)}
                   </span>{' '}
-                  to {layoutNameFor(nextRule.layoutId)}
+                  to{' '}
+                  {nextRule ? layoutNameFor(nextRule.layoutId) : defaultLayoutName}
                 </p>
               )}
               <a

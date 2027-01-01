@@ -142,12 +142,16 @@ describe('display authentication', () => {
     expect(await consumeDisplaySetupToken('frame-b', expired, now)).toBe(false)
 
     const session = await issueDisplaySession('frame-a', now)
+    const previewSession = await issueDisplaySession('frame-a', now + 1_000)
     const cookieHeader = `${displaySessionCookieName('frame-a')}=${encodeURIComponent(session.token)}`
+    const previewCookie = `${displaySessionCookieName('frame-a')}=${encodeURIComponent(previewSession.token)}`
     expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: cookieHeader }), 'frame-a')).toBe(true)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: previewCookie }), 'frame-a')).toBe(true)
     expect(await verifyDisplayPageAccess('frame-a', session.token)).toBe(true)
     expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-b', { Cookie: cookieHeader }), 'frame-b')).toBe(false)
     await clearDisplaySession('frame-a')
     expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: cookieHeader }), 'frame-a')).toBe(false)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: previewCookie }), 'frame-a')).toBe(false)
   })
 
   it('accepts the frame device credential in hosted mode', async () => {

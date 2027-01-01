@@ -121,25 +121,30 @@ export async function consumeDisplaySetupToken(
   return true
 }
 
-/** Issue a scoped session token and revoke any older session for the same frame. */
+/** Issue an independent scoped session so previewing a frame does not disconnect its display. */
 export async function issueDisplaySession(
   frameId: string,
   nowMs = Date.now(),
 ): Promise<{ token: string; maxAgeSeconds: number }> {
   const secret = await getDisplaySecret()
+  const nonce = crypto.randomBytes(18).toString('base64url')
   const token = makeToken(
     'session',
     secret,
     frameId,
     nowMs + DISPLAY_SESSION_TTL_SECONDS * 1000,
-    crypto.randomBytes(18).toString('base64url'),
+    nonce,
   )
   const table = getTables().syncCheckpoints
-  const id = `display-session:${frameId}`
   const now = new Date(nowMs)
   await getDb()
     .insert(table)
-    .values({ id, scope: 'display-session', cursor: token, updatedAt: now })
+    .values({
+      id: `display-session:${frameId}:${nonce}`,
+      scope: `display-session:${frameId}`,
+      cursor: token,
+      updatedAt: now,
+    })
     .onConflictDoUpdate({ target: table.id, set: { cursor: token, updatedAt: now } })
   return { token, maxAgeSeconds: DISPLAY_SESSION_TTL_SECONDS }
 }
@@ -159,14 +164,18 @@ export async function verifyDisplaySessionToken(
   const [marker] = await getDb()
     .select({ scope: table.scope, cursor: table.cursor })
     .from(table)
-    .where(eq(table.id, `display-session:${frameId}`))
+    .where(eq(table.id, `display-session:${frameId}:${parsed.nonce}`))
     .limit(1)
-  return Boolean(marker && marker.scope === 'display-session' && marker.cursor === token)
+  return Boolean(
+    marker &&
+      marker.scope === `display-session:${frameId}` &&
+      marker.cursor === token,
+  )
 }
 
 export async function clearDisplaySession(frameId: string): Promise<void> {
   const table = getTables().syncCheckpoints
-  await getDb().delete(table).where(eq(table.id, `display-session:${frameId}`))
+  await getDb().delete(table).where(eq(table.scope, `display-session:${frameId}`))
 }
 
 export function displaySetupFromQuery(

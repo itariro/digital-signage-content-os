@@ -1,13 +1,11 @@
-# Phase 3 and 5 foundations:
+# Phase 3 and 5 foundations
 
-Here is the first actual implementation, with changes against the repository's current structure—not a proposal or pseudocode.
-I'm starting with the two areas where the existing code gives us reliable integration points: **the shared frame card and administration hand-off**, followed by the **64-slot canvas geometry changes**. I won't claim these have been tested in your checkout; I don't have a local working copy of the repository.
+This note records the shared frame card, administration handoff, and the 64-slot canvas geometry groundwork. The live implementation is in the repository.
 
-# **Phase 3 — Shared frame card and administration hand-off**
-
+# Phase 3: Shared frame card and administration handoff
 The existing `FrameAdminPanel` already accepts a selected frame indirectly through `FrameAdminDashboard`. The missing piece is allowing a workspace card to open the panel with its frame selected.
 
-## **1. Update&#x20;**`components/editor/frame-admin-panel.tsx`
+## 1. Update `components/editor/frame-admin-panel.tsx`
 
 Replace the existing `FrameAdminPanel` function declaration and its initial state with:
 
@@ -82,7 +80,7 @@ export function FrameAdminPanel({
 
 This retains the existing administration views and adds a way to initialise the selected device.
 
-## **2. Add&#x20;**`components/editor/frame-card.tsx`
+## 2. Add `components/editor/frame-card.tsx`
 
 This is the reusable card component. It is deliberately independent of the workspace so the picker, workspace and wall arranger can share it.
 
@@ -250,9 +248,9 @@ export function FrameCard({
 }
 ```
 
-The thumbnail is intentionally labelled **Preview**: the current application does not provide device screenshots, and the design spec explicitly says not to imply that these are live screenshots.
+The thumbnail is intentionally labelled Preview: the current application does not provide device screenshots, and the design spec explicitly says not to imply that these are live screenshots.
 
-## **3. Add&#x20;**`components/editor/console-frame-workspace.tsx`
+## 3. Add `components/editor/console-frame-workspace.tsx`
 
 This provides the S/M/L workspace, selection, search and details hand-off. It uses the existing `/api/frames` fetcher and frame model.
 
@@ -476,13 +474,12 @@ export function ConsoleFrameWorkspace() {
 }
 ```
 
-**Integration:** this is a standalone workspace component; mount it in the console's existing central content area. It does not replace the single-frame editor or modify the scheduler. The current `/api/frames` response does not yet expose the complete unified physical/virtual/pending directory described in the spec, so the filters here are intentionally limited to the information the current API can substantiate.
+Integration: this is a standalone workspace component; mount it in the console's existing central content area. It does not replace the single-frame editor or modify the scheduler. The current `/api/frames` response does not yet expose the complete unified physical/virtual/pending directory described in the spec, so the filters here are intentionally limited to the information the current API can substantiate.
 
-# **Phase 5 — Canvas capacity and irregular wall geometry**
-
+# Phase 5: Canvas capacity and irregular wall geometry
 This is the backend foundation for 64-slot walls. It preserves existing row and column layouts and preserves the existing array-order behaviour for grid layouts without explicit cell coordinates.
 
-## **1. Update&#x20;**`lib/types.ts`
+## 1. Update `lib/types.ts`
 
 Add `cell` to `CanvasSlot`:
 
@@ -503,7 +500,7 @@ export type CanvasSlot = {
 }
 ```
 
-## **2. Update&#x20;**`lib/canvas/schema.ts`
+## 2. Update `lib/canvas/schema.ts`
 
 Replace the existing slot schema with:
 
@@ -604,7 +601,7 @@ Finally, add the following `.superRefine()` to the configuration schema before i
 
 If the existing schema already has a `.superRefine()` for duplicate slot/frame IDs, merge these checks into it rather than registering duplicate validation.
 
-## **3. Update&#x20;**`lib/canvas/geometry.ts`
+## 3. Update `lib/canvas/geometry.ts`
 
 Add this helper above `resolveGeometry`:
 
@@ -725,8 +722,7 @@ The unused `columns`/`rows` calculations can be removed if your linter flags the
   }
 ```
 
-## **4. Update the Identify schema limits**
-
+## 4. Update the Identify schema limits
 In `lib/canvas/schema.ts`, change the existing `CanvasIdentify` validation limits from 16 to 64:
 
 ```typescript
@@ -742,8 +738,7 @@ export const canvasIdentifySchema = z.object({
 
 Keep any additional fields or existing naming in your actual schema unchanged; the key change is the marker/count limit.
 
-## **5. Update the arranger's column control**
-
+## 5. Update the arranger's column control
 In `components/editor/canvas-admin/arrangement-editor.tsx`, change:
 
 ```typescript
@@ -760,7 +755,7 @@ for the existing `Grid columns` slider.
 
 The existing frame count display can remain as-is; it already uses `config.slots.length`.
 
-# **Tests to add**
+# Tests to add
 
 Create `tests/canvas-grid-cells.test.ts`:
 
@@ -872,14 +867,13 @@ pnpm test -- tests/canvas-grid-cells.test.ts
 pnpm exec tsc --noEmit
 ```
 
-## **Phase 5 integration completed**
-
+## Phase 5 integration completed
 The geometry patch is now integrated with the rest of the virtual-member feature:
 
 - `lib/canvas/service.ts` distinguishes enrolled physical members from document-backed virtual frames. A virtual frame needs an explicit virtual identity and a recent display heartbeat; revoked physical devices are marked revoked and stay ineligible.
 - `lib/display-presence.ts` persists a durable heartbeat for display URLs instead of relying on the process-memory reporter.
 - Display reads and writes authenticate hosted requests with per-frame display credentials or an operator session, and `/api/canvas/state` returns only the caller's canvas members and screen columns.
-- Virtual frames report sync quality as **Unverified** until a real report is received.
+- Virtual frames report sync quality as Unverified until a real report is received.
 - Extended canvas walls (more than 16 slots, grid columns above 8, or grid cells) require the explicit `canvas-64` kiosk capability before deploy or identify; date-bounded schedules require `schedule-dates`.
 
 The reusable card, workspace, administration hand-off, and 64-slot/irregular-grid geometry foundation are implemented alongside these integration changes.

@@ -200,3 +200,9 @@ CREATE TABLE IF NOT EXISTS display_presence (
   last_seen_at INTEGER NOT NULL,
   user_agent TEXT
 );
+
+INSERT OR IGNORE INTO sync_checkpoints (id, scope, cursor, updated_at)
+SELECT 'frame-kind:' || identifier, 'frame-kind', 'virtual', updated_at
+FROM frame_documents
+WHERE identifier != 'canvas-library'
+  AND identifier NOT IN (SELECT id FROM instances);
