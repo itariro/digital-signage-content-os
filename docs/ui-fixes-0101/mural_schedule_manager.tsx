@@ -1367,7 +1367,7 @@ export default function App() {
                 >
                   {INITIAL_FRAMES.map((f) => (
                     <option key={f.id} value={f.id}>
-                      {f.name} — {f.location} ({f.status})
+                      {f.name}, {f.location} ({f.status})
                     </option>
                   ))}
                 </select>
