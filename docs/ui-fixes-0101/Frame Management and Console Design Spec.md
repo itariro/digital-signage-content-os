@@ -1,4 +1,4 @@
-# Frame Management and Console: Design Spec
+# Frame management and console design spec
 
 For `itariro/digital-signage-content-os` (mural v0.13.1), checked against `main` on 1 January 2027. It builds on your draft and keeps its numbering.
 
@@ -15,7 +15,7 @@ For `itariro/digital-signage-content-os` (mural v0.13.1), checked against `main`
 ## 0. Fix first
 
 1. **Schedule timezone.** With no Experiences timezone set, the decision engine evaluates schedule slots in UTC, and the display prefers its answer. At 11:33 in Melbourne a 06:00 to 18:00 slot does not match in UTC (confirmed with the schedule functions; not tested on a device). Kiosks should fall back to the host timezone. Hosted frames need an explicit timezone, shown and editable in Schedule.
-2. **Public reads on the hosted console.** From code reading, `/api/store`, `/api/display/state` and `/api/canvas/state` have no authentication there, and `/api/canvas/state` returns every frame ID, as does GET on /api/frames. Anyone could list frames and read their content. Require a per-frame display token or device credential, require sign-in to list frames, and return only the caller’s canvas members. Do this before promoting virtual frame URLs.
+2. **Public reads on the hosted console.** From code reading, `/api/store`, `/api/display/state` and `/api/canvas/state` have no authentication there, and `/api/canvas/state` returns every frame ID, as does GET on /api/frames. Anyone could list frames and read their content. Require a per-frame display token or device credential, require sign-in to list frames, and return only the caller's canvas members. Do this before promoting virtual frame URLs.
 3. **Bezel shadow.** `var(--bezel)` is used by the editor canvas and preview but I found no definition.
 4. **Frame edits.** `PATCH /api/frames` skips `mutateStore`, so the revision does not increase.
 
@@ -33,9 +33,9 @@ Use what is in `app/globals.css` and `components/ui`. The reference images suppl
 | Frame card | One shared component for picker, workspace, wall slots and schedule rows |
 | Spacing | 16px panel padding, 12px between controls, 24px between sections |
 
-**Frame card:** thumbnail at the frame’s aspect and rotation, name, short ID, type (Physical, Virtual, Pending, Local), status, current layout, wall badge such as `Lobby · R1 C2`. Selected: 2px `primary` ring. Virtual: dashed border.
+**Frame card:** thumbnail at the frame's aspect and rotation, name, short ID, type (Physical, Virtual, Pending, Local), status, current layout, wall badge such as `Lobby · R1 C2`. Selected: 2px `primary` ring. Virtual: dashed border.
 
-## 1 and 3. Layout Settings panel
+## 1 and 3. Layout settings panel
 
 refer to docs/ui-fixes-0101/frame_management.001.jpeg for context (on control 1, 2,.. etc)
 
@@ -70,7 +70,7 @@ Enrollments without documents and documents left by revoked devices appear under
 
 ## 4. Video walls
 
-In the UI, “Video wall” is the name for a canvas layout (`kind: 'canvas'`, stored in `canvas-library`). Existing canvases appear as walls without migration.
+In the UI, "Video wall" is the name for a canvas layout (`kind: 'canvas'`, stored in `canvas-library`). Existing canvases appear as walls without migration.
 
 **Arranger**
 
@@ -81,7 +81,7 @@ In the UI, “Video wall” is the name for a canvas layout (`kind: 'canvas'`, s
 - Keep bezel, physical units, offsets and scale under Advanced.
 - Keep Identify, Deploy, Release and the readiness checklist.
 
-**Limits.** Today: 16 slots, 8 columns, 32,000 canvas pixels per side. Raise to 64 slots (also `marker` and `count` in the schema) and 16 columns, then load test before going higher. “Any size” is not a safe promise until measured. `/api/canvas/state` currently reads all frame documents on each poll; select only ID and size columns first. Older devices will reject larger walls, so block deploy to them by version.
+**Limits.** Today: 16 slots, 8 columns, 32,000 canvas pixels per side. Raise to 64 slots (also `marker` and `count` in the schema) and 16 columns, then load test before going higher. "Any size" is not a safe promise until measured. `/api/canvas/state` currently reads all frame documents on each poll; select only ID and size columns first. Older devices will reject larger walls, so block deploy to them by version.
 
 **Virtual members.** Deploy currently requires enrolled devices. Allow a virtual frame if a screen is opening its URL and has reported recently; key its canvas state by frame ID. Its sync quality reads **Unverified** until measured. A virtual frame no screen has opened can be arranged but not deployed. A frame stays limited to one live wall.
 
@@ -93,7 +93,7 @@ Refactor `schedule-panel.tsx`; open it in the large drawer. The stored rules and
 
 - **Week** (default, one frame): seven day columns, 24 hour rows, layout blocks with thumbnails.
 - **Day** (console): Gantt rows per frame or wall, time across, as in your TV guide reference.
-- Date strip with previous, next and Today; a now line; the frame’s timezone in the header.
+- Date strip with previous, next and Today; a now line; the frame's timezone in the header.
 
 **Blocks**
 
@@ -105,7 +105,7 @@ Refactor `schedule-panel.tsx`; open it in the large drawer. The stored rules and
 | Shadowed by an earlier rule | Hatched, with the winning rule named on hover or focus |
 | Default (no rule) | Muted On frame layout |
 
-Night mode is a shaded band. When Experiences is on, show a banner: “Bob can override this schedule”, with a link. Do not draw future Bob choices, since they depend on live conditions. During a live wall takeover, say so.
+Night mode is a shaded band. When Experiences is on, show a banner: "Bob can override this schedule", with a link. Do not draw future Bob choices, since they depend on live conditions. During a live wall takeover, say so.
 
 **Editing**
 
@@ -116,7 +116,7 @@ Night mode is a shaded band. When Experiences is on, show a banner: “Bob can o
 - Keep immediate save; add Undo to the confirmation. Correct the copy that says 30 seconds: the display polls every 3.
 - Fix Open frame display so it opens the selected frame, not `/frame`.
 
-**Later:** start and end dates per rule. Older kiosks may ignore them and play outside the range, so this needs a version check.
+**Date-specific rules:** start and end dates per rule. Older kiosks without the `schedule-dates` capability are blocked from saving or receiving dated rules.
 
 ## 6. Preview and workspace
 
@@ -127,11 +127,11 @@ Night mode is a shaded band. When Experiences is on, show a banner: “Bob can o
 
 - Grid sizes S, M, L; group by wall; same filters as the picker.
 - Click selects. Edit layout or double-click opens the editor; a back control returns to the same scroll position.
-- Albums and layouts belong to each frame today, so the panel edits that frame’s own. A shared library is out of scope.
+- Albums and layouts belong to each frame today, so the panel edits that frame's own. A shared library is out of scope.
 - A wall member shows its wall name, position and a link to the arranger.
 - Device health and commands stay in Frame administration, linked from Details.
 
-**Performance.** Each preview renders the full 1080×1920 widget tree. Render only visible cards, freeze clocks and slideshows in thumbnails, animate only the selected one, and fetch the grid with one request, not polling per frame. Label thumbnails “Preview”: devices send no screenshots.
+**Performance.** Each preview renders the full 1080×1920 widget tree. Render only visible cards, freeze clocks and slideshows in thumbnails, animate only the selected one, and fetch the grid with one request, not polling per frame. Label thumbnails "Preview": devices send no screenshots.
 
 ## 7. Quality bar
 
@@ -157,5 +157,5 @@ The spec assumes these answers:
 
 1. Virtual frames can join a live wall only once a screen opens their URL.
 2. 64 frames is enough for the first release.
-3. Date-specific scheduling comes later.
+3. Date-specific rules ship with the schedule timeline; incompatible kiosks are blocked.
 4. Your example ID `ohjxxOI53o-C` shows as the enrolled `oculus-02` in your screenshot, so any frame URL may be opened by another screen, not only virtual ones.

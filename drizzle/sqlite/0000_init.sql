@@ -205,4 +205,8 @@ INSERT OR IGNORE INTO sync_checkpoints (id, scope, cursor, updated_at)
 SELECT 'frame-kind:' || identifier, 'frame-kind', 'virtual', updated_at
 FROM frame_documents
 WHERE identifier != 'canvas-library'
-  AND identifier NOT IN (SELECT id FROM instances);
+  AND identifier NOT IN (SELECT id FROM instances)
+  AND NOT EXISTS (
+    SELECT 1 FROM audit_log
+    WHERE action = 'revoke_instance' AND target_id = frame_documents.identifier
+  );
