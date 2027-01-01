@@ -20,7 +20,8 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FrameFormDialog, emptyFrameForm, type FrameFormState } from './frame-form-dialog'
 import { fetchFrames, type Frame } from './frame-switcher'
-import { saveFrameRecord } from '@/lib/frame-directory'
+import { filterFrameDirectory, frameType, saveFrameRecord } from '@/lib/frame-directory'
+import { fetchFrameStore, frameStoreUrl, loadFrameStore } from '@/lib/frame-store'
 import { frameStatus } from './frame-card'
 import { FrameDirectoryPane, type DirectoryFilter, type FrameGroup } from './workspace/frame-directory-pane'
 import { FramePreview } from './workspace/frame-preview'
@@ -31,7 +32,6 @@ import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
 import { copyDisplayLink, displayLinkEndpoint } from '@/lib/display-link'
-import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
 
@@ -55,21 +55,6 @@ const TABS: { id: WorkspaceTab; label: string; icon: typeof MonitorPlay }[] = [
   { id: 'schedule', label: 'Schedule', icon: CalendarClock },
   { id: 'performance', label: 'Performance', icon: Activity },
 ]
-
-function frameType(frame: Frame): 'physical' | 'virtual' | 'pending' | 'local' {
-  if (frame.type) return frame.type
-  return frame.id === 'home' ? 'local' : 'virtual'
-}
-
-async function fetchStore(url: string): Promise<FrameStore> {
-  const response = await fetch(url, {
-    credentials: 'include',
-    cache: 'no-store',
-    headers: { [OPERATOR_REQUEST_HEADER]: '1' },
-  })
-  if (!response.ok) throw new Error(`Could not load frame content (HTTP ${response.status})`)
-  return response.json() as Promise<FrameStore>
-}
 
 // Storage can be unavailable in privacy modes; restoring the view is best effort.
 function remember(key: string, value: string) {
@@ -171,22 +156,9 @@ export function ConsoleFrameWorkspace({
   const selected = frames.find((frame) => frame.id === selectedId) ?? frames[0] ?? null
 
   const visibleFrames = useMemo(() => {
-    const search = query.trim().toLowerCase()
-    return frames.filter((frame) => {
-      const type = frameType(frame)
-      const matchesSearch =
-        !search ||
-        frame.name.toLowerCase().includes(search) ||
-        frame.id.toLowerCase().includes(search) ||
-        (frame.layoutName ?? '').toLowerCase().includes(search) ||
-        (frame.wall?.name ?? '').toLowerCase().includes(search)
-      const matchesFilter =
-        filter === 'all' ||
-        (filter === 'physical' && type === 'physical') ||
-        (filter === 'virtual' && (type === 'virtual' || type === 'local')) ||
-        (filter === 'walls' && Boolean(frame.wall))
-      return matchesSearch && matchesFilter
-    })
+    const filtered = filterFrameDirectory(frames, filter, query)
+    const visible = new Set([...filtered.frames, ...filtered.attentionFrames].map((frame) => frame.id))
+    return frames.filter((frame) => visible.has(frame.id))
   }, [frames, query, filter])
 
   const groups = useMemo<FrameGroup[]>(() => {
@@ -234,11 +206,11 @@ export function ConsoleFrameWorkspace({
     remember(TAB_KEY, id)
   }
 
-  const storeKey = selected ? `/api/store?frame=${encodeURIComponent(selected.id)}` : null
+  const storeKey = selected ? frameStoreUrl(selected.id) : null
   const {
     data: selectedStore,
     error: storeError,
-  } = useSWR<FrameStore>(storeKey, fetchStore, {
+  } = useSWR<FrameStore>(storeKey, fetchFrameStore, {
     revalidateOnFocus: false,
     refreshInterval: tab === 'preview' ? 15_000 : 0,
   })
@@ -246,7 +218,7 @@ export function ConsoleFrameWorkspace({
   async function saveSchedule(next: FrameSchedule) {
     if (!selected) return
     const targetId = selected.id
-    const targetStoreKey = `/api/store?frame=${encodeURIComponent(targetId)}`
+    const targetStoreKey = frameStoreUrl(targetId)
     const response = await fetch(`/api/schedule?frame=${encodeURIComponent(targetId)}`, {
       method: 'PUT',
       credentials: 'include',
@@ -298,13 +270,10 @@ export function ConsoleFrameWorkspace({
         setRestoreMessage(result.error)
         return
       }
-      try {
-        if (storeKey) {
-          const restoredStore = await fetchStore(storeKey)
-          await mutateCache(storeKey, restoredStore, { revalidate: false })
-        }
-      } catch (error) {
-        setRestoreMessage(error instanceof Error ? error.message : 'The frame record was restored, but its content could not be loaded.')
+      if (storeKey) {
+        const restored = await loadFrameStore(selected.id)
+        if (restored.ok) await mutateCache(storeKey, restored.store, { revalidate: false })
+        else setRestoreMessage(restored.error)
       }
       await mutate()
     } catch (error) {

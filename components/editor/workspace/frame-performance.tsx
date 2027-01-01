@@ -1,11 +1,11 @@
 'use client'
 
 import { Activity } from 'lucide-react'
-import type { Frame } from '@/lib/frame-directory'
+import { frameType, type Frame } from '@/lib/frame-directory'
 import { DashboardTab } from '../frame-admin/dashboard-tab'
 
 export function FramePerformance({ frame }: { frame: Frame }) {
-  const type = frame.type ?? (frame.id === 'home' ? 'local' : 'virtual')
+  const type = frameType(frame)
 
   if (type === 'physical') {
     return (

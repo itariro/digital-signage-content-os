@@ -227,12 +227,15 @@ describe('FrameSwitcher frame list', () => {
 describe('filterFrameDirectory', () => {
   it('filters by type, wall and search while keeping attention items separate', () => {
     const frames = [
-      { ...frame, type: 'physical' as const, id: 'lobby', name: 'Lobby' },
+      { ...frame, type: 'physical' as const, id: 'lobby', name: 'Lobby', layoutName: 'Morning' },
+      { ...frame, type: 'local' as const, id: 'home', name: 'Home', layoutName: 'Lobby fallback' },
       { ...frame, type: 'virtual' as const, id: 'preview', name: 'Preview', wall: { id: 'wall-1', name: 'Lobby wall', state: 'draft' as const, row: 1, col: 1 } },
       { ...frame, type: 'virtual' as const, id: 'revoked', name: 'Former display', needsAttention: 'revoked' as const },
     ]
     expect(filterFrameDirectory(frames, 'physical', '').frames.map((entry) => entry.id)).toEqual(['lobby'])
+    expect(filterFrameDirectory(frames, 'virtual', '').frames.map((entry) => entry.id)).toEqual(['preview'])
     expect(filterFrameDirectory(frames, 'walls', '').frames.map((entry) => entry.id)).toEqual(['preview'])
+    expect(filterFrameDirectory(frames, 'all', 'morning').frames.map((entry) => entry.id)).toEqual(['lobby'])
     expect(filterFrameDirectory(frames, 'all', 'former')).toMatchObject({
       frames: [],
       attentionFrames: [{ id: 'revoked' }],

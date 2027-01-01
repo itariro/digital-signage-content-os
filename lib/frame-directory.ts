@@ -46,6 +46,11 @@ export type FrameDirectoryCounts = {
 
 export type FrameDirectoryFilter = 'all' | 'physical' | 'virtual' | 'walls'
 
+export function frameType(frame: Pick<Frame, 'id' | 'type'>): FrameType {
+  if (frame.type) return frame.type
+  return frame.id === 'home' ? 'local' : 'virtual'
+}
+
 export function summarizeFrameDirectory(frames: Frame[]): FrameDirectoryCounts {
   return frames.reduce(
     (counts, frame) => {
@@ -70,7 +75,7 @@ export function filterFrameDirectory(
     return true
   }
   const matchesQuery = (frame: Frame) =>
-    !search || [frame.name, frame.id, frame.type, frame.wall?.name, frame.needsAttention]
+    !search || [frame.name, frame.id, frame.type, frame.layoutName, frame.wall?.name, frame.needsAttention]
       .some((value) => value?.toLowerCase().includes(search))
   const matches = frames.filter((frame) => matchesFilter(frame) && matchesQuery(frame))
   return {

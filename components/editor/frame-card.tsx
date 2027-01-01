@@ -5,7 +5,7 @@ import { ExternalLink, Monitor, MonitorPlay } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Item, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item'
-import type { Frame, FrameType } from '@/lib/frame-directory'
+import { frameType, type Frame, type FrameType } from '@/lib/frame-directory'
 import { cn } from '@/lib/utils'
 import { StatusBadge } from './frame-admin/status-badge'
 import type { StatusTone } from './frame-admin/format'
@@ -38,12 +38,6 @@ const TYPE_COLOR: Record<FrameType, string> = {
   virtual: 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300',
   pending: 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300',
   local: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
-}
-
-function frameType(frame: Frame): FrameType {
-  if (frame.type) return frame.type
-  if (frame.id === 'home') return 'local'
-  return 'virtual'
 }
 
 export function frameStatus(frame: Frame): { label: string; tone: StatusTone } {

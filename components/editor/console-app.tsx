@@ -5,7 +5,7 @@ import { mutate } from 'swr'
 import { toast } from 'sonner'
 import type { FrameStore } from '@/lib/types'
 import { consoleViewHref, editorEntry, toConsoleView, type ConsoleView } from '@/lib/console/view'
-import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
+import { frameStoreUrl, loadFrameStore } from '@/lib/frame-store'
 import { Editor } from './editor'
 import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 
@@ -17,10 +17,6 @@ type ConsoleAppProps = {
 }
 
 const HISTORY_INDEX_KEY = '__muralConsoleIndex'
-
-function storeUrl(frameId?: string) {
-  return frameId ? `/api/store?frame=${encodeURIComponent(frameId)}` : '/api/store'
-}
 
 function readHistoryIndex(): number | null {
   if (typeof window === 'undefined') return null
@@ -97,7 +93,7 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
     history: 'push' | 'pop',
     targetIndex?: number,
   ) => {
-    const url = storeUrl(view.frameId)
+    const url = frameStoreUrl(view.frameId)
     await mutate(url, store, { revalidate: false })
     if (request !== requestRef.current) return
     commitLoaded(view, store, href, history, targetIndex)
@@ -120,14 +116,9 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
     const startVersion = editVersionRef.current
     setLoading(true)
     try {
-      const url = storeUrl(view.frameId)
-      const response = await fetch(url, {
-        credentials: 'include',
-        cache: 'no-store',
-        headers: { [OPERATOR_REQUEST_HEADER]: '1' },
-      })
-      if (!response.ok) throw new Error(`Could not open that frame (HTTP ${response.status})`)
-      const store = (await response.json()) as FrameStore
+      const result = await loadFrameStore(view.frameId)
+      if (!result.ok) throw new Error(result.error)
+      const store = result.store
       if (request !== requestRef.current) return
       if (dirtyRef.current && editVersionRef.current !== startVersion) {
         requestConfirmation({
