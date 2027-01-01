@@ -77,7 +77,7 @@ import {
 } from '@/lib/schedule-timeline'
 import type { Frame, FrameType } from './frame-switcher'
 import type { FrameOutputSummary } from '@/lib/frame-output'
-import { displayLinkEndpoint } from '@/lib/display-link'
+import { fetchFreshDisplayLink } from '@/lib/display-link'
 import { FrameScene } from '@/components/frame/frame-scene'
 import { useLiveData } from './widget-preview'
 import { cn } from '@/lib/utils'
@@ -1917,7 +1917,22 @@ export function SchedulePanel({
   const nextRule = nextChange
     ? draft.rules.find((rule) => rule.id === nextChange.ruleId) ?? null
     : null
-  const displayHref = displayLinkEndpoint(activeFrameId, { redirect: true })
+  const openDisplay = async () => {
+    const popup = typeof window !== 'undefined' ? window.open('about:blank', '_blank') : null
+    try {
+      const fresh = await fetchFreshDisplayLink(activeFrameId)
+      const url = new URL(fresh, window.location.origin).toString()
+      if (popup) {
+        popup.opener = null
+        popup.location.href = url
+      } else if (typeof window !== 'undefined') {
+        window.location.assign(url)
+      }
+    } catch {
+      popup?.close()
+      toast.error('Could not create display link')
+    }
+  }
 
   return (
     <div className="relative flex min-h-full flex-col bg-background text-foreground">
@@ -2688,20 +2703,19 @@ export function SchedulePanel({
                   {nextRule ? layoutNameFor(nextRule.layoutId) : defaultLayoutName}
                 </p>
               )}
-              <a
-                href={displayHref}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => void openDisplay()}
                 className={buttonVariants({ variant: 'outline', className: 'w-full min-h-10 text-xs' })}
               >
                 <ExternalLink className="size-3.5" aria-hidden />
                 Open frame display
-              </a>
+              </button>
               <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
                 {activeFrame?.hosted ? (
                   <>
-                    Use Open frame display to open or copy this frame&apos;s authorized setup
-                    link. It follows this schedule and picks up saved edits within{' '}
+                    Use Open frame display to open this frame&apos;s authorized setup link.
+                    It follows this schedule and picks up saved edits within{' '}
                     {DISPLAY_POLL_SECONDS} seconds.
                   </>
                 ) : (
