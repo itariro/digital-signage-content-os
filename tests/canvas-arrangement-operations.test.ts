@@ -199,6 +199,22 @@ describe('canvas arrangement operations', () => {
     expect(next).toMatchObject({ arrangement: 'grid', gridRows: 1, gridColumns: 1, slots: [] })
   })
 
+  it('keeps the inferred column count for legacy grids without gridColumns', () => {
+    const legacy = config(Array.from({ length: 16 }, (_, index) => slot(`s${index}`, `f${index}`)), {
+      arrangement: 'grid',
+      gridColumns: undefined,
+      gridRows: undefined,
+    })
+    expect(maxCanvasSlots(legacy)).toBe(64)
+
+    const nineSlots = config(Array.from({ length: 9 }, (_, index) => slot(`s${index}`, `f${index}`)), {
+      arrangement: 'row',
+      gridColumns: undefined,
+      gridRows: undefined,
+    })
+    expect(expectOk(switchToGridArrangement(nineSlots))).toMatchObject({ gridRows: 3, gridColumns: 3 })
+  })
+
   it('rejects missing slots and cells outside the supported grid', () => {
     const current = config([slot('a', 'frame-a')])
 

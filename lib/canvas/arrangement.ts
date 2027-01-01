@@ -92,8 +92,8 @@ function validGridConfig(config: CanvasConfig): boolean {
 /** Maximum number of slots the current arrangement can hold. */
 export function maxCanvasSlots(config: CanvasConfig): number {
   if (config.arrangement !== 'grid') return MAX_CANVAS_SLOTS
-  const columns = validDimension(config.gridColumns ?? 1)
-    ? config.gridColumns ?? 1
+  const columns = config.gridColumns !== undefined && validDimension(config.gridColumns)
+    ? config.gridColumns
     : Math.max(1, Math.ceil(Math.sqrt(config.slots.length)))
   return Math.min(MAX_CANVAS_SLOTS, MAX_GRID_DIMENSION * columns)
 }
@@ -190,7 +190,9 @@ export function addCanvasSlot(config: CanvasConfig, slot: CanvasSlot): GridOpera
 /** Switch to grid mode using the service bounds and structured result. */
 export function switchToGridArrangement(config: CanvasConfig): GridOperationResult {
   const count = config.slots.length
-  const configuredColumns = validDimension(config.gridColumns ?? 1) ? config.gridColumns ?? 1 : 0
+  const configuredColumns = config.gridColumns !== undefined && validDimension(config.gridColumns)
+    ? config.gridColumns
+    : 0
   const columns = Math.min(
     MAX_GRID_DIMENSION,
     Math.max(
