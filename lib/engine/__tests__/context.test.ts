@@ -55,7 +55,11 @@ describe('buildContext', () => {
 
   it('detects non-school day on holiday', () => {
     const store = makeStore({
-      experiences: { enabled: true, rules: [], settings: { schoolHolidays: ['2026-10-08'] } },
+      experiences: {
+        enabled: true,
+        rules: [],
+        settings: { schoolHolidays: ['2026-10-08'], timezone: 'UTC' },
+      },
     })
     const ctx = buildContext(store, new Date('2026-10-08T10:00:00Z'))
     expect(ctx.schoolDay).toBe(false)

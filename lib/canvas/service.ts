@@ -19,7 +19,8 @@ import { resolveGeometry, validateGeometry, canvasPhysicalIssues, type FrameScre
 import { ensureCanvasLibrary } from '@/lib/canvas/library'
 import { leadMs } from '@/lib/canvas/lead'
 import { isDisplayPresent } from '@/lib/display-presence'
-import { compareVersions, hasComparableVersion } from '@/lib/semver'
+import { getFrameKind } from '@/lib/frame-identity'
+import { CAPABILITY_CANVAS_64, deviceCapabilities } from '@/lib/device-capabilities'
 import {
   canvasDeploymentFloor,
   listCanvasStates,
@@ -115,34 +116,29 @@ async function frameDocumentIds(): Promise<Set<string>> {
   return new Set(rows.map((row) => row.id))
 }
 
-const CAPABILITY_VERSION = '0.13.1'
-
-function versionAtLeast(version: string, minimum: string): boolean {
-  if (!hasComparableVersion(version)) return true
-  return compareVersions(version, minimum) >= 0
-}
-
 function needsExtendedCapacity(config: CanvasConfig): boolean {
   return config.slots.length > 16
     || (config.arrangement === 'grid' && (config.gridColumns ?? 0) > 8)
-    || config.slots.some((slot) => slot.cell !== undefined)
+    || (config.arrangement === 'grid' && config.slots.some((slot) => slot.cell !== undefined))
 }
 
-async function deviceVersions(ids: Set<string>): Promise<Map<string, string>> {
-  const tables = getTables()
-  const rows = await getDb()
-    .select({ instanceId: tables.instanceTelemetry.instanceId, appVersion: tables.instanceTelemetry.appVersion })
-    .from(tables.instanceTelemetry)
-  const versions = new Map<string, string>()
-  for (const row of rows) {
-    if (ids.has(row.instanceId) && typeof row.appVersion === 'string' && row.appVersion.trim()) {
-      versions.set(row.instanceId, row.appVersion.trim())
-    }
+async function missingCanvasCapability(
+  ids: Set<string>,
+  enrolled: Set<string>,
+): Promise<{ frameId: string; appVersion: string | null } | null> {
+  const caps = await deviceCapabilities(ids)
+  for (const frameId of ids) {
+    // Virtual frames run the current browser bundle and have no kiosk
+    // telemetry row to report capabilities.
+    if (!enrolled.has(frameId)) continue
+    const info = caps.get(frameId)
+    if (info?.capabilities.has(CAPABILITY_CANVAS_64)) continue
+    return { frameId, appVersion: info?.appVersion ?? null }
   }
-  return versions
+  return null
 }
 
-/** A physical member is eligible when enrolled; a virtual member also needs a recent screen heartbeat. */
+/** A physical member is eligible when enrolled; a virtual member also needs an explicit identity and heartbeat. */
 async function frameEligibility(ids: Set<string>, nowMs: number): Promise<Map<string, { eligible: boolean; reason?: string }>> {
   const enrolled = await enrolledIds()
   const docs = await frameDocumentIds()
@@ -154,6 +150,11 @@ async function frameEligibility(ids: Set<string>, nowMs: number): Promise<Map<st
     }
     if (!docs.has(id)) {
       result.set(id, { eligible: false, reason: 'unknown' })
+      continue
+    }
+    const kind = await getFrameKind(id)
+    if (kind !== 'virtual') {
+      result.set(id, { eligible: false, reason: kind === 'revoked' ? 'revoked' : 'unknown' })
       continue
     }
     const present = await isDisplayPresent(id, nowMs)
@@ -294,16 +295,17 @@ async function deployCanvasNow(input: {
     }
   }
   if (needsExtendedCapacity(config)) {
-    const versions = await deviceVersions(assignedIds)
-    for (const frameId of assignedIds) {
-      const version = versions.get(frameId)
-      if (version && !versionAtLeast(version, CAPABILITY_VERSION)) {
-        return fail(
-          'E_DEVICE_OLDER',
-          `Frame ${frameId} runs ${version}; larger walls need v${CAPABILITY_VERSION} or newer`,
-          { frameId, appVersion: version, requiredVersion: CAPABILITY_VERSION },
-        )
-      }
+    const missing = await missingCanvasCapability(assignedIds, enrolled)
+    if (missing) {
+      return fail(
+        'E_DEVICE_OLDER',
+        `Frame ${missing.frameId} does not report the ${CAPABILITY_CANVAS_64} capability; larger walls need an updated kiosk`,
+        {
+          frameId: missing.frameId,
+          appVersion: missing.appVersion,
+          requiredCapability: CAPABILITY_CANVAS_64,
+        },
+      )
     }
   }
 
@@ -515,10 +517,14 @@ export async function identifyCanvas(input: {
   await pruneCanvasState(now)
   const rows = await listCanvasStates()
   const docs = await frameDocumentIds()
+  const enrolled = await enrolledIds()
   const assignedIds = new Set(config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
   const eligibility = await frameEligibility(assignedIds, now)
+  const cancelling = input.seconds === 0
+  const needsCapability = !cancelling && needsExtendedCapacity(config)
+  const caps = needsCapability ? await deviceCapabilities(assignedIds) : null
   const geometry = resolveGeometry(config)
-  const until = input.seconds === 0 ? null : now + input.seconds * 1000
+  const until = cancelling ? null : now + input.seconds * 1000
   const updates: { instanceId: string; state: CanvasState }[] = []
   const members: DeployMember[] = []
   const skipped: SkippedMember[] = []
@@ -528,12 +534,26 @@ export async function identifyCanvas(input: {
       skipped.push({ frameId: slot.frameId, slotId: slot.id, reason: 'unassigned' })
       continue
     }
-    if (!docs.has(slot.frameId) && !eligibility.get(slot.frameId)?.eligible) {
+    const member = eligibility.get(slot.frameId)
+    if (!docs.has(slot.frameId) && !member?.eligible) {
       skipped.push({ frameId: slot.frameId, reason: 'revoked' })
       continue
     }
-    if (!eligibility.get(slot.frameId)?.eligible) {
-      skipped.push({ frameId: slot.frameId, reason: 'not present' })
+    if (!member?.eligible) {
+      const canCancelStale =
+        cancelling && member?.reason === 'virtual-not-present' && docs.has(slot.frameId)
+      if (!canCancelStale) {
+        skipped.push({
+          frameId: slot.frameId,
+          reason: member?.reason === 'revoked' || member?.reason === 'unknown'
+            ? 'revoked'
+            : 'not present',
+        })
+        continue
+      }
+    }
+    if (needsCapability && enrolled.has(slot.frameId) && !caps?.get(slot.frameId)?.capabilities.has(CAPABILITY_CANVAS_64)) {
+      skipped.push({ frameId: slot.frameId, slotId: slot.id, reason: 'device older' })
       continue
     }
     const row = rows.find((entry) => entry.instanceId === slot.frameId)

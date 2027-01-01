@@ -61,6 +61,14 @@ function request(url: string, headers: Record<string, string> = {}) {
   return new NextRequest(url, { headers })
 }
 
+async function exchangeSetup(frameId: string) {
+  const { consumeDisplaySetupToken, createDisplaySetupPath, issueDisplaySession } = await import('@/lib/display-auth')
+  const path = await createDisplaySetupPath(frameId)
+  const setup = new URL(path, 'http://localhost').searchParams.get('setup') ?? ''
+  expect(await consumeDisplaySetupToken(frameId, setup)).toBe(true)
+  return issueDisplaySession(frameId)
+}
+
 describe('display authentication', () => {
   it('stays open in sqlite kiosk mode', async () => {
     const {
@@ -68,7 +76,6 @@ describe('display authentication', () => {
       displayAuthRequired,
       verifyDisplayAccess,
       verifyDisplayPageAccess,
-      verifyDisplayPageKey,
     } = await import('@/lib/display-auth')
     expect(displayAuthRequired()).toBe(false)
     expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a'), 'frame-a')).toBe(true)
@@ -76,11 +83,10 @@ describe('display authentication', () => {
       ok: true,
       display: true,
     })
-    expect(await verifyDisplayPageAccess('frame-a', undefined)).toBe(true)
-    expect(await verifyDisplayPageKey('frame-a', null)).toBe(true)
+    expect(await verifyDisplayPageAccess('frame-a')).toBe(true)
   })
 
-  it('rejects missing and invalid credentials in hosted mode', async () => {
+  it('rejects missing credentials and reusable query tokens in hosted mode', async () => {
     modeState.value = 'postgres'
     const {
       authorizeDisplayOrOperator,
@@ -88,46 +94,66 @@ describe('display authentication', () => {
       displayTokenForFrame,
       verifyDisplayAccess,
       verifyDisplayPageAccess,
-      verifyDisplayPageKey,
     } = await import('@/lib/display-auth')
     expect(displayAuthRequired()).toBe(true)
-    const req = request('http://localhost/api/store?frame=frame-a')
-    expect(await verifyDisplayAccess(req, 'frame-a')).toBe(false)
-    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a&key=bogus'), 'frame-a')).toBe(false)
-
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a'), 'frame-a')).toBe(false)
     const tokenA = await displayTokenForFrame('frame-a')
-    const tokenB = await displayTokenForFrame('frame-b')
-    expect(await verifyDisplayAccess(request(`http://localhost/api/store?frame=frame-a&key=${tokenB}`), 'frame-a')).toBe(false)
-    expect(await verifyDisplayAccess(request(`http://localhost/api/store?frame=frame-a&key=${tokenA}x`), 'frame-a')).toBe(false)
+    expect(await verifyDisplayAccess(request(`http://localhost/api/store?frame=frame-a&key=${tokenA}`), 'frame-a')).toBe(false)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a&key=bogus'), 'frame-a')).toBe(false)
     expect(await verifyDisplayPageAccess('frame-a', null)).toBe(false)
-    expect(await verifyDisplayPageKey('frame-a', tokenB)).toBe(false)
-    expect(await verifyDisplayPageKey('frame-a', tokenA)).toBe(true)
     expect(await authorizeDisplayOrOperator(request('http://localhost/api/store?frame=frame-a'), 'frame-a')).toEqual({
       ok: false,
       display: false,
     })
   })
 
-  it('accepts the per-frame token in the query, header, or bearer value', async () => {
+  it('accepts the per-frame display token only in headers or bearer values', async () => {
     modeState.value = 'postgres'
-    const { displayPathForFrame, displayTokenForFrame, verifyDisplayAccess } = await import('@/lib/display-auth')
+    const { displayTokenForFrame, verifyDisplayAccess } = await import('@/lib/display-auth')
     const token = await displayTokenForFrame('frame-a')
-    expect(displayPathForFrame('frame-a', token)).toBe(`/frame/frame-a?key=${encodeURIComponent(token)}`)
-    const urls = [
-      request(`http://localhost/api/store?frame=frame-a&key=${encodeURIComponent(token)}`),
-      request(`http://localhost/api/store?frame=frame-a&token=${encodeURIComponent(token)}`),
-      request('http://localhost/api/store?frame=frame-a', { 'x-display-token': token }),
-      request('http://localhost/api/store?frame=frame-a', { Authorization: `Bearer ${token}` }),
-    ]
-    for (const req of urls) {
-      expect(await verifyDisplayAccess(req, 'frame-a')).toBe(true)
-    }
+    const tokenB = await displayTokenForFrame('frame-b')
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { 'x-display-token': token }), 'frame-a')).toBe(true)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Authorization: `Bearer ${token}` }), 'frame-a')).toBe(true)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { 'x-display-token': tokenB }), 'frame-a')).toBe(false)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { 'x-display-token': `${token}x` }), 'frame-a')).toBe(false)
+  })
+
+  it('exchanges a short-lived single-use setup link for an HttpOnly session cookie', async () => {
+    modeState.value = 'postgres'
+    const {
+      DISPLAY_SETUP_TTL_MS,
+      clearDisplaySession,
+      consumeDisplaySetupToken,
+      createDisplaySetupPath,
+      displaySessionCookieName,
+      displaySetupFromQuery,
+      issueDisplaySession,
+      verifyDisplayAccess,
+      verifyDisplayPageAccess,
+    } = await import('@/lib/display-auth')
+    const now = Date.parse('2027-01-01T00:00:00.000Z')
+    const path = await createDisplaySetupPath('frame-a', now)
+    expect(path).toContain('/frame/frame-a?setup=')
+    const setup = displaySetupFromQuery({ setup: new URL(path, 'http://localhost').searchParams.get('setup') ?? '' })
+    expect(await consumeDisplaySetupToken('frame-a', setup, now + 5_000)).toBe(true)
+    expect(await consumeDisplaySetupToken('frame-a', setup, now + 5_000)).toBe(false)
+    const expiredPath = await createDisplaySetupPath('frame-b', now - DISPLAY_SETUP_TTL_MS - 1)
+    const expired = new URL(expiredPath, 'http://localhost').searchParams.get('setup')
+    expect(await consumeDisplaySetupToken('frame-b', expired, now)).toBe(false)
+
+    const session = await issueDisplaySession('frame-a', now)
+    const cookieHeader = `${displaySessionCookieName('frame-a')}=${encodeURIComponent(session.token)}`
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: cookieHeader }), 'frame-a')).toBe(true)
+    expect(await verifyDisplayPageAccess('frame-a', session.token)).toBe(true)
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-b', { Cookie: cookieHeader }), 'frame-b')).toBe(false)
+    await clearDisplaySession('frame-a')
+    expect(await verifyDisplayAccess(request('http://localhost/api/store?frame=frame-a', { Cookie: cookieHeader }), 'frame-a')).toBe(false)
   })
 
   it('accepts the frame device credential in hosted mode', async () => {
     modeState.value = 'postgres'
     await seedDevice('frame-dev', 'device-secret-token')
-    const { verifyDisplayAccess, verifyDisplayPageKey } = await import('@/lib/display-auth')
+    const { verifyDisplayAccess } = await import('@/lib/display-auth')
     expect(
       await verifyDisplayAccess(
         request('http://localhost/api/store?frame=frame-dev', { Authorization: 'Bearer device-secret-token' }),
@@ -140,7 +166,6 @@ describe('display authentication', () => {
         'frame-dev',
       ),
     ).toBe(true)
-    expect(await verifyDisplayPageKey('frame-dev', 'device-secret-token')).toBe(true)
     expect(
       await verifyDisplayAccess(
         request('http://localhost/api/store?frame=frame-dev', { Authorization: 'Bearer wrong-token' }),
@@ -157,12 +182,14 @@ describe('display authentication', () => {
 
   it('lets a signed-in operator read frame content without counting as display presence', async () => {
     modeState.value = 'postgres'
-    const { authorizeDisplayOrOperator, displayTokenForFrame } = await import('@/lib/display-auth')
+    const { authorizeDisplayOrOperator } = await import('@/lib/display-auth')
     const operatorReq = request('http://localhost/api/store?frame=frame-a', { 'x-admin-token': 'admin-token' })
     expect(await authorizeDisplayOrOperator(operatorReq, 'frame-a')).toEqual({ ok: true, display: false })
-    const token = await displayTokenForFrame('frame-a')
-    const displayReq = request(`http://localhost/api/store?frame=frame-a&key=${encodeURIComponent(token)}`)
-    expect(await authorizeDisplayOrOperator(displayReq, 'frame-a')).toEqual({ ok: true, display: true })
+    const session = await exchangeSetup('frame-a')
+    const cookieReq = request('http://localhost/api/store?frame=frame-a', {
+      Cookie: `mural_display_frame-a=${session.token}`,
+    })
+    expect(await authorizeDisplayOrOperator(cookieReq, 'frame-a')).toEqual({ ok: true, display: true })
     const wrongOperator = request('http://localhost/api/store?frame=frame-a', { 'x-admin-token': 'wrong' })
     expect(await authorizeDisplayOrOperator(wrongOperator, 'frame-a')).toEqual({ ok: false, display: false })
   })

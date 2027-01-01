@@ -168,13 +168,14 @@ describe('PUT /api/schedule with date-specific rules', () => {
     expect(stored.schedule.rules[0].startDate).toBe('2027-01-04')
   })
 
-  it('blocks date-specific schedules on older devices and allows v0.13.1', async () => {
+  it('blocks date-specific schedules without the capability and allows capable kiosks', async () => {
     const { db, tables } = await seedFrame('frame-old')
+    await db.insert(tables.instances).values({ id: 'frame-old', createdAt: new Date(), lastSeenAt: new Date() })
     await seedTelemetry('frame-old', '0.12.0')
     const { PUT } = await import('@/app/api/schedule/route')
     const blocked = await PUT(putSchedule('frame-old', schedule()))
     expect(blocked.status).toBe(409)
-    expect((await blocked.json()).error).toContain('v0.13.1')
+    expect((await blocked.json()).error).toContain('schedule-dates')
     const [before] = await db
       .select()
       .from(tables.frameDocuments)
@@ -184,7 +185,7 @@ describe('PUT /api/schedule with date-specific rules', () => {
 
     await db
       .update(tables.instanceTelemetry)
-      .set({ appVersion: '0.13.1' })
+      .set({ appVersion: '0.13.1', details: { capabilities: ['schedule-dates'] } })
       .where(eq(tables.instanceTelemetry.instanceId, 'frame-old'))
     const allowed = await PUT(putSchedule('frame-old', schedule()))
     expect(allowed.status).toBe(200)
@@ -195,8 +196,9 @@ describe('PUT /api/schedule with date-specific rules', () => {
     expect(after.revision).toBe(5)
   })
 
-  it('applies the same date-rule version gate to config push', async () => {
-    await seedFrame('frame-push')
+  it('applies the same date-rule capability gate to config push', async () => {
+    const { db, tables } = await seedFrame('frame-push')
+    await db.insert(tables.instances).values({ id: 'frame-push', createdAt: new Date(), lastSeenAt: new Date() })
     await seedTelemetry('frame-push', '0.12.0')
     const { POST } = await import('@/app/api/instances/[id]/config/route')
     const request = () =>
@@ -212,7 +214,7 @@ describe('PUT /api/schedule with date-specific rules', () => {
     const { getTables } = await import('@/lib/db/tables')
     await getDb()
       .update(getTables().instanceTelemetry)
-      .set({ appVersion: '0.13.1' })
+      .set({ appVersion: '0.13.1', details: { capabilities: ['schedule-dates'] } })
       .where(eq(getTables().instanceTelemetry.instanceId, 'frame-push'))
     const allowed = await POST(request(), { params: Promise.resolve({ id: 'frame-push' }) })
     expect(allowed.status).toBe(200)

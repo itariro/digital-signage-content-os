@@ -29,12 +29,15 @@ async function seed(options: {
   gridColumns?: number
   explicitCells?: boolean
   cells?: { row: number; col: number }[]
+  markVirtual?: boolean
+  capable?: boolean
 }) {
   const { getDb } = await import('@/lib/db')
   const { getTables } = await import('@/lib/db/tables')
   const { ensureCanvasLibrary } = await import('@/lib/canvas/library')
   const { defaultSlideshow } = await import('@/lib/albums')
   const { emptySyncTestScene } = await import('@/lib/canvas/defaults')
+  const { setFrameKind } = await import('@/lib/frame-identity')
   const store = await ensureCanvasLibrary()
   const now = new Date()
   const nowIso = now.toISOString()
@@ -46,6 +49,14 @@ async function seed(options: {
   for (const member of options.members) {
     if (member.type === 'physical') {
       await db.insert(tables.instances).values({ id: member.id, createdAt: now, lastSeenAt: now })
+      if (options.capable) {
+        await db.insert(tables.instanceTelemetry).values({
+          instanceId: member.id,
+          reportedAt: now,
+          updatedAt: now,
+          details: { capabilities: ['canvas-64'] },
+        })
+      }
     }
     await db.insert(tables.frameDocuments).values({
       id: nanoid(10),
@@ -63,6 +74,9 @@ async function seed(options: {
       createdAt: now,
       updatedAt: now,
     })
+    if (member.type === 'virtual' && options.markVirtual !== false) {
+      await setFrameKind(member.id, 'virtual')
+    }
   }
 
   store.albums.push({
@@ -129,7 +143,7 @@ async function seed(options: {
   return { layoutId, albumId }
 }
 
-async function seedTelemetry(instanceId: string, appVersion: string) {
+async function seedTelemetry(instanceId: string, appVersion: string, capabilities: string[] = []) {
   const { getDb } = await import('@/lib/db')
   const { getTables } = await import('@/lib/db/tables')
   const now = new Date()
@@ -138,6 +152,7 @@ async function seedTelemetry(instanceId: string, appVersion: string) {
     reportedAt: now,
     updatedAt: now,
     appVersion,
+    details: { capabilities },
   })
 }
 
@@ -230,23 +245,34 @@ describe('virtual frame canvas members', () => {
         { row: 0, col: 1 },
       ],
     })
-    await seedTelemetry('fa', '0.13.0')
+    await seedTelemetry('fa', '0.13.1')
+    await seedTelemetry('fb', '0.13.1')
     const blocked = await deployCanvas({ layoutId, actor: 'op' })
     expect(blocked.ok).toBe(false)
     if (blocked.ok) return
     expect(blocked.code).toBe('E_DEVICE_OLDER')
     expect(blocked.details).toMatchObject({
       frameId: 'fa',
-      appVersion: '0.13.0',
-      requiredVersion: '0.13.1',
+      appVersion: '0.13.1',
+      requiredCapability: 'canvas-64',
     })
 
     const { getDb } = await import('@/lib/db')
     const { getTables } = await import('@/lib/db/tables')
     await getDb()
       .update(getTables().instanceTelemetry)
-      .set({ appVersion: '0.13.1' })
+      .set({ details: { capabilities: ['canvas-64'] } })
       .where(eq(getTables().instanceTelemetry.instanceId, 'fa'))
+    const second = await deployCanvas({ layoutId, actor: 'op' })
+    expect(second.ok).toBe(false)
+    if (!second.ok) {
+      expect(second.code).toBe('E_DEVICE_OLDER')
+      expect(second.details).toMatchObject({ frameId: 'fb' })
+    }
+    await getDb()
+      .update(getTables().instanceTelemetry)
+      .set({ details: { capabilities: ['canvas-64'] } })
+      .where(eq(getTables().instanceTelemetry.instanceId, 'fb'))
     const allowed = await deployCanvas({ layoutId, actor: 'op' })
     expect(allowed.ok).toBe(true)
   })
@@ -292,7 +318,7 @@ describe('virtual frame canvas members', () => {
       id: `f${index}`,
       type: 'physical',
     }))
-    const { layoutId, albumId } = await seed({ members, gridColumns: 8 })
+    const { layoutId, albumId } = await seed({ members, gridColumns: 8, capable: true })
     const { store } = await (async () => {
       const { readStore } = await import('@/lib/store')
       return { store: await readStore('canvas-library') }
@@ -327,5 +353,80 @@ describe('virtual frame canvas members', () => {
     expect(released.members).toHaveLength(64)
     const elapsedMs = performance.now() - started
     expect(elapsedMs).toBeLessThan(15_000)
+  })
+
+  it('requires an explicit virtual marker and keeps revoked devices ineligible', async () => {
+    const { layoutId } = await seed({
+      members: [
+        { id: 'fa', type: 'physical' },
+        { id: 'vf', type: 'virtual' },
+      ],
+      markVirtual: false,
+    })
+    const { recordDisplayPresence } = await import('@/lib/display-presence')
+    await recordDisplayPresence('vf', { nowMs: Date.now() })
+    const unmarked = await deployCanvas({ layoutId, actor: 'op' })
+    expect(unmarked.ok).toBe(false)
+    if (!unmarked.ok) {
+      expect(unmarked.code).toBe('E_UNKNOWN_FRAME')
+      expect(unmarked.details).toMatchObject({ frameId: 'vf', reason: 'unknown' })
+    }
+
+    const { setFrameKind } = await import('@/lib/frame-identity')
+    await setFrameKind('vf', 'virtual')
+    const { revokeInstance } = await import('@/lib/console/service')
+    await revokeInstance('fa')
+    const revoked = await deployCanvas({ layoutId, actor: 'op' })
+    expect(revoked.ok).toBe(false)
+    if (!revoked.ok) {
+      expect(revoked.code).toBe('E_UNKNOWN_FRAME')
+      expect(revoked.details).toMatchObject({ frameId: 'fa', reason: 'revoked' })
+    }
+  })
+
+  it('identifies capable extended walls and clears stale virtual markers on cancel', async () => {
+    const members: SeedMember[] = Array.from({ length: 17 }, (_, index) => ({
+      id: `m${index}`,
+      type: 'physical',
+    }))
+    const { layoutId } = await seed({ members, gridColumns: 8, capable: true })
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb()
+      .update(getTables().instanceTelemetry)
+      .set({ details: { capabilities: [] } })
+      .where(eq(getTables().instanceTelemetry.instanceId, 'm16'))
+    const { identifyCanvas } = await import('@/lib/canvas/service')
+    const identified = await identifyCanvas({ layoutId, seconds: 20, actor: 'op' })
+    expect(identified.ok).toBe(true)
+    if (!identified.ok) return
+    expect(identified.members).toHaveLength(16)
+    expect(identified.skipped).toContainEqual({ frameId: 'm16', slotId: 's17', reason: 'device older' })
+    const { getCanvasState } = await import('@/lib/canvas/state-store')
+    expect((await getCanvasState('m16'))?.data.identify ?? null).toBeNull()
+    expect((await getCanvasState('m0'))?.data.identify?.count).toBe(17)
+  })
+
+  it('cancels a virtual identify marker after its heartbeat goes stale', async () => {
+    const { layoutId } = await seed({ members: [{ id: 'vf', type: 'virtual' }] })
+    const { recordDisplayPresence } = await import('@/lib/display-presence')
+    await recordDisplayPresence('vf', { nowMs: Date.now() })
+    const { identifyCanvas } = await import('@/lib/canvas/service')
+    const started = await identifyCanvas({ layoutId, seconds: 20, actor: 'op' })
+    expect(started.ok).toBe(true)
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb()
+      .update(getTables().displayPresence)
+      .set({ lastSeenAt: new Date(Date.now() - 120_000) })
+      .where(eq(getTables().displayPresence.frameId, 'vf'))
+    const stale = await identifyCanvas({ layoutId, seconds: 20, actor: 'op' })
+    expect(stale.ok && stale.skipped).toContainEqual({ frameId: 'vf', reason: 'not present' })
+    const cancelled = await identifyCanvas({ layoutId, seconds: 0, actor: 'op' })
+    expect(cancelled.ok).toBe(true)
+    if (!cancelled.ok) return
+    expect(cancelled.members.map((member) => member.frameId)).toEqual(['vf'])
+    const { getCanvasState } = await import('@/lib/canvas/state-store')
+    expect((await getCanvasState('vf'))?.data.identify ?? null).toBeNull()
   })
 })

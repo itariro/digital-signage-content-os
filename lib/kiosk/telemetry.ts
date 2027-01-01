@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { APP_VERSION } from '@/lib/version'
+import { KIOSK_CAPABILITIES } from '@/lib/device-capabilities'
 import { evaluateHealth } from './health'
 import { readInstallerVersion, readUpdateState } from './updater'
 import type { InstanceTelemetryPayload, SystemHealthStatus } from '@/lib/console/telemetry-types'
@@ -231,6 +232,7 @@ export async function collectFrameTelemetry(): Promise<InstanceTelemetryPayload>
     latestVersion,
     updateChannel,
     details: {
+      capabilities: [...KIOSK_CAPABILITIES],
       cpuModel: cpus[0]?.model,
       heapUsedBytes: memUsage.heapUsed,
       syncEnabled,

@@ -188,6 +188,7 @@ type DayRow = {
   layoutName: string | null
   layouts: { id: string; name: string }[]
   schedule: FrameSchedule
+  timezone: string
   editable: boolean
   output: FrameOutputSummary | null
 }
@@ -197,6 +198,7 @@ type PendingDebounce = {
   next: FrameSchedule
   before: FrameSchedule
   message: string
+  save: (schedule: FrameSchedule) => Promise<void>
 }
 
 function normalizeSchedule(input: FrameSchedule | null | undefined): FrameSchedule {
@@ -314,7 +316,8 @@ export type SchedulePanelProps = {
   activeId: string | null
   now: Date | null
   onSave: (schedule: FrameSchedule) => Promise<void>
-  timezone?: string
+  /** Host fallback timezone (sqlite kiosk); undefined on a hosted console. */
+  timezone?: string | null
   experiences?: Experiences
   frameId?: string
   frameName?: string
@@ -632,6 +635,8 @@ export function SchedulePanel({
   }, [onSave])
   const lastLocalSerializedRef = useRef(serializeSchedule(normalizeSchedule(schedule)))
   const prevFrameRef = useRef(activeFrameId)
+  const frameGenerationRef = useRef(0)
+  const ownSaveSnapshotsRef = useRef<Set<string>>(new Set())
   const saveSeqRef = useRef(0)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
   const debounceRef = useRef<PendingDebounce | null>(null)
@@ -668,6 +673,16 @@ export function SchedulePanel({
     setDraft(normalized)
   }, [])
 
+  const enqueueSave = useCallback(
+    (save: (next: FrameSchedule) => Promise<void>, next: FrameSchedule): Promise<void> => {
+      const task = () => save(next)
+      const result = saveChainRef.current.then(task, task)
+      saveChainRef.current = result.then(() => undefined, () => undefined)
+      return result
+    },
+    [],
+  )
+
   const commitRef = useRef<
     (next: FrameSchedule, message: string, opts?: { before?: FrameSchedule; undoable?: boolean }) => void
   >(() => {})
@@ -679,12 +694,16 @@ export function SchedulePanel({
       }
       const before = opts?.before ?? draftRef.current
       const next = normalizeSchedule(nextInput)
+      const serializedNext = serializeSchedule(next)
+      const generation = frameGenerationRef.current
+      ownSaveSnapshotsRef.current.add(serializedNext)
       applyDraft(next)
       const seq = (saveSeqRef.current += 1)
       const undoable = opts?.undoable !== false
-      saveChainRef.current = saveChainRef.current.then(async () => {
-        try {
-          await onSave(next)
+      const save = (next: FrameSchedule) => onSave(next)
+      void enqueueSave(save, next).then(
+        () => {
+          if (generation !== frameGenerationRef.current) return
           if (seq === saveSeqRef.current && message) {
             toast.success(
               message,
@@ -693,7 +712,11 @@ export function SchedulePanel({
                     action: {
                       label: 'Undo',
                       onClick: () => {
-                        if (serializeSchedule(draftRef.current) !== serializeSchedule(next)) {
+                        if (generation !== frameGenerationRef.current) {
+                          toast.error('This change belongs to another frame.')
+                          return
+                        }
+                        if (serializeSchedule(draftRef.current) !== serializedNext) {
                           toast.error('The schedule changed after that edit, so it can no longer be undone.')
                           return
                         }
@@ -704,15 +727,18 @@ export function SchedulePanel({
                 : undefined,
             )
           }
-        } catch (error) {
+        },
+        (error) => {
+          ownSaveSnapshotsRef.current.delete(serializedNext)
+          if (generation !== frameGenerationRef.current) return
           if (seq === saveSeqRef.current) {
             applyDraft(before)
             toast.error(error instanceof Error ? error.message : 'Could not save schedule')
           }
-        }
-      })
+        },
+      )
     },
-    [applyDraft, onSave],
+    [applyDraft, enqueueSave, onSave],
   )
   commitRef.current = commit
 
@@ -729,7 +755,7 @@ export function SchedulePanel({
         debounceRef.current = null
         if (latest) commitRef.current(latest.next, latest.message, { before: latest.before })
       }, 350)
-      debounceRef.current = { timer, next, before, message }
+      debounceRef.current = { timer, next, before, message, save: onSaveRef.current }
     },
     [applyDraft],
   )
@@ -738,9 +764,23 @@ export function SchedulePanel({
     const normalized = normalizeSchedule(schedule)
     const serialized = serializeSchedule(normalized)
     const frameChanged = prevFrameRef.current !== activeFrameId
+    if (!frameChanged && ownSaveSnapshotsRef.current.has(serialized)) {
+      ownSaveSnapshotsRef.current.delete(serialized)
+      return
+    }
     if (!frameChanged && serialized === lastLocalSerializedRef.current) return
-    prevFrameRef.current = activeFrameId
-    if (debounceRef.current) {
+    if (frameChanged) {
+      const pending = debounceRef.current
+      if (pending) {
+        clearTimeout(pending.timer)
+        debounceRef.current = null
+        void enqueueSave(pending.save, pending.next).catch(() => {})
+      }
+      frameGenerationRef.current += 1
+      ownSaveSnapshotsRef.current.clear()
+      saveSeqRef.current += 1
+      prevFrameRef.current = activeFrameId
+    } else if (debounceRef.current) {
       clearTimeout(debounceRef.current.timer)
       debounceRef.current = null
     }
@@ -751,7 +791,7 @@ export function SchedulePanel({
     applyDraft(normalized)
     setTzInput(normalized.timezone ?? '')
     setTzError('')
-  }, [schedule, activeFrameId, applyDraft])
+  }, [schedule, activeFrameId, applyDraft, enqueueSave])
 
   useEffect(
     () => () => {
@@ -759,10 +799,10 @@ export function SchedulePanel({
       if (pending) {
         clearTimeout(pending.timer)
         debounceRef.current = null
-        void onSaveRef.current(pending.next).catch(() => {})
+        void enqueueSave(pending.save, pending.next).catch(() => {})
       }
     },
-    [],
+    [enqueueSave],
   )
 
   useEffect(() => {
@@ -827,6 +867,7 @@ export function SchedulePanel({
       layoutName: layoutName ?? activeFrame?.layoutName ?? defaultLayoutName,
       layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
       schedule: draft,
+      timezone: effectiveTimezone,
       editable: true,
       output: output ?? activeFrame?.output ?? null,
     }
@@ -843,6 +884,10 @@ export function SchedulePanel({
         layoutName: editable ? activeRow.layoutName : frame.layoutName ?? null,
         layouts: editable ? activeRow.layouts : frame.layouts ?? [],
         schedule: editable ? draft : normalizeSchedule(frame.schedule ?? DEFAULT_SCHEDULE),
+        timezone: editable
+          ? effectiveTimezone
+          : frame.timezone ??
+            resolveStoreTimezone({ schedule: normalizeSchedule(frame.schedule ?? DEFAULT_SCHEDULE) }),
         editable,
         output: editable ? activeRow.output : frame.output ?? null,
       }
@@ -857,6 +902,7 @@ export function SchedulePanel({
     layoutName,
     layouts,
     draft,
+    effectiveTimezone,
     output,
     defaultLayoutName,
   ])
@@ -1513,7 +1559,9 @@ export function SchedulePanel({
               onResizeStart={(event, edge) =>
                 startResizeDrag(event, rule, piece, pieceKey, edge, 'y')
               }
-              onOpen={() => openEdit(rule, weekday)}
+              onOpen={() =>
+                openEdit(rule, piece.continuesFromPrevious ? (weekday + 6) % 7 : weekday)
+              }
               onDelete={() => removeRule(rule)}
             />
           )
@@ -1555,12 +1603,18 @@ export function SchedulePanel({
           })()}
         {resizePreview &&
           (() => {
+            const rule = draft.rules.find((entry) => entry.id === resizePreview.ruleId)
+            if (!rule) return null
+            const resized = resizeRuleWindow(rule, resizePreview.edge, resizePreview.minutes)
+            const resizedStart = toMinutes(resized.start)
+            const resizedEnd = toMinutes(resized.end)
             let start = resizePreview.pieceStart
             let end = resizePreview.pieceEnd
             if (resizePreview.edge === 'start') {
-              start = Math.max(0, Math.min(resizePreview.minutes, end - 15))
+              start = resizedStart === resizePreview.pieceStart ? resizedStart : Math.min(resizedStart, end - 15)
             } else {
-              end = Math.min(MINUTES_PER_DAY, Math.max(resizePreview.minutes, start + 15))
+              const nextEnd = resizedEnd === 0 ? MINUTES_PER_DAY : resizedEnd
+              end = nextEnd === resizePreview.pieceEnd ? nextEnd : Math.max(nextEnd, start + 15)
             }
             return (
               <div
@@ -1615,10 +1669,20 @@ export function SchedulePanel({
       end = toMinutes(moved.end)
       if (start >= end && dragPreview.pieceEnd >= MINUTES_PER_DAY) end = MINUTES_PER_DAY
       if (start >= end && dragPreview.pieceEnd < MINUTES_PER_DAY) start = 0
-    } else if (dragPreview.edge === 'start') {
-      start = Math.max(0, Math.min(dragPreview.minutes, end - 15))
     } else {
-      end = Math.min(MINUTES_PER_DAY, Math.max(dragPreview.minutes, start + 15))
+      const resized = resizeRuleWindow(rule, dragPreview.edge, dragPreview.minutes)
+      const resizedStart = toMinutes(resized.start)
+      const resizedEnd = toMinutes(resized.end)
+      if (dragPreview.edge === 'start') {
+        start = resizedStart === dragPreview.pieceStart
+          ? resizedStart
+          : Math.min(resizedStart, dragPreview.pieceEnd - 15)
+      } else {
+        const nextEnd = resizedEnd === 0 ? MINUTES_PER_DAY : resizedEnd
+        end = nextEnd === dragPreview.pieceEnd
+          ? nextEnd
+          : Math.max(nextEnd, dragPreview.pieceStart + 15)
+      }
     }
     const width = Math.max(15, end - start)
     return (
@@ -1635,7 +1699,7 @@ export function SchedulePanel({
   }
 
   function renderDayRow(row: DayRow, weekday: number) {
-    const rowTimezone = resolveStoreTimezone({ schedule: row.schedule }, effectiveTimezone)
+    const rowTimezone = row.timezone
     const rowClock = now ? clockParts(now, rowTimezone) : null
     const rowToday = now ? zonedCalendarDate(now, rowTimezone) : null
     const rowIsToday = Boolean(cursorDate && rowToday && sameCalendarDate(cursorDate, rowToday))
@@ -1738,7 +1802,12 @@ export function SchedulePanel({
             />
           ))}
           {pieces.map(({ piece, rule }) => {
-            const layout = layouts.find((entry) => entry.id === rule.layoutId) ?? null
+            const rowLayout = row.layouts.find((entry) => entry.id === rule.layoutId) ?? null
+            const fullLayout = row.editable
+              ? layouts.find((entry) => entry.id === rule.layoutId) ?? null
+              : null
+            const nameFor = (layoutId: string) =>
+              row.layouts.find((entry) => entry.id === layoutId)?.name ?? layoutId
             const shadowedRule = shadowedByFor(activeRules, piece, dayIso)
             const active = Boolean(
               row.editable &&
@@ -1766,11 +1835,11 @@ export function SchedulePanel({
                 key={pieceKey}
                 rule={rule}
                 piece={piece}
-                layout={layout}
-                layoutName={layout?.name ?? rule.layoutId}
+                layout={fullLayout}
+                layoutName={rowLayout?.name ?? fullLayout?.name ?? rule.layoutId}
                 active={active}
                 next={next}
-                shadowedBy={shadowedRule ? layoutNameFor(shadowedRule.layoutId) : null}
+                shadowedBy={shadowedRule ? nameFor(shadowedRule.layoutId) : null}
                 enabled={row.schedule.enabled}
                 editable={row.editable}
                 compact
@@ -1800,7 +1869,9 @@ export function SchedulePanel({
                     ? (event, edge) => startResizeDrag(event, rule, piece, pieceKey, edge, 'x')
                     : undefined
                 }
-                onOpen={() => openEdit(rule, weekday)}
+                onOpen={() =>
+                  openEdit(rule, piece.continuesFromPrevious ? (weekday + 6) % 7 : weekday)
+                }
                 onDelete={() => removeRule(rule)}
               />
             )
@@ -2613,12 +2684,22 @@ export function SchedulePanel({
                 Open frame display
               </a>
               <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-                Point the frame&apos;s browser at{' '}
-                <code className="rounded bg-secondary px-1 font-mono text-foreground">
-                  /frame/{encodeURIComponent(activeFrameId)}
-                </code>
-                . It follows this schedule and picks up saved edits within{' '}
-                {DISPLAY_POLL_SECONDS} seconds.
+                {activeFrame?.displayUrl ? (
+                  <>
+                    Use Open frame display to open or copy this frame&apos;s authorized setup
+                    link. It follows this schedule and picks up saved edits within{' '}
+                    {DISPLAY_POLL_SECONDS} seconds.
+                  </>
+                ) : (
+                  <>
+                    Point the frame&apos;s browser at{' '}
+                    <code className="rounded bg-secondary px-1 font-mono text-foreground">
+                      /frame/{encodeURIComponent(activeFrameId)}
+                    </code>
+                    . It follows this schedule and picks up saved edits within{' '}
+                    {DISPLAY_POLL_SECONDS} seconds.
+                  </>
+                )}
               </p>
             </Section>
           </aside>

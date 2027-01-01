@@ -263,6 +263,23 @@ describe('schedule pieces, priority and next change', () => {
       nextRuleChangeToday([datedRule()], { day: 1, minutes: 8 * 60, date: '2027-01-11' }),
     ).toBeNull()
   })
+
+  it('detects a takeover when a higher-priority rule ends', () => {
+    const first = rule({ id: 'a', layoutId: 'l1', days: [1], start: '09:00', end: '10:00' })
+    const second = rule({ id: 'b', layoutId: 'l2', days: [1], start: '09:00', end: '11:00' })
+    expect(
+      nextRuleChangeToday([first, second], { day: 1, minutes: 9 * 60 + 30, date: '2027-01-04' }),
+    ).toEqual({ ruleId: 'b', minutes: 10 * 60 })
+    expect(
+      nextRuleChangeToday([first, second], { day: 1, minutes: 10 * 60 + 30, date: '2027-01-04' }),
+    ).toEqual({ ruleId: null, minutes: 11 * 60 })
+  })
+
+  it('does not emit a zero-length tail for an overnight slot ending at midnight', () => {
+    const midnight = rule({ id: 'midnight', days: [5], start: '22:00', end: '00:00' })
+    expect(rulePiecesForWeekday(midnight, 5)).toHaveLength(1)
+    expect(rulePiecesForWeekday(midnight, 6)).toEqual([])
+  })
 })
 
 function datedRule(): ScheduleRule {
@@ -285,7 +302,7 @@ describe('rule editing helpers', () => {
     expect(ruleDurationMinutes({ start: '00:00', end: '00:00' })).toBe(MINUTES_PER_DAY)
   })
 
-  it('resizes one edge without collapsing the window', () => {
+  it('resizes one edge and clamps crossings instead of turning overnight', () => {
     expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'end', 10 * 60 + 20)).toEqual({
       start: '09:00',
       end: '10:15',
@@ -296,11 +313,34 @@ describe('rule editing helpers', () => {
     })
     expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'end', 9 * 60)).toEqual({
       start: '09:00',
-      end: '10:00',
+      end: '09:15',
     })
     expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'start', 10 * 60)).toEqual({
-      start: '09:00',
+      start: '09:45',
       end: '10:00',
+    })
+    expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'start', 11 * 60)).toEqual({
+      start: '09:45',
+      end: '10:00',
+    })
+    expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'end', 8 * 60)).toEqual({
+      start: '09:00',
+      end: '09:15',
+    })
+    expect(resizeRuleWindow({ start: '09:00', end: '10:00' }, 'end', 24 * 60)).toEqual({
+      start: '09:00',
+      end: '00:00',
+    })
+  })
+
+  it('keeps overnight edges on their side of midnight', () => {
+    expect(resizeRuleWindow({ start: '22:00', end: '06:00' }, 'end', 23 * 60)).toEqual({
+      start: '22:00',
+      end: '21:45',
+    })
+    expect(resizeRuleWindow({ start: '22:00', end: '06:00' }, 'start', 5 * 60)).toEqual({
+      start: '06:15',
+      end: '06:00',
     })
   })
 

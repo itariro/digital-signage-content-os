@@ -27,8 +27,15 @@ export async function POST(request: NextRequest) {
   if (!FRAME_ID.test(frameId)) return NextResponse.json({ error: 'Invalid frame id' }, { status: 400 })
   if (!(await verifyDisplayAccess(request, frameId))) return displayUnauthorized()
 
-  const limit = checkLimit(`canvas-report:${clientKey(request)}`, 60, 60_000)
-  if (!limit.allowed) return NextResponse.json({ error: 'rate limited' }, { status: 429 })
+  // A wall commonly has many screens behind one NAT. Bucket per frame so one
+  // wall's normal 10-second reports cannot exhaust another member's quota,
+  // while a separate aggregate bucket still allows a full 64-screen wall.
+  const caller = clientKey(request)
+  const frameLimit = checkLimit(`canvas-report:${frameId}:${caller}`, 60, 60_000)
+  const aggregateLimit = checkLimit(`canvas-report:all:${caller}`, 64 * 60, 60_000)
+  if (!frameLimit.allowed || !aggregateLimit.allowed) {
+    return NextResponse.json({ error: 'rate limited' }, { status: 429 })
+  }
 
   let body: unknown
   try {
@@ -52,8 +59,10 @@ export async function POST(request: NextRequest) {
   try {
     await recordCanvasReport(entityId, {
       ...report,
-      clockOffsetMs: parsed.data.clockOffsetMs ?? null,
-      clockUncertaintyMs: parsed.data.clockUncertaintyMs ?? null,
+      ...(parsed.data.clockOffsetMs !== undefined ? { clockOffsetMs: parsed.data.clockOffsetMs } : {}),
+      ...(parsed.data.clockUncertaintyMs !== undefined
+        ? { clockUncertaintyMs: parsed.data.clockUncertaintyMs }
+        : {}),
     })
   } catch (error) {
     console.error('[canvas/report] Failed to persist report:', error)

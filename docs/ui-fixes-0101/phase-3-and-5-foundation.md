@@ -872,17 +872,14 @@ pnpm test -- tests/canvas-grid-cells.test.ts
 pnpm exec tsc --noEmit
 ```
 
-## **What is still required before Phase 5 can be called complete**
+## **Phase 5 integration completed**
 
-The geometry patch is not the whole virtual-member feature. These are the remaining integration changes, and I don't want to disguise them as finished:
+The geometry patch is now integrated with the rest of the virtual-member feature:
 
-- Update deployment and release validation in `lib/canvas/service.ts` to distinguish enrolled physical members from verified virtual displays.
-- Persist a durable heartbeat for virtual display URLs; don't use the process-memory reporter as eligibility evidence.
-- Authenticate display reads and writes before allowing virtual frame URLs to expose frame content.
-- Ensure the `/api/canvas/state` endpoint returns only the requesting frame's state.
-- Mark virtual sync quality as **Unverified** until a real report is received.
-- Add a device-version capability check before deploying larger walls to older kiosks.
+- `lib/canvas/service.ts` distinguishes enrolled physical members from document-backed virtual frames. A virtual frame needs an explicit virtual identity and a recent display heartbeat; revoked physical devices are marked revoked and stay ineligible.
+- `lib/display-presence.ts` persists a durable heartbeat for display URLs instead of relying on the process-memory reporter.
+- Display reads and writes authenticate hosted requests with per-frame display credentials or an operator session, and `/api/canvas/state` returns only the caller's canvas members and screen columns.
+- Virtual frames report sync quality as **Unverified** until a real report is received.
+- Extended canvas walls (more than 16 slots, grid columns above 8, or grid cells) require the explicit `canvas-64` kiosk capability before deploy or identify; date-bounded schedules require `schedule-dates`.
 
-The current service explicitly rejects non-enrolled frame IDs, so simply raising the schema limits would not make virtual frames deployable.
-
-**I have provided actual code for the reusable card, workspace, administration hand-off, and the 64-slot/irregular-grid geometry foundation.** The next code deliverable should be the authenticated virtual-display heartbeat and deployment eligibility changes—not another planning summary.
+The reusable card, workspace, administration hand-off, and 64-slot/irregular-grid geometry foundation are implemented alongside these integration changes.

@@ -2,10 +2,10 @@ import { inArray } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import { remoteEntityId } from '@/lib/sync/ids'
-import { compareVersions, hasComparableVersion } from '@/lib/semver'
+import { CAPABILITY_SCHEDULE_DATES, deviceCapabilities } from '@/lib/device-capabilities'
 
-/** Older kiosks ignore rule start/end dates, so the console blocks publishing them there. */
-export const DATE_RULES_MIN_VERSION = '0.13.1'
+/** Kiosks without the explicit capability ignore date bounds; the console blocks publishing them there. */
+export const SCHEDULE_DATES_CAPABILITY = CAPABILITY_SCHEDULE_DATES
 
 type ScheduleWithRules = {
   rules?: Array<{ startDate?: string | null; endDate?: string | null }>
@@ -26,16 +26,22 @@ export async function scheduleVersionError(
   if (!scheduleHasDateRules(schedule)) return null
   const target = frameId?.trim() || 'home'
   const ids = Array.from(new Set([target, remoteEntityId(target)]))
-  const table = getTables().instanceTelemetry
-  const rows = await getDb()
-    .select({ appVersion: table.appVersion })
-    .from(table)
-    .where(inArray(table.instanceId, ids))
-  for (const row of rows) {
-    const version = row.appVersion?.trim()
-    if (version && hasComparableVersion(version) && compareVersions(version, DATE_RULES_MIN_VERSION) < 0) {
-      return `Date-specific schedules need frame v${DATE_RULES_MIN_VERSION} or newer (this frame reports v${version})`
-    }
+  const instances = getTables().instances
+  const enrolled = await getDb()
+    .select({ id: instances.id })
+    .from(instances)
+    .where(inArray(instances.id, ids))
+  // Documents with no enrolled device are virtual frames (or the local kiosk)
+  // and run the current app. Only enrolled physical kiosks need proof.
+  if (enrolled.length === 0) return null
+  const capabilities = await deviceCapabilities(enrolled.map((row) => row.id))
+  for (const row of enrolled) {
+    const info = capabilities.get(row.id)
+    if (info?.capabilities.has(SCHEDULE_DATES_CAPABILITY)) continue
+    const version = info?.appVersion
+    return `Frame ${row.id} does not report the ${SCHEDULE_DATES_CAPABILITY} capability${
+      version ? ` (reports v${version})` : ''
+    }; update the kiosk before using date-specific schedules`
   }
   return null
 }

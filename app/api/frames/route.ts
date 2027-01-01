@@ -5,7 +5,7 @@ import { getDb } from '@/lib/db'
 import { getDatabaseMode } from '@/lib/db/mode'
 import { getTables } from '@/lib/db/tables'
 import { mutateStore, normalize, readStore } from '@/lib/store'
-import type { FrameStore } from '@/lib/types'
+import type { CanvasConfig, FrameStore } from '@/lib/types'
 import { requireHostedOperator } from '@/lib/http-auth'
 import { CANVAS_LIBRARY_ID, isLibraryFrame } from '@/lib/canvas/library'
 import { SYSTEM_CLOCK, syncedCanvasTime } from '@/lib/canvas/clock'
@@ -15,7 +15,17 @@ import { summarizeFrameOutput } from '@/lib/frame-output'
 import { getDecision } from '@/lib/engine/state'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { remoteEntityId } from '@/lib/sync/ids'
-import { displayPathForFrame, displayTokenForFrame } from '@/lib/display-auth'
+import { createDisplaySetupPath, displayTokenForFrame } from '@/lib/display-auth'
+import { resolveStoreTimezone } from '@/lib/schedule'
+import { frameHostTimezone } from '@/lib/zoned-time'
+import {
+  resolveCanvasPreRoll,
+  resolveCanvasTakeover,
+  resolvePendingCanvasDeployment,
+} from '@/lib/canvas/takeover'
+import { resolveGridCells } from '@/lib/canvas/geometry'
+import { clearFrameKind, setFrameKind } from '@/lib/frame-identity'
+import { clearDisplaySession } from '@/lib/display-auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -36,18 +46,15 @@ function singleFrameViolation(): NextResponse | null {
 type WallSummary = { id: string; name: string; state: 'draft' | 'scheduled' | 'live'; row: number; col: number }
 
 function wallPosition(
-  slots: NonNullable<NonNullable<FrameStore['layouts'][number]>['canvas']>['slots'],
+  config: CanvasConfig,
   index: number,
-  arrangement: 'row' | 'column' | 'grid',
-  gridColumns: number | undefined,
 ): { row: number; col: number } {
-  const slot = slots[index]
-  if (slot?.cell) return { row: slot.cell.row + 1, col: slot.cell.col + 1 }
-  const count = slots.length
-  let columns = count
-  if (arrangement === 'column') columns = 1
-  else if (arrangement === 'grid') columns = Math.min(16, Math.max(1, gridColumns ?? Math.ceil(Math.sqrt(count))))
-  return { row: Math.floor(index / Math.max(1, columns)) + 1, col: (index % Math.max(1, columns)) + 1 }
+  if (config.arrangement === 'grid') {
+    const cell = resolveGridCells(config, config.slots.length)[index] ?? { row: 0, col: 0 }
+    return { row: cell.row + 1, col: cell.col + 1 }
+  }
+  if (config.arrangement === 'column') return { row: index + 1, col: 1 }
+  return { row: 1, col: index + 1 }
 }
 
 export async function GET(request?: Request) {
@@ -75,21 +82,47 @@ export async function GET(request?: Request) {
   const enrolledIds = new Set(instanceRows.map((row) => row.id))
   const enrollment = getLocalEnrollmentSummary()
   const hosted = getDatabaseMode() === 'postgres'
+  const hostTimezone = frameHostTimezone(getDatabaseMode()) ?? null
 
+  const canvasLayouts = new Map(
+    (libraryStore?.layouts ?? [])
+      .filter((layout) => layout.kind === 'canvas' && layout.canvas)
+      .map((layout) => [layout.id, layout]),
+  )
   const wallByFrame = new Map<string, WallSummary>()
-  for (const layout of libraryStore?.layouts ?? []) {
-    if (layout.kind !== 'canvas' || !layout.canvas) continue
+  // Deployed snapshots decide the badge first. Draft slots are only a
+  // fallback, so editing a wall cannot move a live or scheduled frame's badge.
+  for (const row of canvasRows) {
+    const state = row.data
+    if (!state) continue
+    const live = resolveCanvasTakeover(state, canvasNowMs)?.deployment ?? null
+    const scheduled = live
+      ? null
+      : resolveCanvasPreRoll(state, canvasNowMs)?.deployment ??
+        resolvePendingCanvasDeployment(state, canvasNowMs)
+    const deployment = live ?? scheduled
+    if (!deployment) continue
+    const slots = deployment.config.slots
+    const slotIndex = slots.findIndex((slot) => slot.id === deployment.slotId)
+    if (slotIndex < 0) continue
+    const pos = wallPosition(deployment.config, slotIndex)
+    wallByFrame.set(row.instanceId, {
+      id: deployment.canvasId,
+      name: deployment.name,
+      state: live ? 'live' : 'scheduled',
+      row: pos.row,
+      col: pos.col,
+    })
+  }
+  for (const layout of canvasLayouts.values()) {
+    if (!layout.canvas) continue
     layout.canvas.slots.forEach((slot, index) => {
       if (!slot.frameId || wallByFrame.has(slot.frameId)) return
-      const owner = canvasById.get(slot.frameId)
-      const deployment = owner?.data.pending ?? owner?.data.active
-      const live = Boolean(owner?.data.active && (!owner.data.active.releaseAt || owner.data.active.releaseAt > now.getTime()))
-      const scheduled = Boolean(owner?.data.pending && deployment?.canvasId === layout.id)
-      const pos = wallPosition(layout.canvas!.slots, index, layout.canvas!.arrangement, layout.canvas!.gridColumns)
+      const pos = wallPosition(layout.canvas!, index)
       wallByFrame.set(slot.frameId, {
         id: layout.id,
         name: layout.name,
-        state: scheduled ? 'scheduled' : live ? 'live' : 'draft',
+        state: 'draft',
         row: pos.row,
         col: pos.col,
       })
@@ -122,6 +155,7 @@ export async function GET(request?: Request) {
         ? 'physical'
         : 'virtual'
     const token = hosted ? await displayTokenForFrame(document.identifier) : null
+    const displayUrl = hosted ? await createDisplaySetupPath(document.identifier) : null
     return {
       id: document.identifier,
       name: document.name,
@@ -131,6 +165,8 @@ export async function GET(request?: Request) {
       layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
       albums: (normalized.albums ?? []).map((album) => ({ id: album.id, name: album.name, theme: album.theme })),
       schedule: normalized.schedule,
+      timezone: resolveStoreTimezone(normalized, hostTimezone),
+      hostTimezone,
       wall: wallByFrame.get(document.identifier) ?? null,
       resolutionWidth: document.resolutionWidth,
       resolutionHeight: document.resolutionHeight,
@@ -138,7 +174,7 @@ export async function GET(request?: Request) {
       screenHeightMm: document.screenHeightMm,
       updatedAt: document.updatedAt,
       output,
-      ...(token ? { displayKey: token, displayUrl: displayPathForFrame(document.identifier, token) } : {}),
+      ...(token && displayUrl ? { displayKey: token, displayUrl } : {}),
       ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
   })))
@@ -173,6 +209,7 @@ export async function POST(request: Request) {
     createdAt: now, updatedAt: now, resolutionWidth: Number(body.resolutionWidth) || 1920, resolutionHeight: Number(body.resolutionHeight) || 1080,
     screenWidthMm: Number(body.screenWidthMm) || null, screenHeightMm: Number(body.screenHeightMm) || null,
   })
+  await setFrameKind(identifier, 'virtual')
   return NextResponse.json({ ok: true, id: identifier }, { status: 201 })
 }
 
@@ -234,5 +271,7 @@ export async function DELETE(request: Request) {
   const frameDocuments = getTables().frameDocuments
   const result = await getDb().delete(frameDocuments).where(eq(frameDocuments.identifier, id))
   const r = result as unknown as { changes?: number; rowCount?: number }
+  await clearFrameKind(id)
+  await clearDisplaySession(id)
   return NextResponse.json({ ok: true, deleted: r.changes ?? r.rowCount ?? 0 })
 }

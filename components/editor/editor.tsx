@@ -8,7 +8,7 @@ import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, Fr
 import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
 import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
-import { clockParts, resolveDisplay, resolveStoreTimezone } from '@/lib/schedule'
+import { clockParts, resolveDisplay } from '@/lib/schedule'
 import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
 import { resolveCanvasPreRoll, resolvePendingCanvasDeployment } from '@/lib/canvas/takeover'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
@@ -106,11 +106,16 @@ export function Editor({
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
   const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
-    singleFrame ? '/api/frames' : null,
+    '/api/frames',
     fetchFrames,
-    { refreshInterval: 10_000, revalidateOnFocus: false },
+    {
+      refreshInterval: singleFrame ? 10_000 : 30_000,
+      revalidateOnFocus: singleFrame,
+    },
   )
-  const localDirectoryFrame = directoryFrames?.find((entry) => entry.id === 'home') ?? directoryFrames?.[0] ?? null
+  const localDirectoryFrame = singleFrame
+    ? directoryFrames?.find((entry) => entry.id === 'home') ?? directoryFrames?.[0] ?? null
+    : directoryFrames?.find((entry) => entry.id === viewFrameId) ?? null
   const localEnrollment = localDirectoryFrame?.enrollment ?? null
   const localOutput = localDirectoryFrame?.output ?? null
   const [showLocalEditor, setShowLocalEditor] = useState(false)
@@ -261,11 +266,10 @@ export function Editor({
   }
 
   async function saveSchedule(schedule: FrameSchedule) {
-    try {
-      await call('/api/schedule', 'PUT', schedule)
-    } catch (e) {
-      toast.error(errorMessage(e))
-    }
+    // Let the schedule panel surface failures and roll back its draft. It
+    // treats a resolved promise as a confirmed save.
+    await call('/api/schedule', 'PUT', schedule)
+    await refreshDirectory().catch(() => {})
   }
 
   async function saveExperiences(experiences: Experiences) {
@@ -573,6 +577,7 @@ export function Editor({
         <NotificationProvider notifications={store.notifications}>
           <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
             <ConsoleFrameWorkspace
+              initialPanel={initialPanel}
               onEditFrame={(id, panel) => openConsoleFrame(id, panel)}
               onOpenArranger={(id) => id && openConsoleFrame(id, 'canvas')}
             />
@@ -745,7 +750,7 @@ export function Editor({
                 )}
                 {activeDrawer === 'albums' && <AlbumsPanel albums={liveAlbums} openId={openAlbumId} layoutAlbumId={state.settings.albumId} onOpen={setOpenAlbumId} onCreate={createAlbum} onUpdate={updateAlbum} onDelete={deleteAlbum} onUseOnLayout={attachAlbum} />}
                 {activeDrawer === 'fonts' && <FontsPanel customFonts={store.customFonts} onAdd={addFont} onRemove={removeFont} />}
-                {activeDrawer === 'schedule' && <SchedulePanel schedule={store.schedule} layouts={liveLayouts} activeId={store.activeId} now={now} onSave={saveSchedule} timezone={resolveStoreTimezone(store, typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC')} experiences={store.experiences} frameId={frameId} frameName={localDirectoryFrame?.name} layoutName={store.layouts.find((layout) => layout.id === store.activeId)?.name} output={effectiveOutput} onOpenExperiences={() => showDrawer('experiences')} />}
+                {activeDrawer === 'schedule' && <SchedulePanel schedule={store.schedule} layouts={liveLayouts} activeId={store.activeId} now={now} onSave={saveSchedule} timezone={localDirectoryFrame?.hostTimezone ?? (singleFrame ? localCanvas.snapshot?.timezone : undefined)} experiences={store.experiences} frameId={viewFrameId} frameName={localDirectoryFrame?.name} layoutName={store.layouts.find((layout) => layout.id === store.activeId)?.name} frames={directoryFrames ?? []} output={effectiveOutput ?? localDirectoryFrame?.output ?? null} onOpenExperiences={() => showDrawer('experiences')} />}
                 {activeDrawer === 'experiences' && <ExperiencesPanel experiences={store.experiences} layouts={liveLayouts} onSave={saveExperiences} />}
                 {activeDrawer === 'notifications' && <NotificationsPanel />}
                 {activeDrawer === 'properties' && (

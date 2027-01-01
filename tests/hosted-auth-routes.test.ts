@@ -168,8 +168,47 @@ describe('hosted frame directory and display reads', () => {
     expect(frameA.type).toBe('physical')
     expect(frameB.type).toBe('virtual')
     expect(frameA.displayKey).toEqual(expect.any(String))
-    expect(frameA.displayUrl).toContain('/frame/frame-a?key=')
-    expect(frameB.displayUrl).toContain('/frame/frame-b?key=')
+    expect(frameA.displayUrl).toContain('/frame/frame-a?setup=')
+    expect(frameA.displayUrl).not.toContain('key=')
+    expect(frameB.displayUrl).toContain('/frame/frame-b?setup=')
+    expect(frameA.timezone).toBe('UTC')
+    expect(frameA.hostTimezone).toBeNull()
+  })
+
+  it('lets a session issued from the home display link poll after a later update', async () => {
+    await seedFrame('home')
+    modeState.value = 'postgres'
+    const {
+      consumeDisplaySetupToken,
+      createDisplaySetupPath,
+      displaySessionCookieName,
+      issueDisplaySession,
+    } = await import('@/lib/display-auth')
+    const path = await createDisplaySetupPath('home')
+    const setup = new URL(path, 'http://localhost').searchParams.get('setup') ?? ''
+    expect(await consumeDisplaySetupToken('home', setup)).toBe(true)
+    const session = await issueDisplaySession('home')
+    const cookie = `${displaySessionCookieName('home')}=${session.token}`
+    const { GET } = await import('@/app/api/display/state/route')
+    const first = await GET(req('http://localhost/api/display/state?frame=home', { headers: { Cookie: cookie } }))
+    expect(first.status).toBe(200)
+    const { PUT } = await import('@/app/api/schedule/route')
+    const updated = await PUT(
+      new NextRequest('http://localhost/api/schedule?frame=home', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'x-admin-token': 'hosted-admin' },
+        body: JSON.stringify({
+          enabled: true,
+          timezone: 'UTC',
+          rules: [],
+          night: { enabled: false, start: '22:00', end: '06:00', brightness: 50, warmth: 0, hideSeconds: false },
+        }),
+      }),
+    )
+    expect(updated.status).toBe(200)
+    const second = await GET(req('http://localhost/api/display/state?frame=home', { headers: { Cookie: cookie } }))
+    expect(second.status).toBe(200)
+    expect((await second.json()).store.schedule.enabled).toBe(true)
   })
 
   it('scopes canvas state to the caller canvas members and selected columns', async () => {
@@ -212,9 +251,12 @@ describe('hosted frame directory and display reads', () => {
 
     const unauthorized = await GET(req('http://localhost/api/canvas/state?frame=frame-a'))
     expect(unauthorized.status).toBe(401)
+    expect(
+      (await GET(req(`http://localhost/api/canvas/state?frame=frame-a&key=${encodeURIComponent(token)}`))).status,
+    ).toBe(401)
 
     const response = await GET(
-      req(`http://localhost/api/canvas/state?frame=frame-a&key=${encodeURIComponent(token)}`),
+      req('http://localhost/api/canvas/state?frame=frame-a', { headers: { 'x-display-token': token } }),
     )
     expect(response.status).toBe(200)
     const body = await response.json()
@@ -243,7 +285,7 @@ describe('hosted frame directory and display reads', () => {
 
     const token = await displayTokenForFrame('frame-c')
     const displayResponse = await GET(
-      req(`http://localhost/api/canvas/state?frame=frame-c&key=${encodeURIComponent(token)}`),
+      req('http://localhost/api/canvas/state?frame=frame-c', { headers: { 'x-display-token': token } }),
     )
     expect(displayResponse.status).toBe(200)
     expect((await getDisplayPresence('frame-c'))?.frameId).toBe('frame-c')
@@ -252,7 +294,7 @@ describe('hosted frame directory and display reads', () => {
   it('rejects display reads without credentials and accepts the signed display URL key', async () => {
     await seedFrame('frame-a')
     modeState.value = 'postgres'
-    const { displayTokenForFrame, displayPathForFrame } = await import('@/lib/display-auth')
+    const { displayTokenForFrame } = await import('@/lib/display-auth')
     const storeRoute = await import('@/app/api/store/route')
     const displayRoute = await import('@/app/api/display/state/route')
     const token = await displayTokenForFrame('frame-a')
@@ -263,11 +305,10 @@ describe('hosted frame directory and display reads', () => {
     expect(
       (
         await displayRoute.GET(
-          req(`http://localhost/api/display/state?frame=frame-a&key=${encodeURIComponent(token)}`),
+          req('http://localhost/api/display/state?frame=frame-a', { headers: { 'x-display-token': token } }),
         )
       ).status,
     ).toBe(200)
-    expect(displayPathForFrame('frame-a', token)).toBe(`/frame/frame-a?key=${encodeURIComponent(token)}`)
   })
 
   it('increments the frame document revision on PATCH', async () => {

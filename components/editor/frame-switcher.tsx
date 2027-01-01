@@ -42,6 +42,8 @@ export type Frame = {
   layouts: { id: string; name: string }[]
   albums?: { id: string; name: string; theme?: string }[]
   schedule?: FrameSchedule
+  timezone?: string
+  hostTimezone?: string | null
   wall?: FrameWall | null
   resolutionWidth: number
   resolutionHeight: number

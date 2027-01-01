@@ -67,14 +67,11 @@ type CanvasSnapshot = {
 export function FrameDisplay({
   initialStore,
   frameId = 'home',
-  displayKey,
 }: {
   initialStore: FrameStore
   frameId?: string
-  displayKey?: string | null
 }) {
-  const keyQuery = displayKey ? `&key=${encodeURIComponent(displayKey)}` : ''
-  const { data } = useSWR<FrameStore>(`/api/store?frame=${encodeURIComponent(frameId)}${keyQuery}`, fetcher, {
+  const { data } = useSWR<FrameStore>(`/api/store?frame=${encodeURIComponent(frameId)}`, fetcher, {
     fallbackData: initialStore,
     refreshInterval: 3_000,
     dedupingInterval: 1_000,
@@ -82,12 +79,12 @@ export function FrameDisplay({
     refreshWhenHidden: false,
   })
   const store = data ?? initialStore
-  const { data: decisionData } = useSWR<{ decision?: { layoutId?: string | null } }>(`/api/display/state?frame=${encodeURIComponent(frameId)}${keyQuery}`, fetcher, {
+  const { data: decisionData } = useSWR<{ decision?: { layoutId?: string | null } }>(`/api/display/state?frame=${encodeURIComponent(frameId)}`, fetcher, {
     refreshInterval: 3_000,
     dedupingInterval: 1_000,
     revalidateOnFocus: false,
   })
-  const { data: canvasData } = useSWR<CanvasSnapshot>(`/api/canvas/state?frame=${encodeURIComponent(frameId)}${keyQuery}`, canvasFetcher, {
+  const { data: canvasData } = useSWR<CanvasSnapshot>(`/api/canvas/state?frame=${encodeURIComponent(frameId)}`, canvasFetcher, {
     refreshInterval: 5_000,
     dedupingInterval: 1_000,
     revalidateOnFocus: false,
@@ -146,7 +143,7 @@ export function FrameDisplay({
     const id = window.setInterval(() => {
       const now = Date.now()
       reportWindow.current = { at: now }
-      void fetch(`/api/canvas/report?frame=${encodeURIComponent(frameId)}${keyQuery}`, {
+      void fetch(`/api/canvas/report?frame=${encodeURIComponent(frameId)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -159,7 +156,7 @@ export function FrameDisplay({
       }).catch(() => {})
     }, 10_000)
     return () => window.clearInterval(id)
-  }, [hasCanvas, revision, frameId, keyQuery])
+  }, [hasCanvas, revision, frameId])
 
   const canvasNight = canvasModel?.takeover?.deployment.config.nightMode === 'inherit'
     ? (night ? store.schedule.night : null)

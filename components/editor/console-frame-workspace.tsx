@@ -19,6 +19,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fetchFrames, type Frame } from './frame-switcher'
@@ -27,13 +28,13 @@ import { FrameAdminPanel } from './frame-admin-panel'
 import { SchedulePanel } from './schedule-panel'
 import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
-import { resolveStoreTimezone } from '@/lib/schedule'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
 
 export type ConsoleFrameWorkspaceProps = {
+  initialPanel?: 'frames' | null
   onEditFrame?: (id: string, panel?: ConsoleWorkspacePanel) => void
   onOpenArranger?: (frameId?: string) => void
 }
@@ -116,7 +117,11 @@ function wallTag(frame: Frame) {
   return `${frame.wall.name} · R${frame.wall.row} C${frame.wall.col}`
 }
 
-export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFrameWorkspaceProps) {
+export function ConsoleFrameWorkspace({
+  initialPanel = null,
+  onEditFrame,
+  onOpenArranger,
+}: ConsoleFrameWorkspaceProps) {
   const { data, error, isLoading, mutate } = useSWR<Frame[]>('/api/frames', fetchFrames, {
     revalidateOnFocus: true,
     refreshInterval: 30_000,
@@ -129,7 +134,8 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
   const [size, setSize] = useState<FrameCardSize>('M')
   const [filter, setFilter] = useState<Filter>('all')
   const [tab, setTab] = useState<WorkspaceTab>('layout')
-  const [adminId, setAdminId] = useState<string | null>(null)
+  const [adminOpen, setAdminOpen] = useState(initialPanel === 'frames')
+  const [adminSelectedId, setAdminSelectedId] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
@@ -248,35 +254,111 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
     }
   }
 
+  function openAdministration(frameId?: string | null) {
+    // Administration only knows enrolled devices. Passing a virtual frame id
+    // would make the fleet dashboard silently switch to a different device.
+    const target = frameId ? frames.find((frame) => frame.id === frameId) ?? null : null
+    setAdminSelectedId(target && frameType(target) === 'physical' ? target.id : null)
+    setAdminOpen(true)
+  }
+
+  const adminButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className="min-h-8 gap-1.5 text-xs"
+      onClick={() => openAdministration(null)}
+    >
+      <Settings2 className="size-3.5" aria-hidden />
+      Frame administration
+    </Button>
+  )
+
+  const adminDialog = (
+    <Dialog
+      open={adminOpen}
+      onOpenChange={(open) => {
+        setAdminOpen(open)
+        if (!open) setAdminSelectedId(null)
+      }}
+    >
+      <DialogContent
+        showCloseButton={false}
+        className="flex h-[min(900px,calc(100dvh-2rem))] w-full max-w-6xl grid-rows-none flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+      >
+        <DialogHeader className="flex shrink-0 flex-row items-center justify-between gap-2 border-b border-border p-3">
+          <div className="min-w-0">
+            <DialogTitle className="text-sm font-semibold">Frame administration</DialogTitle>
+            <DialogDescription className="truncate font-mono text-xs text-muted-foreground">
+              {adminSelectedId ?? 'Enrolled devices and enrollment'}
+            </DialogDescription>
+          </div>
+          <DialogClose
+            render={
+              <Button type="button" variant="outline" />
+            }
+          >
+            Back to workspace
+          </DialogClose>
+        </DialogHeader>
+        <div className="min-h-0 flex-1">
+          <FrameAdminPanel initialSelectedId={adminSelectedId} />
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+
   if (isLoading && !data) {
     return (
-      <div className="flex h-full min-h-0 flex-col gap-3 p-4" role="status" aria-label="Loading frames">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {[0, 1, 2, 3, 4, 5].map((index) => (
-            <Skeleton key={index} className="h-36 rounded-lg bg-muted" />
-          ))}
+      <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <h2 className="text-base font-semibold">Frame workspace</h2>
+          {adminButton}
+        </header>
+        <div className="flex flex-1 flex-col gap-3 p-4" role="status" aria-label="Loading frames">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {[0, 1, 2, 3, 4, 5].map((index) => (
+              <Skeleton key={index} className="h-36 rounded-lg bg-muted" />
+            ))}
+          </div>
         </div>
+        {adminDialog}
       </div>
     )
   }
 
   if (error && !data) {
     return (
-      <div className="flex min-h-64 flex-col items-center justify-center gap-3 p-6 text-center">
-        <p className="text-sm text-muted-foreground">Could not load the frame directory.</p>
-        <Button variant="outline" className="min-h-10" onClick={() => void mutate()}>
-          <RefreshCw className="mr-2 size-4" aria-hidden />
-          Retry
-        </Button>
+      <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <h2 className="text-base font-semibold">Frame workspace</h2>
+          {adminButton}
+        </header>
+        <div className="flex flex-1 min-h-64 flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-sm text-muted-foreground">Could not load the frame directory.</p>
+          <Button variant="outline" className="min-h-10" onClick={() => void mutate()}>
+            <RefreshCw className="mr-2 size-4" aria-hidden />
+            Retry
+          </Button>
+        </div>
+        {adminDialog}
       </div>
     )
   }
 
   if (frames.length === 0) {
     return (
-      <div className="flex min-h-64 flex-col items-center justify-center gap-2 p-6 text-center">
-        <p className="text-sm font-semibold text-foreground">No frames found</p>
-        <p className="text-xs text-muted-foreground">Create or enrol a frame to get started.</p>
+      <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <h2 className="text-base font-semibold">Frame workspace</h2>
+          {adminButton}
+        </header>
+        <div className="flex flex-1 min-h-64 flex-col items-center justify-center gap-2 p-6 text-center">
+          <p className="text-sm font-semibold text-foreground">No frames found</p>
+          <p className="text-xs text-muted-foreground">Use Frame administration to issue an enrollment code.</p>
+        </div>
+        {adminDialog}
       </div>
     )
   }
@@ -291,20 +373,23 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
               {frames.length} frames · {visibleFrames.length} shown
             </p>
           </div>
-          <div className="flex items-center gap-1" role="group" aria-label="Card size">
-            {(['S', 'M', 'L'] as const).map((value) => (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={size === value ? 'default' : 'outline'}
-                aria-pressed={size === value}
-                className="min-h-8"
-                onClick={() => setSize(value)}
-              >
-                {value}
-              </Button>
-            ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {adminButton}
+            <div className="flex items-center gap-1" role="group" aria-label="Card size">
+              {(['S', 'M', 'L'] as const).map((value) => (
+                <Button
+                  key={value}
+                  type="button"
+                  size="sm"
+                  variant={size === value ? 'default' : 'outline'}
+                  aria-pressed={size === value}
+                  className="min-h-8"
+                  onClick={() => setSize(value)}
+                >
+                  {value}
+                </Button>
+              ))}
+            </div>
           </div>
         </header>
 
@@ -590,10 +675,7 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
                       layouts={selectedStore.layouts}
                       activeId={selectedStore.activeId}
                       now={now}
-                      timezone={resolveStoreTimezone(
-                        selectedStore,
-                        typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC',
-                      )}
+                      timezone={selected.hostTimezone ?? undefined}
                       experiences={selectedStore.experiences}
                       frameId={selected.id}
                       frameName={selected.name}
@@ -678,7 +760,7 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
                       type="button"
                       variant="outline"
                       className="min-h-10 text-xs"
-                      onClick={() => setAdminId(selected.id)}
+                      onClick={() => openAdministration(selected.id)}
                     >
                       <Settings2 className="mr-1.5 size-3.5" aria-hidden />
                       Frame administration
@@ -700,29 +782,7 @@ export function ConsoleFrameWorkspace({ onEditFrame, onOpenArranger }: ConsoleFr
         )}
       </aside>
 
-      {adminId && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-6">
-          <section
-            role="dialog"
-            aria-modal="true"
-            aria-label="Frame administration details"
-            className="flex h-full max-h-[900px] w-full max-w-6xl flex-col overflow-hidden rounded-lg border border-border bg-background"
-          >
-            <header className="flex items-center justify-between border-b border-border p-3">
-              <div className="min-w-0">
-                <h3 className="text-sm font-semibold">Frame administration</h3>
-                <p className="truncate font-mono text-xs text-muted-foreground">{adminId}</p>
-              </div>
-              <Button type="button" variant="outline" onClick={() => setAdminId(null)}>
-                Back to workspace
-              </Button>
-            </header>
-            <div className="min-h-0 flex-1">
-              <FrameAdminPanel initialSelectedId={adminId} />
-            </div>
-          </section>
-        </div>
-      )}
+      {adminDialog}
     </div>
   )
 }

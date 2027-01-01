@@ -177,6 +177,7 @@ export function rulePiecesForWeekday(
   const previousWeekday = (weekday + 6) % 7
   if (
     start > end &&
+    end > 0 &&
     rule.days.includes(previousWeekday) &&
     (!tailDate || isoInRange(tailDate, rule))
   ) {
@@ -215,19 +216,33 @@ export function winningRuleAt(
   )
 }
 
-export type NextRuleChange = { ruleId: string; minutes: number }
+export type NextRuleChange = { ruleId: string | null; minutes: number }
 
-/** The next rule window that starts later today and actually wins first-match, used for the "Next" label. */
+/**
+ * The next boundary later today where the winning rule changes. Both rule
+ * starts and ends are candidates, so a higher-priority rule ending at 10:00
+ * reports the lower-priority rule that takes over at 10:00.
+ */
 export function nextRuleChangeToday(rules: ScheduleRule[], now: ClockParts): NextRuleChange | null {
-  let next: NextRuleChange | null = null
+  const previousDay = (now.day + 6) % 7
+  const boundaries = new Set<number>()
   for (const rule of rules) {
-    if (!rule.days.includes(now.day)) continue
     const start = toMinutes(rule.start)
-    if (start <= now.minutes) continue
-    if (winningRuleAt(rules, now.day, start, now.date)?.id !== rule.id) continue
-    if (!next || start < next.minutes) next = { ruleId: rule.id, minutes: start }
+    const end = toMinutes(rule.end)
+    if (rule.days.includes(now.day) && start > now.minutes) boundaries.add(start)
+    if (rule.days.includes(now.day) && end > now.minutes) boundaries.add(end)
+    if (start > end && rule.days.includes(previousDay) && end > now.minutes) boundaries.add(end)
   }
-  return next
+  const sorted = Array.from(boundaries).sort((a, b) => a - b)
+  let current = winningRuleAt(rules, now.day, now.minutes, now.date)
+  for (const minute of sorted) {
+    const winner = winningRuleAt(rules, now.day, minute, now.date)
+    if ((winner?.id ?? null) !== (current?.id ?? null)) {
+      return { ruleId: winner?.id ?? null, minutes: minute }
+    }
+    current = winner
+  }
+  return null
 }
 
 export function ruleDurationMinutes(rule: Pick<ScheduleRule, 'start' | 'end'>): number {
@@ -260,14 +275,33 @@ export function resizeRuleWindow(
   edge: 'start' | 'end',
   minutes: number,
 ): { start: string; end: string } {
+  const start = toMinutes(rule.start)
+  const end = toMinutes(rule.end)
+  if (start === end) return { start: rule.start, end: rule.end }
+  const overnight = start > end
   const snapped = snapMinutes(minutes)
-  const nextTime = ruleTimeFromMinutes(snapped)
+  let nextStart = start
+  let nextEnd = end
   if (edge === 'start') {
-    if (nextTime === rule.end) return { start: rule.start, end: rule.end }
-    return { start: nextTime, end: rule.end }
+    if (overnight) {
+      // Keep the window overnight: the head must stay at least 15 minutes
+      // after the tail edge, otherwise the handle would cross into a day slot.
+      nextStart = Math.max(snapped, Math.min(MINUTES_PER_DAY - 15, end + SCHEDULE_SNAP_MINUTES))
+      if (nextStart >= MINUTES_PER_DAY) return { start: rule.start, end: rule.end }
+    } else {
+      nextStart = Math.max(0, Math.min(snapped, end - SCHEDULE_SNAP_MINUTES))
+    }
+  } else if (overnight) {
+    // Keep the tail before the start edge so it cannot become a day window.
+    nextEnd = Math.min(snapped, Math.max(SCHEDULE_SNAP_MINUTES, start - SCHEDULE_SNAP_MINUTES))
+  } else {
+    nextEnd = Math.min(MINUTES_PER_DAY, Math.max(snapped, start + SCHEDULE_SNAP_MINUTES))
   }
-  if (nextTime === rule.start) return { start: rule.start, end: rule.end }
-  return { start: rule.start, end: nextTime }
+  if (nextStart === start && nextEnd === end) return { start: rule.start, end: rule.end }
+  const startTime = ruleTimeFromMinutes(nextStart)
+  const endTime = ruleTimeFromMinutes(nextEnd)
+  if (startTime === endTime) return { start: rule.start, end: rule.end }
+  return { start: startTime, end: endTime }
 }
 
 /**
