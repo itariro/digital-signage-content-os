@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import useSWR from 'swr'
+import useSWR, { mutate as mutateCache } from 'swr'
 import {
   ArrowLeft,
   Check,
@@ -29,6 +29,7 @@ import { SchedulePanel } from './schedule-panel'
 import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
+import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
 import { cn } from '@/lib/utils'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
@@ -88,27 +89,61 @@ function readScroll(): number {
   }
 }
 
-function CopyButton({ value }: { value: string }) {
+function CopyButton({ frameId }: { frameId: string }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [manualUrl, setManualUrl] = useState('')
+  const activeFrameRef = useRef(frameId)
+  useEffect(() => {
+    activeFrameRef.current = frameId
+    setCopied(false)
+    setFailed(false)
+    setManualUrl('')
+  }, [frameId])
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="min-h-10 gap-1.5 text-xs"
-      onClick={async () => {
-        try {
-          await navigator.clipboard.writeText(value)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1500)
-        } catch {
-          // Clipboard may be blocked; the URL is visible for manual copy.
-        }
-      }}
-    >
-      {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-      {copied ? 'Copied' : 'Copy URL'}
-    </Button>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-10 gap-1.5 text-xs"
+        onClick={async () => {
+          setFailed(false)
+          setManualUrl('')
+          const urlPromise = fetchFreshDisplayLink(frameId).then((fresh) =>
+            new URL(fresh, window.location.origin).toString(),
+          )
+          try {
+            if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
+              const blobPromise = urlPromise.then((value) => new Blob([value], { type: 'text/plain' }))
+              await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })])
+            } else {
+              await navigator.clipboard.writeText(await urlPromise)
+            }
+            if (activeFrameRef.current !== frameId) return
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 1500)
+          } catch {
+            if (activeFrameRef.current !== frameId) return
+            setFailed(true)
+            setManualUrl(await urlPromise.catch(() => ''))
+          }
+        }}
+      >
+        {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+        {copied ? 'Copied' : failed ? 'Copy failed' : 'Copy URL'}
+      </Button>
+      {failed && manualUrl && (
+        <Input
+          readOnly
+          autoFocus
+          aria-label="Display link"
+          value={manualUrl}
+          onFocus={(event) => event.currentTarget.select()}
+          className="h-8 font-mono text-[10px]"
+        />
+      )}
+    </div>
   )
 }
 
@@ -207,7 +242,6 @@ export function ConsoleFrameWorkspace({
   const {
     data: selectedStore,
     error: storeError,
-    mutate: mutateStore,
   } = useSWR<FrameStore>(scheduleStoreKey, fetchStore, { revalidateOnFocus: false })
 
   async function assignLayout(layoutId: string) {
@@ -232,7 +266,9 @@ export function ConsoleFrameWorkspace({
 
   async function saveSchedule(next: FrameSchedule) {
     if (!selected) return
-    const response = await fetch(`/api/schedule?frame=${encodeURIComponent(selected.id)}`, {
+    const targetId = selected.id
+    const targetStoreKey = `/api/store?frame=${encodeURIComponent(targetId)}`
+    const response = await fetch(`/api/schedule?frame=${encodeURIComponent(targetId)}`, {
       method: 'PUT',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -243,7 +279,7 @@ export function ConsoleFrameWorkspace({
       throw new Error((json as { error?: string }).error ?? `Could not save schedule (HTTP ${response.status})`)
     }
     const json = (await response.json().catch(() => ({}))) as { store?: FrameStore }
-    if (json.store) await mutateStore(json.store, { revalidate: false })
+    if (json.store) await mutateCache(targetStoreKey, json.store, { revalidate: false })
     await mutate()
   }
 
@@ -720,11 +756,16 @@ export function ConsoleFrameWorkspace({
                   <div className="flex flex-col gap-2">
                     <p className="text-muted-foreground">Display URL</p>
                     <code className="break-all rounded-md border border-border bg-background/60 px-2.5 py-2 font-mono text-[11px] text-foreground">
-                      {selected.displayUrl ?? `/frame/${encodeURIComponent(selected.id)}`}
+                      {`/frame/${encodeURIComponent(selected.id)}`}
                     </code>
+                    <p className="text-[11px] text-muted-foreground">
+                      {selected.hosted
+                        ? 'Opening or copying requests a fresh authorized setup link.'
+                        : 'Open the display on this device or copy the URL.'}
+                    </p>
                     <div className="flex flex-wrap gap-2">
                       <a
-                        href={selected.displayUrl ?? `/frame/${encodeURIComponent(selected.id)}`}
+                        href={displayLinkEndpoint(selected.id, { redirect: true })}
                         target="_blank"
                         rel="noreferrer"
                         className={buttonVariants({ variant: 'outline', size: 'sm', className: 'min-h-10 gap-1.5 text-xs' })}
@@ -732,15 +773,7 @@ export function ConsoleFrameWorkspace({
                         <ExternalLink className="size-3.5" aria-hidden />
                         Open display
                       </a>
-                      {typeof window !== 'undefined' && (
-                        <CopyButton
-                          value={
-                            selected.displayUrl
-                              ? new URL(selected.displayUrl, window.location.origin).toString()
-                              : `${window.location.origin}/frame/${encodeURIComponent(selected.id)}`
-                          }
-                        />
-                      )}
+                      {typeof window !== 'undefined' && <CopyButton key={selected.id} frameId={selected.id} />}
                     </div>
                   </div>
 

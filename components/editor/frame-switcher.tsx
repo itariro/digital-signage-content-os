@@ -21,6 +21,7 @@ import {
 import { Separator } from '@/components/ui/separator'
 import type { FrameOutputSummary, LocalFrameEnrollmentSummary } from '@/lib/frame-output'
 import type { FrameSchedule } from '@/lib/types'
+import { displayLinkEndpoint } from '@/lib/display-link'
 import { directoryOutputLine, enrollmentSummaryLine } from './frame-output-format'
 
 export type FrameType = 'physical' | 'virtual' | 'pending' | 'local'
@@ -37,6 +38,7 @@ export type Frame = {
   id: string
   name: string
   type?: FrameType
+  hosted?: boolean
   layoutId: string | null
   layoutName: string | null
   layouts: { id: string; name: string }[]
@@ -51,7 +53,6 @@ export type Frame = {
   screenHeightMm: number | null
   updatedAt?: string | Date
   displayKey?: string
-  displayUrl?: string
   output?: FrameOutputSummary
   enrollment?: LocalFrameEnrollmentSummary
 }
@@ -270,7 +271,7 @@ export function FrameSwitcher({
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <a
-                      href={frame.displayUrl ?? `/frame/${encodeURIComponent(frame.id)}`}
+                      href={displayLinkEndpoint(frame.id, { redirect: true })}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${frame.name}`}

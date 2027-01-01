@@ -14,6 +14,7 @@ import { getDb } from './db'
 import { getDatabaseMode } from './db/mode'
 import { getTables } from './db/tables'
 import { remoteEntityId } from './sync/ids'
+import { setFrameKind } from './frame-identity'
 // Call-time table access: no mode freeze at import time.
 function frameDocumentsTable() { return getTables().frameDocuments }
 import { createTtlCache } from './ttl-cache'
@@ -344,6 +345,8 @@ export async function readStore(frameId = DEFAULT_FRAME_ID): Promise<FrameStore 
       resolutionHeight: 1080,
     })
     .onConflictDoNothing({ target: frameDocuments.identifier })
+
+  await setFrameKind(frameId, 'virtual')
 
   const [created] = await db.select().from(frameDocuments).where(eq(frameDocuments.identifier, frameId)).limit(1)
   const resolved = created ? normalize(created.data as FrameStore) : store

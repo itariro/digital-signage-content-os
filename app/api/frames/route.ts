@@ -15,7 +15,7 @@ import { summarizeFrameOutput } from '@/lib/frame-output'
 import { getDecision } from '@/lib/engine/state'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { remoteEntityId } from '@/lib/sync/ids'
-import { createDisplaySetupPath, displayTokenForFrame } from '@/lib/display-auth'
+import { displayTokenForFrame } from '@/lib/display-auth'
 import { resolveStoreTimezone } from '@/lib/schedule'
 import { frameHostTimezone } from '@/lib/zoned-time'
 import {
@@ -155,11 +155,11 @@ export async function GET(request?: Request) {
         ? 'physical'
         : 'virtual'
     const token = hosted ? await displayTokenForFrame(document.identifier) : null
-    const displayUrl = hosted ? await createDisplaySetupPath(document.identifier) : null
     return {
       id: document.identifier,
       name: document.name,
       type,
+      hosted,
       layoutId: fallbackLayout?.id ?? null,
       layoutName: fallbackLayout?.name ?? null,
       layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
@@ -174,7 +174,7 @@ export async function GET(request?: Request) {
       screenHeightMm: document.screenHeightMm,
       updatedAt: document.updatedAt,
       output,
-      ...(token && displayUrl ? { displayKey: token, displayUrl } : {}),
+      ...(token ? { displayKey: token } : {}),
       ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
   })))
