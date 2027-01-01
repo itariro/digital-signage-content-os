@@ -92,28 +92,49 @@ function readScroll(): number {
 function CopyButton({ frameId }: { frameId: string }) {
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [manualUrl, setManualUrl] = useState('')
   return (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      className="min-h-10 gap-1.5 text-xs"
-      onClick={async () => {
-        setFailed(false)
-        try {
-          const fresh = await fetchFreshDisplayLink(frameId)
-          const value = new URL(fresh, window.location.origin).toString()
-          await navigator.clipboard.writeText(value)
-          setCopied(true)
-          window.setTimeout(() => setCopied(false), 1500)
-        } catch {
-          setFailed(true)
-        }
-      }}
-    >
-      {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
-      {copied ? 'Copied' : failed ? 'Copy failed' : 'Copy URL'}
-    </Button>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="min-h-10 gap-1.5 text-xs"
+        onClick={async () => {
+          setFailed(false)
+          setManualUrl('')
+          const urlPromise = fetchFreshDisplayLink(frameId).then((fresh) =>
+            new URL(fresh, window.location.origin).toString(),
+          )
+          try {
+            if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
+              const blobPromise = urlPromise.then((value) => new Blob([value], { type: 'text/plain' }))
+              await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })])
+            } else {
+              await navigator.clipboard.writeText(await urlPromise)
+            }
+            setCopied(true)
+            window.setTimeout(() => setCopied(false), 1500)
+          } catch {
+            setFailed(true)
+            setManualUrl(await urlPromise.catch(() => ''))
+          }
+        }}
+      >
+        {copied ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+        {copied ? 'Copied' : failed ? 'Copy failed' : 'Copy URL'}
+      </Button>
+      {failed && manualUrl && (
+        <Input
+          readOnly
+          autoFocus
+          aria-label="Display link"
+          value={manualUrl}
+          onFocus={(event) => event.currentTarget.select()}
+          className="h-8 font-mono text-[10px]"
+        />
+      )}
+    </div>
   )
 }
 

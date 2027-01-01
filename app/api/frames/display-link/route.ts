@@ -26,9 +26,13 @@ export async function GET(request: Request) {
     ? await createDisplaySetupPath(frameId)
     : `/frame/${encodeURIComponent(frameId)}`
   if (url.searchParams.get('redirect') === '1') {
-    const response = NextResponse.redirect(new URL(displayUrl, request.url), 303)
-    response.headers.set('Cache-Control', 'no-store, max-age=0')
-    return response
+    return new NextResponse(null, {
+      status: 303,
+      headers: {
+        Location: displayUrl,
+        'Cache-Control': 'no-store, max-age=0',
+      },
+    })
   }
   return NextResponse.json(
     { displayUrl },
