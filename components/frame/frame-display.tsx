@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import useSWR from 'swr'
 import type { CanvasState, FrameStore } from '@/lib/types'
 import { FRAME_HEIGHT, FRAME_WIDTH } from '@/lib/types'
@@ -17,6 +17,7 @@ import { CanvasStage } from './canvas/canvas-stage'
 import { useCanvasClock } from './canvas/use-canvas-clock'
 import { FrameNoticeLayer } from '@/components/notifications/frame-notice-layer'
 import { NotificationProvider } from '@/components/notifications/notification-provider'
+import { resolveFrameViewport } from '@/lib/frame-viewport'
 
 const fetcher = async (url: string) => {
   const res = await fetch(url, {
@@ -44,11 +45,47 @@ function subscribeResize(callback: () => void) {
   return () => window.removeEventListener('resize', callback)
 }
 
-function useViewportScale() {
-  return useSyncExternalStore(
+function useFrameViewport() {
+  const dimensions = useSyncExternalStore(
     subscribeResize,
-    () => Math.min(window.innerWidth / FRAME_WIDTH, window.innerHeight / FRAME_HEIGHT),
-    () => 0,
+    () => `${window.innerWidth}:${window.innerHeight}`,
+    () => '0:0',
+  )
+  const [width, height] = dimensions.split(':').map(Number)
+  return resolveFrameViewport(width, height)
+}
+
+function FrameViewport({
+  landscape,
+  scale,
+  children,
+}: {
+  landscape: boolean
+  scale: number
+  children: ReactNode
+}) {
+  return (
+    <div
+      className="relative flex shrink-0 items-center justify-center overflow-hidden"
+      style={{
+        width: (landscape ? FRAME_HEIGHT : FRAME_WIDTH) * scale,
+        height: (landscape ? FRAME_WIDTH : FRAME_HEIGHT) * scale,
+      }}
+    >
+      {landscape ? (
+        <div
+          className="absolute left-1/2 top-1/2"
+          style={{
+            width: FRAME_WIDTH * scale,
+            height: FRAME_HEIGHT * scale,
+            transform: 'translate(-50%, -50%) rotate(90deg)',
+            transformOrigin: 'center',
+          }}
+        >
+          {children}
+        </div>
+      ) : children}
+    </div>
   )
 }
 
@@ -91,7 +128,7 @@ export function FrameDisplay({
     refreshWhenHidden: false,
   })
   const now = useNow()
-  const scale = useViewportScale()
+  const viewport = useFrameViewport()
   const decisionLayout = decisionData?.decision?.layoutId ? store.layouts.find((l) => l.id === decisionData.decision?.layoutId) : undefined
   const frameTimeZone = resolveOptionalTimezone(
     store.schedule?.timezone || store.experiences?.settings?.timezone,
@@ -182,37 +219,36 @@ export function FrameDisplay({
             frameId={frameId}
             onFps={onCanvasFps}
           />
-        ) : layout && scale > 0 ? (
-          <FrameScene
-            widgets={layout.widgets}
-            settings={layout.settings}
-            weather={weather}
-            now={now}
-            album={store.albums?.find((a) => a.id === layout.settings.albumId) ?? null}
-            scale={scale}
-            night={night ? store.schedule.night : null}
-          >
-            {/* Inside FrameScene so the notice is pinned to the frame's scaled
-                coordinate space, exactly like the editor canvas and preview. */}
-            <FrameNoticeLayer />
-          </FrameScene>
-        ) : (
-          // No layout means no FrameScene, but a notification posted before the
-          // first publish still has to show. Put the fallback and the notice in
-          // the same 1080x1920 space FrameScene would have provided.
-          <div
-            className="relative overflow-hidden"
-            style={scale > 0 ? { width: FRAME_WIDTH * scale, height: FRAME_HEIGHT * scale } : { width: FRAME_WIDTH, height: FRAME_HEIGHT }}
-          >
-            <div className="absolute left-0 top-0 origin-top-left" style={{ width: FRAME_WIDTH, height: FRAME_HEIGHT, transform: `scale(${scale})` }}>
-              {!layout && (
-                <div className="flex h-full w-full items-start justify-center p-16">
-                  <p className="text-sm text-muted-foreground">No layout has been published to this frame yet.</p>
-                </div>
-              )}
+        ) : layout && viewport.scale > 0 ? (
+          <FrameViewport landscape={viewport.landscape} scale={viewport.scale}>
+            <FrameScene
+              widgets={layout.widgets}
+              settings={layout.settings}
+              weather={weather}
+              now={now}
+              album={store.albums?.find((a) => a.id === layout.settings.albumId) ?? null}
+              scale={viewport.scale}
+              night={night ? store.schedule.night : null}
+            >
               <FrameNoticeLayer />
+            </FrameScene>
+          </FrameViewport>
+        ) : (
+          <FrameViewport landscape={viewport.landscape} scale={viewport.scale}>
+            <div
+              className="relative overflow-hidden"
+              style={{ width: FRAME_WIDTH * viewport.scale, height: FRAME_HEIGHT * viewport.scale }}
+            >
+              <div className="absolute left-0 top-0 origin-top-left" style={{ width: FRAME_WIDTH, height: FRAME_HEIGHT, transform: `scale(${viewport.scale})` }}>
+                {!layout && (
+                  <div className="flex h-full w-full items-start justify-center p-16">
+                    <p className="text-sm text-muted-foreground">No layout has been published to this frame yet.</p>
+                  </div>
+                )}
+                <FrameNoticeLayer />
+              </div>
             </div>
-          </div>
+          </FrameViewport>
         )}
       </main>
     </NotificationProvider>

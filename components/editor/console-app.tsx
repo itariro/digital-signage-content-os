@@ -6,6 +6,7 @@ import { toast } from 'sonner'
 import type { FrameStore } from '@/lib/types'
 import { consoleViewHref, editorEntry, toConsoleView, type ConsoleView } from '@/lib/console/view'
 import { Editor } from './editor'
+import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 
 type ConsoleAppProps = {
   initialStore: FrameStore
@@ -29,21 +30,17 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
   const dirtyRef = useRef(false)
   const requestRef = useRef(0)
   const hrefRef = useRef(consoleViewHref(initialView))
+  const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
 
   const onDirtyChange = useCallback((dirty: boolean) => {
     dirtyRef.current = dirty
   }, [])
 
-  const navigate = useCallback(async (view: ConsoleView, history: 'push' | 'pop' = 'push') => {
+  const loadView = useCallback(async (view: ConsoleView, history: 'push' | 'pop') => {
     const href = consoleViewHref(view)
     if (href === hrefRef.current) {
-      // Going back to the view on screen cancels whatever was still loading.
       requestRef.current += 1
       setLoading(false)
-      return
-    }
-    if (dirtyRef.current && !window.confirm('You have unsaved changes. Discard them?')) {
-      if (history === 'pop') window.history.pushState(null, '', hrefRef.current)
       return
     }
     const request = ++requestRef.current
@@ -67,6 +64,28 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
       if (request === requestRef.current) setLoading(false)
     }
   }, [])
+
+  const navigate = useCallback((view: ConsoleView, history: 'push' | 'pop' = 'push') => {
+    const href = consoleViewHref(view)
+    if (href === hrefRef.current) {
+      requestRef.current += 1
+      setLoading(false)
+      return
+    }
+    if (dirtyRef.current) {
+      requestConfirmation({
+        title: 'Discard unsaved changes?',
+        description: 'Your current layout has unsaved changes. Discard them to continue.',
+        confirmLabel: 'Discard changes',
+        onConfirm: () => loadView(view, history),
+        onCancel: () => {
+          if (history === 'pop') window.history.pushState(null, '', hrefRef.current)
+        },
+      })
+      return
+    }
+    void loadView(view, history)
+  }, [loadView, requestConfirmation])
 
   useEffect(() => {
     const onPopState = () => {
@@ -97,6 +116,7 @@ export function ConsoleApp({ initialStore, initialView, canManageFrames, clerkEn
   const { view, store } = screen
   return (
     <>
+      {confirmationDialog}
       {loading && (
         <div role="status" aria-label="Opening" className="fixed inset-x-0 top-0 z-[100] h-0.5 animate-pulse bg-primary" />
       )}

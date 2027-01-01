@@ -23,6 +23,7 @@ import {
   CanvasSidebarList,
 } from './canvas-sidebar'
 import { TemplatePicker } from './template-picker'
+import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 
 function errorMessage(e: unknown) {
   return e instanceof Error ? e.message : 'Something went wrong'
@@ -30,6 +31,7 @@ function errorMessage(e: unknown) {
 
 export function AlbumsTab() {
   const { store, createAlbum, updateAlbum, deleteAlbum } = useCanvasLibrary()
+  const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
   const [openId, setOpenId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Album | null>(null)
   const [busy, setBusy] = useState(false)
@@ -101,26 +103,41 @@ export function AlbumsTab() {
     }
   }
 
-  async function remove(album: Album) {
-    if (!window.confirm(`Delete "${album.name}"?`)) return
-    setBusy(true)
-    try {
-      await deleteAlbum(album.id)
-      if (openId === album.id) {
-        setOpenId(null)
-        setDraft(null)
+  function remove(album: Album) {
+    requestConfirmation({
+      title: `Delete "${album.name}"?`,
+      description: 'Layouts using this album will fall back to the photo library.',
+      confirmLabel: 'Delete album',
+      destructive: true,
+      onConfirm: async () => {
+        setBusy(true)
+        try {
+          await deleteAlbum(album.id)
+          if (openId === album.id) {
+            setOpenId(null)
+            setDraft(null)
+          }
+          toast.success('Album deleted')
+        } catch (e) {
+          toast.error(errorMessage(e))
+        } finally {
+          setBusy(false)
+        }
       }
-      toast.success('Album deleted')
-    } catch (e) {
-      toast.error(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   function selectAlbum(nextId: string) {
     if (nextId === openId) return
-    if (dirty && !window.confirm('Discard unpublished changes to this album?')) return
+    if (dirty) {
+      requestConfirmation({
+        title: 'Discard unpublished album changes?',
+        description: 'Your changes to this album have not been saved.',
+        confirmLabel: 'Discard changes',
+        onConfirm: () => setOpenId(nextId),
+      })
+      return
+    }
     setOpenId(nextId)
   }
 
@@ -241,6 +258,7 @@ export function AlbumsTab() {
           </div>
         )}
       </CanvasDetail>
+      {confirmationDialog}
     </CanvasSidebarLayout>
   )
 }

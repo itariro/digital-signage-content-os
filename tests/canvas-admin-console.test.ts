@@ -60,7 +60,7 @@ describe('canvas admin console design', () => {
     expect(sources.sidebar).toContain('@container')
     expect(sources.sidebar).not.toContain('rounded-lg border border-border bg-card')
 
-    expect(sources.layouts).toContain('title="Canvas layouts"')
+    expect(sources.layouts).toContain('title="Video walls"')
     expect(sources.layouts).toContain('No canvas layouts yet')
     expect(sources.layouts).toContain('Select a canvas layout')
     expect(sources.albums).toContain('title="Canvas albums"')
@@ -89,7 +89,7 @@ describe('canvas admin console design', () => {
 
   it('groups deployment actions separately from the arrangement editor', () => {
     expect(sources.layouts).toContain('title="Deployment"')
-    expect(sources.layouts).toContain('title="Canvas layouts"')
+    expect(sources.layouts).toContain('title="Video walls"')
     expect(sources.layouts).toContain('id="canvas-layout-lead"')
     expect(sources.layouts).toContain('id="canvas-layout-identify"')
     expect(sources.layouts).toContain('Save the layout before deploying, releasing or identifying.')
@@ -97,9 +97,10 @@ describe('canvas admin console design', () => {
   })
 
   it('splits the arrangement editor into labelled console panels', () => {
-    for (const title of ['Arrangement', 'Frames', 'Album', 'Display options', 'Wall preview', 'Readiness']) {
+    for (const title of ['Arrangement', 'Album', 'Display options', 'Wall preview', 'Readiness']) {
       expect(sources.arrangement).toContain(`title="${title}"`)
     }
+    expect(sources.arrangement).toContain("title={config.arrangement === 'grid' ? 'Slot tuning' : 'Frames'}")
     expect(sources.arrangement).toContain('Unpublished changes')
     expect(sources.arrangement).toContain('Ready to deploy.')
     expect(sources.arrangement).toContain('max={600}')

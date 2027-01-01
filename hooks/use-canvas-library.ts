@@ -20,6 +20,7 @@ export const EMPTY_CANVAS_LIBRARY_STORE: FrameStore = {
 export type CanvasFrame = {
   id: string
   name: string
+  type: 'physical' | 'virtual'
   lastSeenAt: string | null
   screenWidthMm?: number | null
   screenHeightMm?: number | null

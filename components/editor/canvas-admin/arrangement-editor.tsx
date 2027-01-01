@@ -3,10 +3,11 @@
 import { useMemo } from 'react'
 import { ArrowDown, ArrowUp, CheckCircle2, Plus, Trash2 } from 'lucide-react'
 import { ColorField, EditorButton, IconButton, SelectField, SliderField } from '@/components/editor/controls'
-import { resolveGeometry, validateGeometry, type FrameScreenSize } from '@/lib/canvas/geometry'
+import { resolveGeometry, resolveGridCells, validateGeometry, type FrameScreenSize } from '@/lib/canvas/geometry'
 import { nanoid } from 'nanoid'
 import type { Album, CanvasConfig, CanvasSlot, FrameStore, Layout } from '@/lib/types'
 import type { CanvasFrame } from '@/hooks/use-canvas-library'
+import { createGridPreset } from '@/lib/canvas/arrangement'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -21,6 +22,7 @@ import { ConsolePanel } from '../frame-admin/console-panel'
 import { StatusBadge } from '../frame-admin/status-badge'
 import { WallPreview } from './wall-preview'
 import { CanvasExtrasPanel } from './canvas-extras-panel'
+import { CanvasGridEditor } from './canvas-grid-editor'
 
 const ALIGN_OPTIONS = [
   { value: 'start', label: 'Start' },
@@ -48,12 +50,19 @@ export function ArrangementEditor({
   )
   const geometry = useMemo(() => resolveGeometry(config, frameSizes), [config, frameSizes])
   const issues = useMemo(() => validateGeometry(geometry), [geometry])
+  const gridCells = useMemo(
+    () => config.arrangement === 'grid' ? resolveGridCells(config, config.slots.length) : [],
+    [config],
+  )
   const canvasAlbums = store.albums.filter((album) => album.theme === 'canvas')
   const album: Album | null = canvasAlbums.find((entry) => entry.id === layout.settings.albumId) ?? null
   const hasEmptySlot = config.slots.some((slot) => !slot.frameId)
   const hasAlbum = Boolean(layout.settings.albumId)
   const readyToDeploy = issues.length === 0 && !hasEmptySlot && hasAlbum
   const problemCount = issues.length + (hasEmptySlot ? 1 : 0) + (hasAlbum ? 0 : 1)
+  const slotLimit = config.arrangement === 'grid'
+    ? Math.min(64, 16 * (config.gridColumns ?? Math.max(1, Math.ceil(Math.sqrt(config.slots.length)))))
+    : 64
 
   function updateConfig(next: CanvasConfig) {
     onChange({ ...layout, canvas: next })
@@ -64,9 +73,20 @@ export function ArrangementEditor({
   }
 
   function addSlot(frameId: string | null) {
+    if (config.slots.length >= 64) return
+    const slot: CanvasSlot = { id: nanoid(6), frameId, offset: { x: 0, y: 0 }, scale: 1 }
+    if (config.arrangement !== 'grid') {
+      updateConfig({ ...config, slots: [...config.slots, slot] })
+      return
+    }
+
+    const slots = [...config.slots, slot]
+    const cell = resolveGridCells({ ...config, slots }, slots.length).at(-1)
+    if (!cell || cell.row >= 16) return
     updateConfig({
       ...config,
-      slots: [...config.slots, { id: nanoid(6), frameId, offset: { x: 0, y: 0 }, scale: 1 }],
+      gridRows: Math.max(config.gridRows ?? 1, cell.row + 1),
+      slots: [...config.slots, { ...slot, cell }],
     })
   }
 
@@ -93,7 +113,7 @@ export function ArrangementEditor({
       >
         <div className="grid gap-4 p-4 @xl:grid-cols-2">
           <Field className="gap-1.5 @xl:col-span-2">
-            <FieldLabel htmlFor="canvas-layout-name">Layout name</FieldLabel>
+            <FieldLabel htmlFor="canvas-layout-name">Video wall name</FieldLabel>
             <Input
               id="canvas-layout-name"
               value={layout.name}
@@ -110,7 +130,19 @@ export function ArrangementEditor({
               { value: 'column', label: 'Column' },
               { value: 'grid', label: 'Grid' },
             ]}
-            onChange={(v) => updateConfig({ ...config, arrangement: v as CanvasConfig['arrangement'] })}
+            onChange={(v) => {
+              const arrangement = v as CanvasConfig['arrangement']
+              if (arrangement !== 'grid') {
+                updateConfig({ ...config, arrangement })
+                return
+              }
+              const columns = Math.min(
+                16,
+                Math.max(config.gridColumns ?? Math.ceil(Math.sqrt(config.slots.length)), Math.ceil(config.slots.length / 16)),
+              )
+              const rows = Math.min(16, Math.max(config.gridRows ?? 1, Math.ceil(config.slots.length / columns)))
+              updateConfig(createGridPreset(config, rows, columns))
+            }}
           />
           <SelectField
             label="Alignment"
@@ -127,22 +159,23 @@ export function ArrangementEditor({
             suffix="px"
             onChange={(v) => updateConfig({ ...config, gap: v })}
           />
-          {config.arrangement === 'grid' ? (
-            <SliderField
-              label="Grid columns"
-              value={config.gridColumns ?? 2}
-              min={1}
-              max={16}
-              step={1}
-              onChange={(v) => updateConfig({ ...config, gridColumns: v })}
-            />
-          ) : null}
         </div>
       </ConsolePanel>
 
+      {config.arrangement === 'grid' ? (
+        <CanvasGridEditor
+          canvasId={layout.id}
+          config={config}
+          frames={frames}
+          onChange={updateConfig}
+        />
+      ) : null}
+
       <ConsolePanel
-        title="Frames"
-        subtitle="Assign each slot to a physical frame and fine-tune its position"
+        title={config.arrangement === 'grid' ? 'Slot tuning' : 'Frames'}
+        subtitle={config.arrangement === 'grid'
+          ? 'Fine-tune each assigned frame after arranging the grid'
+          : 'Assign each slot to a physical or virtual frame and fine-tune its position'}
         meta={
           <span className="text-[11px] tabular-nums text-muted-foreground">
             {config.slots.length} slot{config.slots.length === 1 ? '' : 's'}
@@ -154,6 +187,7 @@ export function ArrangementEditor({
             variant="secondary"
             size="sm"
             onClick={() => addSlot(null)}
+            disabled={config.slots.length >= slotLimit}
             className="h-8 text-xs"
           >
             <Plus className="mr-1.5 size-3.5" aria-hidden />
@@ -176,39 +210,50 @@ export function ArrangementEditor({
                     <span className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-muted font-mono text-[11px] tabular-nums text-muted-foreground">
                       {index + 1}
                     </span>
-                    <Select
-                      items={[{ value: 'none', label: 'Empty slot' }, ...frames.map((entry) => ({
-                        value: entry.id,
-                        label: `${entry.name}${entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}`,
-                      }))]}
-                      value={slot.frameId ?? 'none'}
-                      onValueChange={(next) => next !== null && updateSlot(slot.id, (s) => ({ ...s, frameId: next === 'none' ? null : String(next) }))}
-                    >
-                      <SelectTrigger aria-label={`Frame for slot ${index + 1}`} className="h-8 min-w-0 flex-1 text-xs">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false}>
-                        <SelectGroup>
-                          <SelectItem value="none">Empty slot</SelectItem>
-                          {frames.map((entry) => (
-                            <SelectItem
-                              key={entry.id}
-                              value={entry.id}
-                              disabled={Boolean(entry.inCanvas && entry.inCanvas.canvasId !== layout.id)}
-                            >
-                              {entry.name}{entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectContent>
-                    </Select>
+                    {config.arrangement === 'grid' ? (
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
+                        {frame?.name ?? 'Unassigned frame'}
+                        {gridCells[index] ? ` · Row ${gridCells[index].row + 1}, column ${gridCells[index].col + 1}` : ''}
+                      </span>
+                    ) : (
+                      <Select
+                        items={[{ value: 'none', label: 'Empty slot' }, ...frames.map((entry) => ({
+                          value: entry.id,
+                          label: `${entry.name}${entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}`,
+                        }))]}
+                        value={slot.frameId ?? 'none'}
+                        onValueChange={(next) => next !== null && updateSlot(slot.id, (s) => ({ ...s, frameId: next === 'none' ? null : String(next) }))}
+                      >
+                        <SelectTrigger aria-label={`Frame for slot ${index + 1}`} className="h-8 min-w-0 flex-1 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            <SelectItem value="none">Empty slot</SelectItem>
+                            {frames.map((entry) => (
+                              <SelectItem
+                                key={entry.id}
+                                value={entry.id}
+                                disabled={Boolean(entry.inCanvas && entry.inCanvas.canvasId !== layout.id)}
+                              >
+                                {entry.name}{entry.inCanvas ? ` (${entry.inCanvas.state} on ${entry.inCanvas.name})` : ''}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )}
                     <div className="flex items-center gap-0.5">
-                      <IconButton label={`Move slot ${index + 1} earlier`} disabled={index === 0} onClick={() => moveSlot(slot.id, -1)}>
-                        <ArrowUp className="size-4" aria-hidden />
-                      </IconButton>
-                      <IconButton label={`Move slot ${index + 1} later`} disabled={index === config.slots.length - 1} onClick={() => moveSlot(slot.id, 1)}>
-                        <ArrowDown className="size-4" aria-hidden />
-                      </IconButton>
+                      {config.arrangement !== 'grid' && (
+                        <>
+                          <IconButton label={`Move slot ${index + 1} earlier`} disabled={index === 0} onClick={() => moveSlot(slot.id, -1)}>
+                            <ArrowUp className="size-4" aria-hidden />
+                          </IconButton>
+                          <IconButton label={`Move slot ${index + 1} later`} disabled={index === config.slots.length - 1} onClick={() => moveSlot(slot.id, 1)}>
+                            <ArrowDown className="size-4" aria-hidden />
+                          </IconButton>
+                        </>
+                      )}
                       <IconButton
                         label={`Remove slot ${index + 1}`}
                         onClick={() => updateConfig({ ...config, slots: config.slots.filter((s) => s.id !== slot.id) })}

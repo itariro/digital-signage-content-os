@@ -3,46 +3,44 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import useSWR, { mutate as mutateCache } from 'swr'
 import {
+  Activity,
   ArrowRight,
   Check,
   Copy,
   ExternalLink,
-  GalleryVerticalEnd,
-  LayoutTemplate,
   MonitorPlay,
   RefreshCw,
   PanelRight,
   Settings2,
-  SlidersHorizontal,
   CalendarClock,
 } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { FrameFormDialog, emptyFrameForm, type FrameFormState } from './frame-form-dialog'
 import { fetchFrames, type Frame } from './frame-switcher'
 import { frameStatus } from './frame-card'
 import { FrameDirectoryPane, type DirectoryFilter, type FrameGroup } from './workspace/frame-directory-pane'
 import { FramePreview } from './workspace/frame-preview'
+import { FramePerformance } from './workspace/frame-performance'
 import { ResizeHandle, usePaneWidth, type PaneLimits } from './workspace/resizable-pane'
-import { FrameAdminPanel } from './frame-admin-panel'
 import { SchedulePanel } from './schedule-panel'
 import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
 import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
-import { cn } from '@/lib/utils'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
 
 export type ConsoleFrameWorkspaceProps = {
-  initialPanel?: 'frames' | null
   onEditFrame?: (id: string, panel?: ConsoleWorkspacePanel) => void
   onOpenArranger?: (frameId?: string) => void
+  onOpenCanvas?: () => void
+  onOpenFrameAdmin?: (frameId?: string, initialView?: 'dashboard' | 'frames') => void
 }
 
-type WorkspaceTab = 'layout' | 'schedule' | 'albums'
+type WorkspaceTab = 'preview' | 'schedule' | 'performance'
 const SCROLL_KEY = 'mural.console-workspace.scroll'
 const SELECTED_KEY = 'mural.console-workspace.frame'
 const TAB_KEY = 'mural.console-workspace.tab'
@@ -50,10 +48,10 @@ const TAB_KEY = 'mural.console-workspace.tab'
 const DIRECTORY_PANE: PaneLimits = { initial: 264, min: 200, max: 440 }
 const DETAILS_PANE: PaneLimits = { initial: 288, min: 240, max: 480 }
 
-const TABS: { id: WorkspaceTab; label: string; icon: typeof LayoutTemplate }[] = [
-  { id: 'layout', label: 'Layout', icon: LayoutTemplate },
+const TABS: { id: WorkspaceTab; label: string; icon: typeof MonitorPlay }[] = [
+  { id: 'preview', label: 'Preview', icon: MonitorPlay },
   { id: 'schedule', label: 'Schedule', icon: CalendarClock },
-  { id: 'albums', label: 'Albums', icon: GalleryVerticalEnd },
+  { id: 'performance', label: 'Performance', icon: Activity },
 ]
 
 function frameType(frame: Frame): 'physical' | 'virtual' | 'pending' | 'local' {
@@ -146,9 +144,10 @@ function wallTag(frame: Frame) {
 }
 
 export function ConsoleFrameWorkspace({
-  initialPanel = null,
   onEditFrame,
   onOpenArranger,
+  onOpenCanvas,
+  onOpenFrameAdmin,
 }: ConsoleFrameWorkspaceProps) {
   const { data, error, isLoading, mutate } = useSWR<Frame[]>('/api/frames', fetchFrames, {
     revalidateOnFocus: true,
@@ -163,11 +162,10 @@ export function ConsoleFrameWorkspace({
   const [directoryWidth, resizeDirectory] = usePaneWidth('mural.workspace.directory-width', DIRECTORY_PANE)
   const [detailsWidth, resizeDetails] = usePaneWidth('mural.workspace.details-width', DETAILS_PANE)
   const [detailsOpen, setDetailsOpen] = useState(true)
-  const [tab, setTab] = useState<WorkspaceTab>('layout')
-  const [adminOpen, setAdminOpen] = useState(initialPanel === 'frames')
-  const [adminSelectedId, setAdminSelectedId] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [tab, setTab] = useState<WorkspaceTab>('preview')
+  const [frameForm, setFrameForm] = useState<FrameFormState | null>(null)
+  const [frameFormBusy, setFrameFormBusy] = useState(false)
+  const [frameFormMessage, setFrameFormMessage] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const restoredRef = useRef(false)
 
@@ -229,7 +227,6 @@ export function ConsoleFrameWorkspace({
 
   function selectFrame(id: string) {
     setSelectedId(id)
-    setMessage('')
     remember(SELECTED_KEY, id)
   }
 
@@ -242,28 +239,7 @@ export function ConsoleFrameWorkspace({
   const {
     data: selectedStore,
     error: storeError,
-    mutate: mutateStore,
   } = useSWR<FrameStore>(storeKey, fetchStore, { revalidateOnFocus: false })
-
-  async function assignLayout(layoutId: string) {
-    if (!selected || busy) return
-    setBusy(true)
-    setMessage('')
-    try {
-      const response = await fetch('/api/frames', {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: selected.id, layoutId: layoutId || null }),
-      })
-      if (!response.ok) throw new Error(`Could not assign layout (HTTP ${response.status})`)
-      await Promise.all([mutate(), mutateStore()])
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : 'Could not assign layout')
-    } finally {
-      setBusy(false)
-    }
-  }
 
   async function saveSchedule(next: FrameSchedule) {
     if (!selected) return
@@ -295,9 +271,53 @@ export function ConsoleFrameWorkspace({
     // Administration only knows enrolled devices. Passing a virtual frame id
     // would make the fleet dashboard silently switch to a different device.
     const target = frameId ? frames.find((frame) => frame.id === frameId) ?? null : null
-    setAdminSelectedId(target && frameType(target) === 'physical' ? target.id : null)
-    setAdminOpen(true)
+    onOpenFrameAdmin?.(target && frameType(target) === 'physical' ? target.id : undefined, 'dashboard')
   }
+
+  function openVirtualFrameForm() {
+    setFrameForm(emptyFrameForm())
+    setFrameFormMessage('')
+  }
+
+  async function createVirtualFrame() {
+    if (!frameForm || frameFormBusy) return
+    setFrameFormBusy(true)
+    setFrameFormMessage('')
+    try {
+      const response = await fetch('/api/frames', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(frameForm),
+      })
+      if (!response.ok) {
+        const result: unknown = await response.json().catch(() => null)
+        const error = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+          ? result.error
+          : `Could not add virtual frame (HTTP ${response.status})`
+        throw new Error(error)
+      }
+      setFrameForm(null)
+      await mutate()
+    } catch (error) {
+      setFrameFormMessage(error instanceof Error ? error.message : 'Could not add virtual frame.')
+    } finally {
+      setFrameFormBusy(false)
+    }
+  }
+
+  const frameFormDialog = (
+    <FrameFormDialog
+      open={frameForm !== null}
+      value={frameForm ?? emptyFrameForm()}
+      existingFrame={false}
+      message={frameFormMessage}
+      busy={frameFormBusy}
+      onOpenChange={(open) => !open && setFrameForm(null)}
+      onChange={setFrameForm}
+      onSave={() => void createVirtualFrame()}
+    />
+  )
 
   const adminButton = (
     <Button
@@ -305,45 +325,31 @@ export function ConsoleFrameWorkspace({
       variant="outline"
       size="sm"
       className="min-h-8 gap-1.5 text-xs"
-      onClick={() => openAdministration(null)}
+      onClick={() => onOpenFrameAdmin?.(undefined, 'dashboard')}
     >
       <Settings2 className="size-3.5" aria-hidden />
       Frame administration
     </Button>
   )
 
-  const adminDialog = (
-    <Dialog
-      open={adminOpen}
-      onOpenChange={(open) => {
-        setAdminOpen(open)
-        if (!open) setAdminSelectedId(null)
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        className="flex h-[min(900px,calc(100dvh-2rem))] w-full max-w-6xl grid-rows-none flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
-      >
-        <DialogHeader className="flex shrink-0 flex-row items-center justify-between gap-2 border-b border-border p-3">
-          <div className="min-w-0">
-            <DialogTitle className="text-sm font-semibold">Frame administration</DialogTitle>
-            <DialogDescription className="truncate font-mono text-xs text-muted-foreground">
-              {adminSelectedId ?? 'Enrolled devices and enrollment'}
-            </DialogDescription>
-          </div>
-          <DialogClose
-            render={
-              <Button type="button" variant="outline" />
-            }
-          >
-            Back to workspace
-          </DialogClose>
-        </DialogHeader>
-        <div className="min-h-0 flex-1">
-          <FrameAdminPanel initialSelectedId={adminSelectedId} />
-        </div>
-      </DialogContent>
-    </Dialog>
+  const directoryPane = (
+    <FrameDirectoryPane
+      groups={groups}
+      selectedId={selected?.id ?? null}
+      query={query}
+      filter={filter}
+      listRef={scrollRef}
+      onQuery={setQuery}
+      onFilter={setFilter}
+      onSelect={selectFrame}
+      onOpenEditor={(id) => editFrame(id)}
+      onOpenCanvas={() => onOpenCanvas?.()}
+      onCreateVirtual={openVirtualFrameForm}
+      onEnrollPhysical={() => onOpenFrameAdmin?.(undefined, 'frames')}
+      onCreateWall={() => onOpenCanvas?.()}
+      onOpenArranger={onOpenArranger}
+      onScroll={(event) => remember(SCROLL_KEY, String(event.currentTarget.scrollTop))}
+    />
   )
 
   if (isLoading && !data) {
@@ -359,8 +365,8 @@ export function ConsoleFrameWorkspace({
               <Skeleton key={index} className="h-36 rounded-lg bg-muted" />
             ))}
           </div>
+          {frameFormDialog}
         </div>
-        {adminDialog}
       </div>
     )
   }
@@ -379,7 +385,7 @@ export function ConsoleFrameWorkspace({
             Retry
           </Button>
         </div>
-        {adminDialog}
+        {frameFormDialog}
       </div>
     )
   }
@@ -387,15 +393,18 @@ export function ConsoleFrameWorkspace({
   if (frames.length === 0) {
     return (
       <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <h2 className="text-base font-semibold">Frame workspace</h2>
-          {adminButton}
-        </header>
-        <div className="flex flex-1 min-h-64 flex-col items-center justify-center gap-2 p-6 text-center">
-          <p className="text-sm font-semibold text-foreground">No frames found</p>
-          <p className="text-xs text-muted-foreground">Use Frame administration to issue an enrollment code.</p>
+        <div className="flex min-h-0 flex-1 overflow-x-auto">
+          <nav aria-label="Frame directory" className="flex shrink-0 flex-col" style={{ width: directoryWidth }}>
+            {directoryPane}
+          </nav>
+          <ResizeHandle label="Resize frame directory" width={directoryWidth} limits={DIRECTORY_PANE} direction={1} onResize={resizeDirectory} />
+          <section className="flex min-w-80 flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+            <p className="text-sm font-semibold text-foreground">No frames found</p>
+            <p className="text-xs text-muted-foreground">Add a virtual frame, enroll a physical frame, or create a video wall.</p>
+            {adminButton}
+          </section>
         </div>
-        {adminDialog}
+        {frameFormDialog}
       </div>
     )
   }
@@ -403,7 +412,6 @@ export function ConsoleFrameWorkspace({
   if (!selected) return null
   const type = frameType(selected)
   const status = frameStatus(selected)
-  const wallLive = selected.output?.mode === 'canvas' || selected.output?.mode === 'identify'
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -423,29 +431,9 @@ export function ConsoleFrameWorkspace({
         </div>
       </header>
 
-      {message && (
-        <div className="px-3 pt-2">
-          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
-            <AlertDescription className="text-xs">{message}</AlertDescription>
-          </Alert>
-        </div>
-      )}
-
       <div className="flex min-h-0 flex-1 overflow-x-auto">
         <nav aria-label="Frame directory" className="flex shrink-0 flex-col" style={{ width: directoryWidth }}>
-          <FrameDirectoryPane
-            groups={groups}
-            selectedId={selected.id}
-            query={query}
-            filter={filter}
-            listRef={scrollRef}
-            onQuery={setQuery}
-            onFilter={setFilter}
-            onSelect={selectFrame}
-            onOpenEditor={(id) => editFrame(id)}
-            onOpenArranger={onOpenArranger}
-            onScroll={(event) => remember(SCROLL_KEY, String(event.currentTarget.scrollTop))}
-          />
+          {directoryPane}
         </nav>
         <ResizeHandle label="Resize frame directory" width={directoryWidth} limits={DIRECTORY_PANE} direction={1} onResize={resizeDirectory} />
 
@@ -463,160 +451,84 @@ export function ConsoleFrameWorkspace({
             </Button>
           </header>
 
-          <div role="tablist" aria-label="Selected frame sections" className="flex shrink-0 gap-4 border-b border-border px-4">
-            {TABS.map((item) => {
-              const Icon = item.icon
-              const active = tab === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-controls={`workspace-tab-${item.id}`}
-                  id={`workspace-tab-trigger-${item.id}`}
-                  onClick={() => selectTab(item.id)}
-                  className={cn(
-                    'flex min-h-10 items-center gap-1.5 border-b-2 px-1 text-xs font-medium transition-colors',
-                    active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Icon className="size-3.5" aria-hidden />
-                  {item.label}
-                </button>
-              )
-            })}
-          </div>
-
-          <div id={`workspace-tab-${tab}`} role="tabpanel" aria-labelledby={`workspace-tab-trigger-${tab}`} className="min-h-0 flex-1 overflow-hidden">
-              {tab === 'layout' && (
-                <div className="flex h-full min-h-0">
-                  <div className="flex min-w-0 flex-1 flex-col gap-2 bg-muted/30 p-4">
-                    {wallLive && <p className="text-center text-xs text-muted-foreground">A wall is live on this frame. This preview shows its own layout.</p>}
-                    {storeError ? (
-                      <p className="text-xs text-muted-foreground">Could not load this frame&apos;s preview.</p>
-                    ) : !selectedStore ? (
-                      <Skeleton className="mx-auto aspect-[9/16] h-full rounded-lg bg-muted" />
-                    ) : (
-                      <FramePreview key={selected.id} store={selectedStore} now={now} timezone={selected.timezone} showingId={selected.output?.mode === 'local' ? selected.output.layoutId : null} />
-                    )}
-                  </div>
-                  <div className="flex w-52 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border p-3">
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Layouts belong to this frame. Choose the fallback layout used outside scheduled slots and wall
-                    takeovers.
-                  </p>
-                  <div className="flex flex-col gap-1.5">
-                    {selected.layouts.length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                        This frame has no layouts yet.
-                      </p>
-                    ) : (
-                      selected.layouts.map((layout) => {
-                        const active = selected.layoutId === layout.id
-                        return (
-                          <button
-                            key={layout.id}
-                            type="button"
-                            aria-pressed={active}
-                            disabled={busy}
-                            onClick={() => void assignLayout(layout.id)}
-                            className={cn(
-                              'flex min-h-10 items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors',
-                              active
-                                ? 'border-primary bg-primary/10 text-foreground'
-                                : 'border-border bg-card text-muted-foreground hover:text-foreground',
-                            )}
-                          >
-                            <span className="truncate font-medium">{layout.name}</span>
-                            {active && <Check className="size-3.5 shrink-0 text-primary" aria-hidden />}
-                          </button>
-                        )
-                      })
-                    )}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-10 text-xs"
-                    onClick={() => editFrame(selected.id, 'layouts')}
+          <Tabs
+            value={tab}
+            onValueChange={(value) => {
+              if (TABS.some((item) => item.id === value)) selectTab(value as WorkspaceTab)
+            }}
+            className="flex min-h-0 flex-1 flex-col gap-0"
+          >
+            <TabsList
+              variant="line"
+              aria-label="Selected frame sections"
+              className="w-full shrink-0 justify-start gap-4 rounded-none border-b border-border px-4"
+            >
+              {TABS.map((item) => {
+                const Icon = item.icon
+                return (
+                  <TabsTrigger
+                    key={item.id}
+                    value={item.id}
+                    className="min-h-10 flex-none rounded-none px-1 text-xs group-data-horizontal/tabs:after:bottom-[3px]! group-data-horizontal/tabs:after:bg-transparent group-data-horizontal/tabs:after:border-b-2 group-data-horizontal/tabs:after:border-foreground"
                   >
-                    <LayoutTemplate className="mr-1.5 size-3.5" aria-hidden />
-                    Edit layouts
-                  </Button>
-                  </div>
-                </div>
-              )}
+                    <Icon className="size-3.5" aria-hidden />
+                    {item.label}
+                  </TabsTrigger>
+                )
+              })}
+            </TabsList>
 
-              {tab === 'albums' && (
-                <div className="h-full max-w-2xl overflow-y-auto p-4 flex flex-col gap-3">
-                  <p className="text-xs leading-relaxed text-muted-foreground">
-                    Albums belong to this frame and feed its layouts.
-                  </p>
-                  <div className="flex flex-col gap-1.5">
-                    {(selected.albums ?? []).length === 0 ? (
-                      <p className="rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
-                        This frame has no albums yet.
-                      </p>
-                    ) : (
-                      (selected.albums ?? []).map((album) => (
-                        <div
-                          key={album.id}
-                          className="flex min-h-10 items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs"
-                        >
-                          <span className="truncate font-medium text-foreground">{album.name}</span>
-                          {album.theme && (
-                            <Badge variant="secondary" className="text-[10px]">
-                              {album.theme}
-                            </Badge>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-10 text-xs"
-                    onClick={() => editFrame(selected.id, 'albums')}
-                  >
-                    <GalleryVerticalEnd className="mr-1.5 size-3.5" aria-hidden />
-                    Edit albums
-                  </Button>
-                </div>
-              )}
+            <TabsContent value="preview" className="flex min-h-0 flex-1 overflow-hidden outline-none">
+              <div className="flex min-w-0 flex-1 flex-col bg-muted/30 p-4">
+                {storeError ? (
+                  <p className="text-xs text-muted-foreground">Could not load this frame&apos;s preview.</p>
+                ) : !selectedStore ? (
+                  <Skeleton className="mx-auto h-full min-h-48 w-full max-w-3xl rounded-lg bg-muted" />
+                ) : (
+                  <FramePreview
+                    key={selected.id}
+                    frame={selected}
+                    store={selectedStore}
+                    now={now}
+                    timezone={selected.timezone}
+                    showingId={selected.output?.mode === 'local' ? selected.output.layoutId : null}
+                  />
+                )}
+              </div>
+            </TabsContent>
 
-              {tab === 'schedule' && (
-                <div className="h-full overflow-y-auto overscroll-contain">
-                  {storeError ? (
-                    <p className="p-3 text-xs text-muted-foreground">Could not load this frame&apos;s schedule.</p>
-                  ) : !selectedStore ? (
-                    <div className="flex flex-col gap-2 p-3" role="status" aria-label="Loading schedule">
-                      <Skeleton className="h-20 rounded-lg bg-muted" />
-                      <Skeleton className="h-32 rounded-lg bg-muted" />
-                    </div>
-                  ) : (
-                    <SchedulePanel
-                      schedule={selectedStore.schedule}
-                      layouts={selectedStore.layouts}
-                      activeId={selectedStore.activeId}
-                      now={now}
-                      timezone={selected.hostTimezone ?? undefined}
-                      experiences={selectedStore.experiences}
-                      frameId={selected.id}
-                      frameName={selected.name}
-                      layoutName={selected.layoutName ?? undefined}
-                      frames={frames}
-                      output={selected.output ?? null}
-                      onSave={saveSchedule}
-                      onOpenExperiences={() => editFrame(selected.id, 'experiences')}
-                      embedded
-                    />
-                  )}
+            <TabsContent value="schedule" className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none">
+              {storeError ? (
+                <p className="p-3 text-xs text-muted-foreground">Could not load this frame&apos;s schedule.</p>
+              ) : !selectedStore ? (
+                <div className="flex flex-col gap-2 p-3" role="status" aria-label="Loading schedule">
+                  <Skeleton className="h-20 rounded-lg bg-muted" />
+                  <Skeleton className="h-32 rounded-lg bg-muted" />
                 </div>
+              ) : (
+                <SchedulePanel
+                  schedule={selectedStore.schedule}
+                  layouts={selectedStore.layouts}
+                  activeId={selectedStore.activeId}
+                  now={now}
+                  timezone={selected.hostTimezone ?? undefined}
+                  experiences={selectedStore.experiences}
+                  frameId={selected.id}
+                  frameName={selected.name}
+                  layoutName={selected.layoutName ?? undefined}
+                  frames={frames}
+                  output={selected.output ?? null}
+                  onSave={saveSchedule}
+                  onOpenExperiences={() => editFrame(selected.id, 'experiences')}
+                  embedded
+                />
               )}
+            </TabsContent>
 
-          </div>
+            <TabsContent value="performance" className="min-h-0 flex-1 overflow-hidden outline-none">
+              <FramePerformance frame={selected} />
+            </TabsContent>
+          </Tabs>
         </section>
 
         {detailsOpen && (
@@ -700,8 +612,7 @@ export function ConsoleFrameWorkspace({
           </>
         )}
       </div>
-
-      {adminDialog}
+      {frameFormDialog}
     </div>
   )
 }

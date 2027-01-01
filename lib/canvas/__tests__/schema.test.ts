@@ -121,6 +121,17 @@ describe('canvas config schema', () => {
     ]
     expect(canvasConfigSchema.safeParse({ ...config, slots: duplicate }).success).toBe(false)
   })
+
+  it('accepts at most 16 configured grid rows', () => {
+    expect(canvasConfigSchema.safeParse({ ...config, arrangement: 'grid', gridRows: 16 }).success).toBe(true)
+    expect(canvasConfigSchema.safeParse({ ...config, arrangement: 'grid', gridRows: 17 }).success).toBe(false)
+    expect(canvasConfigSchema.safeParse({
+      ...config,
+      arrangement: 'grid',
+      gridRows: 1,
+      slots: [{ ...slot('a', 'frame-a'), cell: { row: 1, col: 0 } }],
+    }).success).toBe(false)
+  })
 })
 
 describe('canvas scene schema', () => {

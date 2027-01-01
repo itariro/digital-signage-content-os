@@ -6,6 +6,8 @@ const root = path.resolve(__dirname, '..')
 const editorSource = readFileSync(path.join(root, 'components/editor/editor.tsx'), 'utf8')
 const drawerSource = readFileSync(path.join(root, 'components/editor/editor-drawer.tsx'), 'utf8')
 const librarySource = readFileSync(path.join(root, 'components/editor/library-panel.tsx'), 'utf8')
+const topBarSource = readFileSync(path.join(root, 'components/editor/top-bar.tsx'), 'utf8')
+const sidebarSource = readFileSync(path.join(root, 'components/editor/console-sidebar.tsx'), 'utf8')
 
 describe('editor navigation shell', () => {
   it('retains all editor sections and adds a Widgets rail item', () => {
@@ -14,12 +16,20 @@ describe('editor navigation shell', () => {
     }
   })
 
+  it('renders the workspace inside the shared app shell', () => {
+    expect(editorSource).not.toMatch(/if \(showWorkspace\) \{\s*return/)
+    expect(editorSource).toContain('<ConsoleSidebar')
+    expect(editorSource).toContain('workspaceMode={showWorkspace}')
+    expect(topBarSource).toContain('workspaceMode?: boolean')
+    expect(topBarSource).toContain('{!workspaceMode && (')
+    expect(editorSource).toContain('onOpenFrameAdmin')
+  })
+
   it('renders the Frames rail entry for users who can manage frames or the local frame', () => {
-    expect(editorSource).toMatch(
-      /\{\(canManageFrames \|\| singleFrame\) && \(\s*<IconButton[\s\S]*?label=\{singleFrame \? 'This frame' : 'Frames'\}[\s\S]*?aria-expanded=\{activeDrawer === 'frames'\}[\s\S]*?aria-controls="editor-drawer"[\s\S]*?toggleDrawer\('frames', event\.currentTarget\)/,
-    )
-    expect(editorSource).toContain('<Frame aria-hidden />')
+    expect(editorSource).toContain('(canManageFrames || singleFrame)')
     expect(editorSource).toContain("singleFrame ? 'This frame' : 'Frame administration'")
+    expect(editorSource).toContain("id: 'frames'")
+    expect(sidebarSource).toContain("aria-controls={current ? undefined : 'editor-drawer'}")
   })
 
   it('mounts the existing library and connects it to the existing add path', () => {
@@ -30,7 +40,7 @@ describe('editor navigation shell', () => {
   })
 
   it('exposes an overlay state and Escape dismissal', () => {
-    expect(editorSource).toContain('aria-expanded')
+    expect(sidebarSource).toContain('aria-expanded')
     expect(editorSource).toContain('Escape')
     expect(drawerSource).toContain('role="dialog"')
     expect(editorSource).toContain('<EditorDrawer')
@@ -61,7 +71,7 @@ describe('editor navigation shell', () => {
 
   it('mounts administration only for an authorized user or the local frame with its drawer active', () => {
     expect(editorSource).toMatch(
-      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel local=\{singleFrame\} \/>/,
+      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel[\s\S]*?local=\{singleFrame\}[\s\S]*?initialSelectedId=\{frameAdminSelectedId\}/,
     )
   })
 

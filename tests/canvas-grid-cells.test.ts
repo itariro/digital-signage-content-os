@@ -5,10 +5,12 @@ import type { CanvasConfig } from '@/lib/types'
 function makeConfig(
   slots: CanvasConfig['slots'],
   gridColumns = 4,
-): CanvasConfig {
+  gridRows?: number,
+): CanvasConfig & { gridRows?: number } {
   return {
     arrangement: 'grid',
     gridColumns,
+    ...(gridRows === undefined ? {} : { gridRows }),
     gap: 0,
     align: 'start',
     slots,
@@ -94,5 +96,14 @@ describe('canvas explicit grid cells', () => {
     expect(geometry.slots).toHaveLength(64)
     expect(geometry.width).toBe(16 * 1080)
     expect(geometry.height).toBe(4 * 1920)
+  })
+
+  it('preserves configured empty edge rows and columns', () => {
+    const geometry = resolveGeometry(makeConfig([
+      slot('a', { row: 0, col: 0 }),
+    ], 4, 3))
+
+    expect(geometry.width).toBe(4 * 1080)
+    expect(geometry.height).toBe(3 * 1920)
   })
 })

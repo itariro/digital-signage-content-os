@@ -1,6 +1,6 @@
 'use client'
 
-import { ArrowLeft, Frame, Loader2, Moon, Play, Sun } from 'lucide-react'
+import { ArrowLeft, Frame, Loader2, Moon, Play, Sun, UserRound } from 'lucide-react'
 import { useEditorTheme } from '@/hooks/use-editor-theme'
 import { EditorButton, IconButton } from './controls'
 import { APP_VERSION } from '@/lib/version'
@@ -21,6 +21,7 @@ type TopBarProps = {
   currentFrameId: string
   onSelectFrame: (id: string) => boolean
   onBackToWorkspace?: () => void
+  workspaceMode?: boolean
 }
 
 export function ThemeToggle() {
@@ -51,6 +52,7 @@ export function TopBar({
   currentFrameId,
   onSelectFrame,
   onBackToWorkspace,
+  workspaceMode = false,
   singleFrame = false,
   clerkEnabled = false,
   localNowMs,
@@ -75,45 +77,55 @@ export function TopBar({
         </div>
       </div>
 
-      <FrameSwitcher
-        singleFrame={singleFrame}
-        localNowMs={localNowMs}
-        canvasNowMs={canvasNowMs}
-        currentFrameId={currentFrameId}
-        onSelectFrame={onSelectFrame}
-      />
+      {!workspaceMode && (
+        <FrameSwitcher
+          singleFrame={singleFrame}
+          localNowMs={localNowMs}
+          canvasNowMs={canvasNowMs}
+          currentFrameId={currentFrameId}
+          onSelectFrame={onSelectFrame}
+        />
+      )}
 
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        <EditorButton
-          type="button"
-          variant="secondary"
-          aria-label="Preview layout"
-          onClick={onPreview}
-          className="h-8 gap-1.5 px-2.5 text-xs font-medium lg:hidden"
-        >
-          <Play className="size-3.5" aria-hidden />
-          <span className="hidden sm:inline">Preview</span>
-        </EditorButton>
-        <EditorButton
-          type="button"
-          variant="primary"
-          onClick={onSave}
-          disabled={saving || !dirty}
-          className="relative h-8 px-3 text-xs font-semibold lg:hidden"
-        >
-          {saving && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
-          {dirty ? 'Save' : 'Saved'}
-          {dirty && !saving && (
-            <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-accent ring-2 ring-card" aria-label="Unsaved changes" />
-          )}
-        </EditorButton>
-      {clerkEnabled && (
-        <div className="ml-1 flex items-center gap-2">
-          <Show when="signed-in">
-            <UserButton />
-          </Show>
-        </div>
-      )}
+        {!workspaceMode && (
+          <>
+            <EditorButton
+              type="button"
+              variant="secondary"
+              aria-label="Preview layout"
+              onClick={onPreview}
+              className="h-8 gap-1.5 px-2.5 text-xs font-medium lg:hidden"
+            >
+              <Play className="size-3.5" aria-hidden />
+              <span className="hidden sm:inline">Preview</span>
+            </EditorButton>
+            <EditorButton
+              type="button"
+              variant="primary"
+              onClick={onSave}
+              disabled={saving || !dirty}
+              className="relative h-8 px-3 text-xs font-semibold lg:hidden"
+            >
+              {saving && <Loader2 className="size-3.5 animate-spin" aria-hidden />}
+              {dirty ? 'Save' : 'Saved'}
+              {dirty && !saving && (
+                <span className="absolute -right-0.5 -top-0.5 size-2.5 rounded-full bg-accent ring-2 ring-card" aria-label="Unsaved changes" />
+              )}
+            </EditorButton>
+          </>
+        )}
+        {clerkEnabled ? (
+          <div className="ml-1 flex items-center gap-2">
+            <Show when="signed-in">
+              <UserButton />
+            </Show>
+          </div>
+        ) : (
+          <IconButton label="Account (sign-in unavailable)" disabled className="ml-1 text-foreground/70 disabled:opacity-100">
+            <UserRound className="size-4" aria-hidden />
+          </IconButton>
+        )}
       </div>
     </header>
   )

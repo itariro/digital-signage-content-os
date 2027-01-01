@@ -119,6 +119,7 @@ async function frameDocumentIds(): Promise<Set<string>> {
 function needsExtendedCapacity(config: CanvasConfig): boolean {
   return config.slots.length > 16
     || (config.arrangement === 'grid' && (config.gridColumns ?? 0) > 8)
+    || (config.arrangement === 'grid' && (config.gridRows ?? 0) > 8)
     || (config.arrangement === 'grid' && config.slots.some((slot) => slot.cell !== undefined))
 }
 
