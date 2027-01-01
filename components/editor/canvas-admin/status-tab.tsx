@@ -190,7 +190,7 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
                           {row.syncQuality === 'Unverified' ? (
                             <StatusBadge tone="warning" dot>Unverified</StatusBadge>
                           ) : (
-                            row.syncQuality ?? '—'
+                            row.syncQuality ?? 'Unknown'
                           )}
                         </TableCell>
                         <TableCell className="py-2 font-mono text-[11px] tabular-nums text-foreground">
