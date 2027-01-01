@@ -167,12 +167,36 @@ describe('hosted frame directory and display reads', () => {
     const frameB = body.find((frame: { id: string }) => frame.id === 'frame-b')
     expect(frameA.type).toBe('physical')
     expect(frameB.type).toBe('virtual')
+    expect(frameA.hosted).toBe(true)
     expect(frameA.displayKey).toEqual(expect.any(String))
-    expect(frameA.displayUrl).toContain('/frame/frame-a?setup=')
-    expect(frameA.displayUrl).not.toContain('key=')
-    expect(frameB.displayUrl).toContain('/frame/frame-b?setup=')
+    expect(frameA.displayUrl).toBeUndefined()
+    expect(frameB.displayUrl).toBeUndefined()
     expect(frameA.timezone).toBe('UTC')
     expect(frameA.hostTimezone).toBeNull()
+  })
+
+  it('issues a fresh single-use setup link at the point of use', async () => {
+    await seedFrame('frame-a', { enrolled: true })
+    modeState.value = 'postgres'
+    const { GET } = await import('@/app/api/frames/display-link/route')
+    const unauthorized = await GET(req('http://localhost/api/frames/display-link?frame=frame-a'))
+    expect(unauthorized.status).toBe(401)
+    const first = await GET(
+      req('http://localhost/api/frames/display-link?frame=frame-a', {
+        headers: { 'x-admin-token': 'hosted-admin' },
+      }),
+    )
+    expect(first.status).toBe(200)
+    const firstBody = await first.json()
+    expect(firstBody.displayUrl).toContain('/frame/frame-a?setup=')
+    expect(firstBody.displayUrl).not.toContain('key=')
+    const second = await GET(
+      req('http://localhost/api/frames/display-link?frame=frame-a', {
+        headers: { 'x-admin-token': 'hosted-admin' },
+      }),
+    )
+    const secondBody = await second.json()
+    expect(secondBody.displayUrl).not.toBe(firstBody.displayUrl)
   })
 
   it('lets a session issued from the home display link poll after a later update', async () => {

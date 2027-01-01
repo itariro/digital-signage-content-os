@@ -186,18 +186,16 @@ export async function recordCanvasReport(instanceId: string, report: MemberRepor
 
   const db = getDb()
   const applied = report.appliedRevision === null ? null : Math.max(0, Math.floor(report.appliedRevision))
-  const clockOffsetMs = report.clockOffsetMs === undefined
-    ? existing.clockOffsetMs
-    : clampNumber(report.clockOffsetMs, -60_000, 60_000)
-  const clockUncertaintyMs = report.clockUncertaintyMs === undefined
-    ? existing.clockUncertaintyMs
-    : clampNumber(report.clockUncertaintyMs, 0, 60_000)
   await db
     .update(table())
     .set({
       reportedRevision: applied,
-      clockOffsetMs,
-      clockUncertaintyMs,
+      ...(report.clockOffsetMs !== undefined
+        ? { clockOffsetMs: clampNumber(report.clockOffsetMs, -60_000, 60_000) }
+        : {}),
+      ...(report.clockUncertaintyMs !== undefined
+        ? { clockUncertaintyMs: clampNumber(report.clockUncertaintyMs, 0, 60_000) }
+        : {}),
       viewportW: report.viewportW === null ? null : Math.round(clampNumber(report.viewportW, 1, 100_000) ?? 1),
       viewportH: report.viewportH === null ? null : Math.round(clampNumber(report.viewportH, 1, 100_000) ?? 1),
       fpsAvg: clampNumber(report.fpsAvg, 0, 240),

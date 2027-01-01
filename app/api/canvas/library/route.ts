@@ -4,6 +4,7 @@ import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
 import { canvasActor } from '@/lib/canvas/http'
 import { CANVAS_LIBRARY_ID, ensureCanvasLibrary } from '@/lib/canvas/library'
+import { listFrameKinds } from '@/lib/frame-identity'
 import { listInstanceCards } from '@/lib/console/service'
 import { listCanvasStates } from '@/lib/canvas/state-store'
 import {
@@ -21,7 +22,7 @@ export async function GET(request: Request) {
   const store = await ensureCanvasLibrary()
   const frameDocuments = getTables().frameDocuments
   const presenceTable = getTables().displayPresence
-  const [cards, rows, documents, presenceRows] = await Promise.all([
+  const [cards, rows, documents, presenceRows, frameKinds] = await Promise.all([
     listInstanceCards(),
     listCanvasStates(),
     getDb()
@@ -37,6 +38,7 @@ export async function GET(request: Request) {
       frameId: presenceTable.frameId,
       lastSeenAt: presenceTable.lastSeenAt,
     }).from(presenceTable),
+    listFrameKinds(),
   ])
   const now = Date.now()
   const canvasNames = new Map(store.layouts.map((layout) => [layout.id, layout.name]))
@@ -72,7 +74,10 @@ export async function GET(request: Request) {
   }))
 
   const virtualFrames = documents
-    .filter((document) => !cardIds.has(document.identifier))
+    .filter(
+      (document) =>
+        !cardIds.has(document.identifier) && frameKinds.get(document.identifier) !== 'revoked',
+    )
     .map((document) => ({
       id: document.identifier,
       name: document.name,

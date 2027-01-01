@@ -76,8 +76,8 @@ describe('review regressions', () => {
 
   it('buckets report limits per frame and keeps an aggregate wall allowance', () => {
     const report = read('app/api/canvas/report/route.ts')
-    expect(report).toContain('canvas-report:${frameId}:${caller}')
-    expect(report).toContain('canvas-report:all:${caller}')
+    expect(report).toContain('canvas-report:frame:${frameId}:${caller}')
+    expect(report).toContain('canvas-report:aggregate:${caller}')
     expect(report).toContain('64 * 60')
   })
 

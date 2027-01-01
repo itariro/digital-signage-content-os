@@ -131,7 +131,7 @@ describe('display authentication', () => {
       verifyDisplayAccess,
       verifyDisplayPageAccess,
     } = await import('@/lib/display-auth')
-    const now = Date.parse('2027-01-01T00:00:00.000Z')
+    const now = Date.now()
     const path = await createDisplaySetupPath('frame-a', now)
     expect(path).toContain('/frame/frame-a?setup=')
     const setup = displaySetupFromQuery({ setup: new URL(path, 'http://localhost').searchParams.get('setup') ?? '' })

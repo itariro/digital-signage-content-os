@@ -181,7 +181,7 @@ describe('GET /api/frames wall badges', () => {
     const { getTables } = await import('@/lib/db/tables')
     const { getCanvasState, putCanvasState } = await import('@/lib/canvas/state-store')
     const state = await getCanvasState('fa')
-    if (!state?.data.pending) return
+    if (!state?.data.pending) throw new Error('Expected a seeded pending deployment')
     await putCanvasState('fa', {
       ...state.data,
       pending: {

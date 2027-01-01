@@ -77,6 +77,7 @@ import {
 } from '@/lib/schedule-timeline'
 import type { Frame, FrameType } from './frame-switcher'
 import type { FrameOutputSummary } from '@/lib/frame-output'
+import { displayLinkEndpoint } from '@/lib/display-link'
 import { FrameScene } from '@/components/frame/frame-scene'
 import { useLiveData } from './widget-preview'
 import { cn } from '@/lib/utils'
@@ -636,6 +637,7 @@ export function SchedulePanel({
   const lastLocalSerializedRef = useRef(serializeSchedule(normalizeSchedule(schedule)))
   const prevFrameRef = useRef(activeFrameId)
   const frameGenerationRef = useRef(0)
+  const confirmedSchedulesRef = useRef<Map<string, FrameSchedule>>(new Map())
   const ownSaveSnapshotsRef = useRef<Set<string>>(new Set())
   const saveSeqRef = useRef(0)
   const saveChainRef = useRef<Promise<void>>(Promise.resolve())
@@ -696,6 +698,7 @@ export function SchedulePanel({
       const next = normalizeSchedule(nextInput)
       const serializedNext = serializeSchedule(next)
       const generation = frameGenerationRef.current
+      const targetFrameId = activeFrameId
       ownSaveSnapshotsRef.current.add(serializedNext)
       applyDraft(next)
       const seq = (saveSeqRef.current += 1)
@@ -703,6 +706,7 @@ export function SchedulePanel({
       const save = (next: FrameSchedule) => onSave(next)
       void enqueueSave(save, next).then(
         () => {
+          confirmedSchedulesRef.current.set(targetFrameId, next)
           if (generation !== frameGenerationRef.current) return
           if (seq === saveSeqRef.current && message) {
             toast.success(
@@ -732,13 +736,14 @@ export function SchedulePanel({
           ownSaveSnapshotsRef.current.delete(serializedNext)
           if (generation !== frameGenerationRef.current) return
           if (seq === saveSeqRef.current) {
-            applyDraft(before)
+            const confirmed = confirmedSchedulesRef.current.get(targetFrameId)
+            applyDraft(confirmed ?? before)
             toast.error(error instanceof Error ? error.message : 'Could not save schedule')
           }
         },
       )
     },
-    [applyDraft, enqueueSave, onSave],
+    [activeFrameId, applyDraft, enqueueSave, onSave],
   )
   commitRef.current = commit
 
@@ -768,7 +773,12 @@ export function SchedulePanel({
       ownSaveSnapshotsRef.current.delete(serialized)
       return
     }
-    if (!frameChanged && serialized === lastLocalSerializedRef.current) return
+    if (!frameChanged && serialized === lastLocalSerializedRef.current) {
+      if (!confirmedSchedulesRef.current.has(activeFrameId)) {
+        confirmedSchedulesRef.current.set(activeFrameId, normalized)
+      }
+      return
+    }
     if (frameChanged) {
       const pending = debounceRef.current
       if (pending) {
@@ -788,6 +798,7 @@ export function SchedulePanel({
     setDragPreview(null)
     setForm(null)
     setDayMessage('')
+    confirmedSchedulesRef.current.set(activeFrameId, normalized)
     applyDraft(normalized)
     setTzInput(normalized.timezone ?? '')
     setTzError('')
@@ -795,6 +806,7 @@ export function SchedulePanel({
 
   useEffect(
     () => () => {
+      frameGenerationRef.current += 1
       const pending = debounceRef.current
       if (pending) {
         clearTimeout(pending.timer)
@@ -1515,7 +1527,8 @@ export function SchedulePanel({
               nextChange &&
               nextChange.ruleId === rule.id &&
               piece.weekday === currentWeekday &&
-              piece.startMinutes === nextChange.minutes,
+              nextChange.minutes >= piece.startMinutes &&
+              nextChange.minutes < piece.endMinutes,
           )
           const edges = ruleMoveEdges(rule, piece)
           const duration = piece.endMinutes - piece.startMinutes
@@ -1825,7 +1838,8 @@ export function SchedulePanel({
                 nextChange &&
                 nextChange.ruleId === rule.id &&
                 piece.weekday === currentWeekday &&
-                piece.startMinutes === nextChange.minutes,
+                nextChange.minutes >= piece.startMinutes &&
+                nextChange.minutes < piece.endMinutes,
             )
             const edges = ruleMoveEdges(rule, piece)
             const duration = piece.endMinutes - piece.startMinutes
@@ -1903,8 +1917,7 @@ export function SchedulePanel({
   const nextRule = nextChange
     ? draft.rules.find((rule) => rule.id === nextChange.ruleId) ?? null
     : null
-  const displayHref =
-    activeFrame?.displayUrl ?? `/frame/${encodeURIComponent(activeFrameId)}`
+  const displayHref = displayLinkEndpoint(activeFrameId, { redirect: true })
 
   return (
     <div className="relative flex min-h-full flex-col bg-background text-foreground">
@@ -2685,7 +2698,7 @@ export function SchedulePanel({
                 Open frame display
               </a>
               <p className="text-pretty text-xs leading-relaxed text-muted-foreground">
-                {activeFrame?.displayUrl ? (
+                {activeFrame?.hosted ? (
                   <>
                     Use Open frame display to open or copy this frame&apos;s authorized setup
                     link. It follows this schedule and picks up saved edits within{' '}

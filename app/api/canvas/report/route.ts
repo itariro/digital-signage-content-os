@@ -31,8 +31,8 @@ export async function POST(request: NextRequest) {
   // wall's normal 10-second reports cannot exhaust another member's quota,
   // while a separate aggregate bucket still allows a full 64-screen wall.
   const caller = clientKey(request)
-  const frameLimit = checkLimit(`canvas-report:${frameId}:${caller}`, 60, 60_000)
-  const aggregateLimit = checkLimit(`canvas-report:all:${caller}`, 64 * 60, 60_000)
+  const frameLimit = checkLimit(`canvas-report:frame:${frameId}:${caller}`, 60, 60_000)
+  const aggregateLimit = checkLimit(`canvas-report:aggregate:${caller}`, 64 * 60, 60_000)
   if (!frameLimit.allowed || !aggregateLimit.allowed) {
     return NextResponse.json({ error: 'rate limited' }, { status: 429 })
   }

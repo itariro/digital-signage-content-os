@@ -1,6 +1,6 @@
 import crypto from 'node:crypto'
 import { eq } from 'drizzle-orm'
-import { getDb } from '@/lib/db'
+import { getDb, type Database } from '@/lib/db'
 import { getDatabaseMode } from '@/lib/db/mode'
 import { getTables } from '@/lib/db/tables'
 import { hashToken } from '@/lib/sync/auth'
@@ -114,11 +114,12 @@ export async function consumeDisplaySetupToken(
   const id = `display-setup-used:${parsed.nonce}`
   const [existing] = await getDb().select({ id: table.id }).from(table).where(eq(table.id, id)).limit(1)
   if (existing) return false
-  await getDb()
+  const inserted = await getDb()
     .insert(table)
     .values({ id, scope: 'display-setup-used', cursor: frameId, updatedAt: new Date(nowMs) })
     .onConflictDoNothing()
-  return true
+    .returning({ id: table.id })
+  return inserted.length > 0
 }
 
 /** Issue an independent scoped session so previewing a frame does not disconnect its display. */
@@ -173,9 +174,23 @@ export async function verifyDisplaySessionToken(
   )
 }
 
-export async function clearDisplaySession(frameId: string): Promise<void> {
+export function clearDisplaySession(frameId: string): Promise<void>
+export function clearDisplaySession(
+  frameId: string,
+  db: Pick<Database, 'delete'>,
+): void | Promise<void>
+export function clearDisplaySession(
+  frameId: string,
+  db?: Pick<Database, 'delete'>,
+): void | Promise<void> {
   const table = getTables().syncCheckpoints
-  await getDb().delete(table).where(eq(table.scope, `display-session:${frameId}`))
+  const query = (db ?? getDb()).delete(table).where(eq(table.scope, `display-session:${frameId}`))
+  const runnable = query as { run?: () => unknown } & PromiseLike<unknown>
+  if (typeof runnable.run === 'function') {
+    runnable.run()
+    return db ? undefined : Promise.resolve()
+  }
+  return Promise.resolve(runnable).then(() => undefined)
 }
 
 export function displaySetupFromQuery(
