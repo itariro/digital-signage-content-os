@@ -1,9 +1,9 @@
 import { eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
+import { DISPLAY_PRESENCE_FRESH_MS } from '@/lib/presence'
 
-/** A display that polled within this window counts as present for deployment. */
-export const DISPLAY_PRESENCE_FRESH_MS = 60_000
+export { DISPLAY_PRESENCE_FRESH_MS } from '@/lib/presence'
 const WRITE_THROTTLE_MS = 5_000
 
 export type DisplayPresence = {

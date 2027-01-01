@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { FrameAddMenu } from '@/components/editor/workspace/frame-add-menu'
-import { FrameFormDialog, emptyFrameForm } from '@/components/editor/frame-form-dialog'
+import { FrameFormDialog, emptyFrameForm, type FrameFormState } from '@/components/editor/frame-form-dialog'
 
 afterEach(cleanup)
 
@@ -116,8 +117,44 @@ describe('FrameFormDialog', () => {
     )
   })
 
-  it('preserves custom frame resolutions and rotates them when orientation changes', () => {
-    const onChange = vi.fn()
+  it('offers editable custom width and height fields from any preset', () => {
+    function Harness({ initial, existing }: { initial: FrameFormState; existing: boolean }) {
+      const [value, setValue] = useState(initial)
+      return (
+        <FrameFormDialog
+          open
+          value={value}
+          existingFrame={existing}
+          message=""
+          busy={false}
+          onOpenChange={vi.fn()}
+          onChange={setValue}
+          onSave={vi.fn()}
+        />
+      )
+    }
+
+    render(<Harness initial={emptyFrameForm()} existing={false} />)
+    expect(screen.queryByLabelText('Width (px)')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Custom 1920 × 1080' }))
+    expect(screen.getByLabelText('Width (px)')).toBeTruthy()
+    expect(screen.getByLabelText('Height (px)')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Width (px)'), { target: { value: '1366' } })
+    fireEvent.change(screen.getByLabelText('Height (px)'), { target: { value: '768' } })
+    expect((screen.getByLabelText('Width (px)') as HTMLInputElement).value).toBe('1366')
+    expect((screen.getByLabelText('Height (px)') as HTMLInputElement).value).toBe('768')
+
+    fireEvent.click(screen.getByRole('combobox', { name: 'Orientation' }))
+    const customPortrait = screen.getByRole('option', { name: 'Portrait' })
+    fireEvent.pointerDown(customPortrait)
+    fireEvent.click(customPortrait)
+
+    expect((screen.getByLabelText('Width (px)') as HTMLInputElement).value).toBe('768')
+    expect((screen.getByLabelText('Height (px)') as HTMLInputElement).value).toBe('1366')
+  })
+
+  it('opens an existing custom resolution with editable dimensions', () => {
     render(
       <FrameFormDialog
         open
@@ -126,20 +163,12 @@ describe('FrameFormDialog', () => {
         message=""
         busy={false}
         onOpenChange={vi.fn()}
-        onChange={onChange}
+        onChange={vi.fn()}
         onSave={vi.fn()}
       />,
     )
 
-    expect(screen.getByText('This existing custom resolution is preserved unless you choose a standard size.')).toBeTruthy()
-    fireEvent.click(screen.getByRole('combobox', { name: 'Orientation' }))
-    const customPortrait = screen.getByRole('option', { name: 'Portrait' })
-    fireEvent.pointerDown(customPortrait)
-    fireEvent.click(customPortrait)
-
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
-      resolutionWidth: '768',
-      resolutionHeight: '1366',
-    }))
+    expect((screen.getByLabelText('Width (px)') as HTMLInputElement).value).toBe('1366')
+    expect((screen.getByLabelText('Height (px)') as HTMLInputElement).value).toBe('768')
   })
 })

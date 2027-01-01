@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { createGridPreset, moveCanvasSlot } from '@/lib/canvas/arrangement'
+import {
+  createGridPreset,
+  gridDimensions,
+  gridNeedsReflow,
+  moveCanvasSlot,
+  reflowCanvasGrid,
+  resizeCanvasGrid,
+  type GridOperationResult,
+} from '@/lib/canvas/arrangement'
+import { canvasConfigSchema } from '@/lib/canvas/schema'
 import type { CanvasConfig, CanvasSlot } from '@/lib/types'
 
 function slot(id: string, frameId: string | null, cell?: CanvasSlot['cell']): CanvasSlot {
@@ -29,6 +38,11 @@ function config(slots: CanvasSlot[], overrides: Partial<CanvasConfig> = {}): Can
   }
 }
 
+function expectOk(result: GridOperationResult): CanvasConfig {
+  if (!result.ok) throw new Error(`Expected success, received ${result.code}: ${result.error}`)
+  return result.config
+}
+
 describe('canvas arrangement operations', () => {
   it('creates a row-major preset without changing slot identity or tuning', () => {
     const current = config([
@@ -37,7 +51,7 @@ describe('canvas arrangement operations', () => {
       slot('c', 'frame-c'),
     ], { arrangement: 'row', gridRows: undefined, gridColumns: undefined })
 
-    const next = createGridPreset(current, 2, 2)
+    const next = expectOk(createGridPreset(current, 2, 2))
 
     expect(next.arrangement).toBe('grid')
     expect(next.gridRows).toBe(2)
@@ -54,10 +68,19 @@ describe('canvas arrangement operations', () => {
     ])
   })
 
+  it('lets an empty draft enter grid mode with a 1×1 preset', () => {
+    const next = expectOk(createGridPreset(
+      config([], { arrangement: 'row', gridRows: undefined, gridColumns: undefined }),
+      1,
+      1,
+    ))
+    expect(next).toMatchObject({ arrangement: 'grid', gridRows: 1, gridColumns: 1, slots: [] })
+  })
+
   it('moves a legacy slot into a hole after resolving implicit cells', () => {
     const current = config([slot('a', 'frame-a'), slot('b', 'frame-b'), slot('c', 'frame-c')])
 
-    const next = moveCanvasSlot(current, 'b', { row: 1, col: 1 })
+    const next = expectOk(moveCanvasSlot(current, 'b', { row: 1, col: 1 }))
 
     expect(next.slots.map((entry) => entry.cell)).toEqual([
       { row: 0, col: 0 },
@@ -72,7 +95,7 @@ describe('canvas arrangement operations', () => {
       slot('b', 'frame-b', { row: 0, col: 1 }),
     ])
 
-    const next = moveCanvasSlot(current, 'a', { row: 0, col: 1 })
+    const next = expectOk(moveCanvasSlot(current, 'a', { row: 0, col: 1 }))
 
     expect(next.slots.map(({ id, frameId, cell }) => [id, frameId, cell])).toEqual([
       ['a', 'frame-a', { row: 0, col: 1 }],
@@ -80,15 +103,83 @@ describe('canvas arrangement operations', () => {
     ])
   })
 
+  it('keeps a 16-slot single-column legacy grid movable', () => {
+    const slots = Array.from({ length: 16 }, (_, index) => slot(`s${index}`, `f${index}`))
+    const current = config(slots, { gridColumns: 1, gridRows: undefined })
+
+    const next = expectOk(moveCanvasSlot(current, 's0', { row: 15, col: 0 }))
+
+    expect(next.gridRows).toBe(16)
+    expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
+  it('rejects moving slots in a legacy grid that needs reflow', () => {
+    const slots = Array.from({ length: 17 }, (_, index) => slot(`s${index}`, `f${index}`))
+    const current = config(slots, { gridColumns: 1, gridRows: undefined, gap: 0 })
+    current.slots = current.slots.map((entry) => ({ ...entry, scale: 0.5, offset: { x: 0, y: 0 } }))
+
+    const result = moveCanvasSlot(current, 's0', { row: 1, col: 0 })
+
+    expect(result).toMatchObject({ ok: false, code: 'E_REFLOW_REQUIRED' })
+    expect(gridNeedsReflow(current)).toBe(true)
+  })
+
+  it('reflows a 17-row legacy grid into a valid arrangement', () => {
+    const slots = Array.from({ length: 17 }, (_, index) => slot(`s${index}`, `f${index}`))
+    const current = config(slots, { gridColumns: 1, gridRows: undefined })
+    current.slots = current.slots.map((entry) => ({ ...entry, scale: 0.5, offset: { x: 0, y: 0 } }))
+
+    const next = expectOk(reflowCanvasGrid(current))
+
+    expect(gridDimensions(next)).toEqual({ rows: 9, columns: 2 })
+    expect(gridNeedsReflow(next)).toBe(false)
+    expect(next.slots).toHaveLength(17)
+    expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
+  it('validates grid dimension changes through the service operation', () => {
+    const current = config([
+      slot('a', 'frame-a', { row: 0, col: 0 }),
+      slot('b', 'frame-b', { row: 1, col: 0 }),
+    ])
+    expect(expectOk(resizeCanvasGrid(current, 3, 4))).toMatchObject({ gridRows: 3, gridColumns: 4 })
+    expect(resizeCanvasGrid(current, 0, 4)).toMatchObject({ ok: false, code: 'E_DIMENSIONS' })
+    expect(resizeCanvasGrid(current, 1, 1)).toMatchObject({ ok: false, code: 'E_CAPACITY' })
+    expect(resizeCanvasGrid(current, 2, 1)).toMatchObject({ ok: true })
+    expect(resizeCanvasGrid(config([
+      slot('a', 'frame-a', { row: 1, col: 0 }),
+      slot('b', 'frame-b', { row: 0, col: 0 }),
+    ]), 1, 2)).toMatchObject({ ok: false, code: 'E_OCCUPIED_CELLS' })
+  })
+
   it('rejects missing slots and cells outside the supported grid', () => {
     const current = config([slot('a', 'frame-a')])
 
-    expect(() => moveCanvasSlot(current, 'missing', { row: 0, col: 0 })).toThrow('Unknown canvas slot')
-    expect(() => moveCanvasSlot(current, 'a', { row: 16, col: 0 })).toThrow('Grid position is out of range')
-    expect(() => moveCanvasSlot(current, 'a', { row: 0, col: 2 })).toThrow('Grid position exceeds configured columns')
-    expect(() => createGridPreset(current, 17, 2)).toThrow('Grid dimensions must be between 1 and 16')
-    expect(() => createGridPreset(current, 1, 1)).not.toThrow()
-    expect(() => createGridPreset(config([slot('a', 'a'), slot('b', 'b')]), 1, 1))
-      .toThrow('Grid dimensions cannot contain all existing slots')
+    expect(moveCanvasSlot(current, 'missing', { row: 0, col: 0 })).toMatchObject({
+      ok: false,
+      code: 'E_UNKNOWN_SLOT',
+      error: 'Unknown canvas slot: missing',
+    })
+    expect(moveCanvasSlot(current, 'a', { row: 16, col: 0 })).toMatchObject({
+      ok: false,
+      code: 'E_POSITION',
+      error: 'Grid position is out of range',
+    })
+    expect(moveCanvasSlot(current, 'a', { row: 0, col: 2 })).toMatchObject({
+      ok: false,
+      code: 'E_POSITION',
+      error: 'Grid position exceeds configured columns',
+    })
+    expect(createGridPreset(current, 17, 2)).toMatchObject({
+      ok: false,
+      code: 'E_DIMENSIONS',
+      error: 'Grid dimensions must be between 1 and 16',
+    })
+    expect(createGridPreset(current, 1, 1)).toMatchObject({ ok: true })
+    expect(createGridPreset(config([slot('a', 'a'), slot('b', 'b')]), 1, 1)).toMatchObject({
+      ok: false,
+      code: 'E_CAPACITY',
+      error: 'Grid dimensions cannot contain all existing slots',
+    })
   })
 })

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { useState } from 'react'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CanvasGridEditor } from '@/components/editor/canvas-admin/canvas-grid-editor'
@@ -10,7 +11,7 @@ const frame: CanvasFrame = {
   id: 'frame-a',
   name: 'Lobby display',
   type: 'physical',
-  lastSeenAt: '2027-01-01T12:00:00.000Z',
+  lastSeenAt: new Date().toISOString(),
   screenWidthMm: null,
   screenHeightMm: null,
   inCanvas: null,
@@ -108,6 +109,115 @@ describe('CanvasGridEditor', () => {
       ['slot-a', frame.id, { row: 0, col: 1 }],
       ['slot-b', secondFrame.id, { row: 0, col: 0 }],
     ])
+  })
+
+  it('shows stale physical and virtual frames as not connected', () => {
+    const stalePhysical: CanvasFrame = {
+      ...frame,
+      lastSeenAt: new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+    }
+    const staleVirtual: CanvasFrame = {
+      ...frame,
+      id: 'virtual-old',
+      name: 'Old virtual',
+      type: 'virtual',
+      lastSeenAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+    }
+    const config = makeConfig({
+      gridColumns: 2,
+      slots: [
+        { id: 'slot-a', frameId: stalePhysical.id, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 0, col: 0 } },
+        { id: 'slot-b', frameId: staleVirtual.id, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 0, col: 1 } },
+      ],
+    })
+    render(<CanvasGridEditor canvasId="wall-a" config={config} frames={[stalePhysical, staleVirtual]} onChange={vi.fn()} />)
+
+    expect(screen.getByRole('button', { name: 'Lobby display, physical frame, Not connected, row 1, column 1' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Old virtual, virtual frame, Not connected, row 1, column 2' })).toBeTruthy()
+  })
+
+  it('accepts multi-digit row values without resetting on the first digit', () => {
+    const onChange = vi.fn()
+    const config = makeConfig({
+      gridRows: 2,
+      gridColumns: 2,
+      slots: [{ id: 'slot-a', frameId: null, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 1, col: 0 } }],
+    })
+    render(<CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={onChange} />)
+    const rowsInput = screen.getByLabelText('Rows') as HTMLInputElement
+
+    fireEvent.change(rowsInput, { target: { value: '1' } })
+    expect(rowsInput.value).toBe('1')
+    expect(onChange).not.toHaveBeenCalled()
+
+    fireEvent.change(rowsInput, { target: { value: '12' } })
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ gridRows: 12, gridColumns: 2 }))
+  })
+
+  it('keeps a keyboard entry cell after shrinking the grid below the focused cell', () => {
+    function Harness() {
+      const [config, setConfig] = useState(makeConfig({
+        gridRows: 2,
+        gridColumns: 2,
+        slots: [{ id: 'slot-a', frameId: null, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 0, col: 0 } }],
+      }))
+      return <CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={setConfig} />
+    }
+    render(<Harness />)
+
+    const lastCell = screen.getByRole('button', { name: 'Empty slot, row 2, column 2' })
+    fireEvent.focus(lastCell)
+    expect(lastCell.tabIndex).toBe(0)
+
+    fireEvent.change(screen.getByLabelText('Rows'), { target: { value: '1' } })
+
+    const remaining = screen.getByRole('button', { name: 'Empty slot, row 1, column 2' })
+    expect(remaining.tabIndex).toBe(0)
+    expect(screen.getAllByRole('button').filter((button) => button.tabIndex === 0 && button.getAttribute('aria-label')?.startsWith('Empty slot'))).toHaveLength(1)
+  })
+
+  it('resets the focused cell when a preset removes its row', () => {
+    function Harness() {
+      const [config, setConfig] = useState(makeConfig({
+        gridRows: 2,
+        gridColumns: 2,
+        slots: [{ id: 'slot-a', frameId: null, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 0, col: 0 } }],
+      }))
+      return <CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={setConfig} />
+    }
+    render(<Harness />)
+
+    const lastCell = screen.getByRole('button', { name: 'Empty slot, row 2, column 2' })
+    fireEvent.focus(lastCell)
+    expect(lastCell.tabIndex).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: '1×1' }))
+
+    const remaining = screen.getByRole('button', { name: 'Empty slot, row 1, column 1' })
+    expect(remaining.tabIndex).toBe(0)
+  })
+
+  it('offers an explicit reflow action for legacy grids over 16 rows', () => {
+    const onChange = vi.fn()
+    const config = makeConfig({
+      gridRows: undefined,
+      gridColumns: 1,
+      slots: Array.from({ length: 17 }, (_, index) => ({
+        id: `slot-${index}`,
+        frameId: null,
+        offset: { x: 0, y: 0 },
+        scale: 1,
+      })),
+    })
+    render(<CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={onChange} />)
+
+    expect(screen.getByRole('alert').textContent).toContain('17 × 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Reflow grid' }))
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({
+      gridRows: 9,
+      gridColumns: 2,
+      slots: expect.arrayContaining([expect.objectContaining({ id: 'slot-16', cell: { row: 8, col: 0 } })]),
+    }))
   })
 
   it('disables frames owned by another live or scheduled wall', () => {

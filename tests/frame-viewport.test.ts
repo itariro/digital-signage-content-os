@@ -19,4 +19,13 @@ describe('resolveFrameViewport', () => {
       height: 576,
     })
   })
+
+  it('fits an explicit portrait orientation inside a landscape box', () => {
+    expect(resolveFrameViewport(1024, 768, false)).toEqual({
+      landscape: false,
+      scale: 768 / 1920,
+      width: 432,
+      height: 768,
+    })
+  })
 })

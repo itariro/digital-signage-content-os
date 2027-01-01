@@ -32,14 +32,15 @@ describe('review regressions', () => {
 
   it('opens workspace frame administration from a panel=frames request and keeps it reachable', () => {
     const editor = read('components/editor/editor.tsx')
-    expect(editor).toContain('initialPanel={initialPanel}')
+    expect(editor).toContain("canManageFrames && initialPanel === 'frames' ? 'frames' : null")
+    expect(editor).toContain("initialPanel === 'frames' ? 'frames' : 'dashboard'")
+    expect(editor).toContain('initialView={frameAdminInitialView}')
     const workspace = read('components/editor/console-frame-workspace.tsx')
-    expect(workspace).toContain("useState(initialPanel === 'frames')")
-    expect(workspace).toContain("frameType(target) === 'physical' ? target.id : null")
-    expect(workspace).toContain('Enrolled devices and enrollment')
-    expect(workspace).toContain('Use Frame administration to issue an enrollment code.')
-    expect(workspace).toContain('<Dialog')
-    expect(workspace).toContain('DialogContent')
+    expect(workspace).toContain('onOpenFrameAdmin')
+    expect(workspace).toContain("onEnrollPhysical={() => onOpenFrameAdmin?.(undefined, 'frames')}")
+    expect(workspace).toContain('frameType(target) === \'physical\' ? target.id : undefined')
+    const panel = read('components/editor/frame-admin-panel.tsx')
+    expect(panel).toContain('initialView')
   })
 
   it('does not silently select another enrolled device for a controlled missing id', () => {

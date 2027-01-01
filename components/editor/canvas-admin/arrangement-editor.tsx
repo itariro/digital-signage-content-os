@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, CheckCircle2, Plus, Trash2 } from 'lucide-react'
 import { ColorField, EditorButton, IconButton, SelectField, SliderField } from '@/components/editor/controls'
 import { resolveGeometry, resolveGridCells, validateGeometry, type FrameScreenSize } from '@/lib/canvas/geometry'
@@ -44,6 +44,7 @@ export function ArrangementEditor({
   onChange: (layout: Layout) => void
 }) {
   const config = layout.canvas as CanvasConfig
+  const [arrangementMessage, setArrangementMessage] = useState('')
   const frameSizes = useMemo<FrameScreenSize[]>(
     () => frames.map((frame) => ({ id: frame.id, screenWidthMm: frame.screenWidthMm, screenHeightMm: frame.screenHeightMm })),
     [frames],
@@ -81,11 +82,14 @@ export function ArrangementEditor({
     }
 
     const slots = [...config.slots, slot]
-    const cell = resolveGridCells({ ...config, slots }, slots.length).at(-1)
-    if (!cell || cell.row >= 16) return
+    const cells = resolveGridCells({ ...config, slots }, slots.length)
+    const cell = cells.at(-1)
+    if (!cell || cell.row >= 16 || cell.col >= 16) return
+    const gridRows = Math.max(config.gridRows ?? 1, ...cells.map((entry) => entry.row + 1))
+    if (gridRows > 16) return
     updateConfig({
       ...config,
-      gridRows: Math.max(config.gridRows ?? 1, cell.row + 1),
+      gridRows,
       slots: [...config.slots, { ...slot, cell }],
     })
   }
@@ -133,15 +137,22 @@ export function ArrangementEditor({
             onChange={(v) => {
               const arrangement = v as CanvasConfig['arrangement']
               if (arrangement !== 'grid') {
+                setArrangementMessage('')
                 updateConfig({ ...config, arrangement })
                 return
               }
               const columns = Math.min(
                 16,
-                Math.max(config.gridColumns ?? Math.ceil(Math.sqrt(config.slots.length)), Math.ceil(config.slots.length / 16)),
+                Math.max(1, config.gridColumns ?? Math.ceil(Math.sqrt(config.slots.length)), Math.ceil(config.slots.length / 16)),
               )
               const rows = Math.min(16, Math.max(config.gridRows ?? 1, Math.ceil(config.slots.length / columns)))
-              updateConfig(createGridPreset(config, rows, columns))
+              const result = createGridPreset(config, rows, columns)
+              if (!result.ok) {
+                setArrangementMessage(result.error)
+                return
+              }
+              setArrangementMessage('')
+              updateConfig(result.config)
             }}
           />
           <SelectField
@@ -160,6 +171,9 @@ export function ArrangementEditor({
             onChange={(v) => updateConfig({ ...config, gap: v })}
           />
         </div>
+        {arrangementMessage ? (
+          <p role="alert" className="px-4 pb-3 text-xs text-destructive">{arrangementMessage}</p>
+        ) : null}
       </ConsolePanel>
 
       {config.arrangement === 'grid' ? (

@@ -12,7 +12,7 @@ const panelSources = Object.fromEntries(
   ]),
 )
 const shellSources = Object.fromEntries(
-  ['editor', 'editor-drawer', 'top-bar', 'canvas', 'frame-switcher', 'preview-overlay'].map((name) => [
+  ['editor', 'editor-drawer', 'top-bar', 'canvas', 'frame-switcher', 'frame-form-dialog', 'console-sidebar', 'preview-overlay'].map((name) => [
     name,
     readFileSync(path.join(root, `components/editor/${name}.tsx`), 'utf8'),
   ]),
@@ -88,13 +88,23 @@ describe('editor visual system', () => {
   })
 
   it('uses shared action components for shell text and icon actions', () => {
-    const { editor, 'editor-drawer': drawer, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
+    const {
+      editor,
+      'editor-drawer': drawer,
+      'top-bar': topBar,
+      'frame-switcher': frameSwitcher,
+      'frame-form-dialog': frameFormDialog,
+      'console-sidebar': consoleSidebar,
+      'preview-overlay': preview,
+      canvas,
+    } = shellSources
     const layoutSettings = panelSources['layout-settings']
 
-    expect(editor).toContain('import { IconButton } from')
+    expect(consoleSidebar).toContain('import { IconButton } from')
+    expect(consoleSidebar).toContain('<IconButton')
     expect(editor).toContain('<EditorDrawer')
     expect(drawer).toContain('<IconButton label={`Close ${title} panel`} onClick={onClose}>')
-    expect(editor).toMatch(/<IconButton\s+label="Widgets"/)
+    expect(editor).toContain("id: 'widgets'")
 
     expect(topBar).toContain('aria-label="Preview layout"')
     expect(topBar).toContain('onClick={onPreview}')
@@ -104,19 +114,21 @@ describe('editor visual system', () => {
     expect(layoutSettings).toContain('<IconButton label="Undo (⌘Z)"')
     expect(layoutSettings).toContain('<IconButton label="Redo (⇧⌘Z)"')
 
-    expect(frameSwitcher).toMatch(/<EditorButton type="button" variant="primary"[^>]*onClick=\{saveFrame\}>[\s\S]*?Save frame/)
-    expect(frameSwitcher).toMatch(/<EditorButton type="button" variant="quiet"[^>]*onClick=\{\(\) => setEditing\(null\)\}>[\s\S]*?Cancel/)
-    expect(frameSwitcher.match(/<EditorButton\b/g)).toHaveLength(3)
+    expect(frameSwitcher).toMatch(/<FrameFormDialog[\s\S]*?onSave=\{\(\) => void saveFrame\(\)\}/)
+    expect(frameSwitcher.match(/<EditorButton\b/g)).toHaveLength(1)
+    expect(frameFormDialog).toContain('<EditorButton type="button" variant="quiet"')
+    expect(frameFormDialog).toMatch(/<EditorButton type="button" variant="quiet"[\s\S]*?Cancel/)
+    expect(frameFormDialog).toMatch(/<EditorButton type="submit" variant="primary"[\s\S]*?Save changes/)
     expect(frameSwitcher).toContain('aria-label={`Edit ${frame.name}`}')
     expect(frameSwitcher).toContain('aria-label={`Remove ${frame.name}`}')
-    expect(frameSwitcher).toContain('onClick={() => void removeFrame(frame)}')
+    expect(frameSwitcher).toContain('onClick={() => removeFrame(frame)}')
     expect(frameSwitcher).toContain("from '@/components/ui/popover'")
 
     expect(preview).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+autoFocus\s+onClick=\{onClose\}\s+className=/)
   })
 
   it('keeps shell action callbacks and canvas interactions wired', () => {
-    const { editor, 'top-bar': topBar, canvas } = shellSources
+    const { editor, 'top-bar': topBar, 'console-sidebar': consoleSidebar, canvas } = shellSources
     const layoutSettings = panelSources['layout-settings']
 
     for (const handler of ['onPreview', 'onSave']) {
@@ -124,10 +136,11 @@ describe('editor visual system', () => {
     }
     expect(layoutSettings).toContain('onClick={onExport}')
     expect(canvas).toContain('onClick={onToggleNight}')
-    expect(editor).toContain("toggleDrawer('widgets', event.currentTarget)")
-    expect(editor).toContain("toggleDrawer('frames', event.currentTarget)")
-    expect(editor).toContain("toggleDrawer(panel.id, event.currentTarget)")
-    expect(editor).toContain("toggleDrawer('properties', event.currentTarget)")
+    expect(editor).toContain('<ConsoleSidebar')
+    expect(editor).toContain('onSelect={selectSidebarItem}')
+    expect(editor).toContain("toggleDrawer(id as DrawerId, trigger)")
+    expect(editor).toContain("setFrameAdminInitialView('dashboard')")
+    expect(consoleSidebar).toContain('onClick={(event) => onSelect(id, event.currentTarget)}')
 
     expect(canvas).toContain('onDrop(JSON.parse(raw) as DropPayload, pointFromEvent(e.clientX, e.clientY))')
     expect(canvas).toContain('onPointerDown={() => editor.select([])}')
@@ -226,7 +239,8 @@ describe('editor visual system', () => {
   it('keeps administration views and workflows connected to their existing handlers', () => {
     const { panel, frames, conflicts, audit } = adminSources
 
-    expect(panel).toContain("const [view, setView] = useState<FrameAdminView>('dashboard')")
+    expect(panel).toContain("initialView = 'dashboard'")
+    expect(panel).toContain('const [view, setView] = useState<FrameAdminView>(initialView)')
     expect(panel).toContain("onClick={() => setView('dashboard')}")
     expect(panel).toContain("view === 'frames' && <FramesTab />")
     expect(panel).toContain("view === 'conflicts' && <ConflictsTab />")

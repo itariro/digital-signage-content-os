@@ -1,10 +1,11 @@
 'use client'
 
 import useSWR from 'swr'
+import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
 import type { FrameStore, LayoutSettings, WeatherData } from '@/lib/types'
 
 const fetcher = async (url: string, { signal }: { signal?: AbortSignal } = {}) => {
-  const res = await fetch(url, { signal, credentials: 'include' })
+  const res = await fetch(url, { signal, credentials: 'include', headers: { [OPERATOR_REQUEST_HEADER]: '1' } })
   if (!res.ok) throw new Error('Request failed')
   return res.json()
 }

@@ -56,6 +56,7 @@ export function useCanvasLibrary() {
   const { store } = useFrameStore(EMPTY_CANVAS_LIBRARY_STORE, CANVAS_LIBRARY_ID)
   const { data } = useSWR<{ store: FrameStore; frames: CanvasFrame[] }>('/api/canvas/library', fetcher, {
     revalidateOnFocus: false,
+    refreshInterval: 15_000,
     fallbackData: { store: EMPTY_CANVAS_LIBRARY_STORE, frames: [] },
   })
 

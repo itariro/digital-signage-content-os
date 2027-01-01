@@ -109,4 +109,22 @@ describe('FramePreview', () => {
 
     expect(screen.getByRole('alert').textContent).toContain('Could not load the live canvas preview: Request failed')
   })
+
+  it('keeps the cached canvas preview while flagging a failed refresh as stale', () => {
+    mocks.useCanvasOutput.mockReturnValue({
+      snapshot: null,
+      model: {},
+      clock: SYSTEM_CLOCK,
+      syncedNow: () => Date.parse('2025-01-01T12:00:00.000Z'),
+      loading: false,
+      error: 'Request failed',
+    })
+
+    render(<FramePreview frame={canvasFrame} store={store} now={null} />)
+
+    expect(screen.getByTestId('live-canvas-preview')).toBeTruthy()
+    expect(screen.getByRole('alert').textContent).toContain('Could not refresh the live canvas preview: Request failed')
+    expect(screen.getByText('Preview may be stale or offline')).toBeTruthy()
+    expect(screen.getByText(/Last known output on/)).toBeTruthy()
+  })
 })

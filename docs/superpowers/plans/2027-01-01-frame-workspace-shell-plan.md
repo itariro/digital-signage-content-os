@@ -1,4 +1,4 @@
-# Frame Workspace Shell and Views Implementation Plan
+# Frame workspace shell and views implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -196,7 +196,7 @@ git add components/editor/frame-form-dialog.tsx components/editor/frame-switcher
 git commit -m "Add frame actions to the workspace directory" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
-## Task 3: Show frame type and Canvas management in the workspace sidebar
+## Task 3: Show frame type and canvas management in the workspace sidebar
 
 **Files:**
 - Modify: `components/editor/console-sidebar.tsx`
@@ -239,7 +239,7 @@ git add components/editor/console-sidebar.tsx components/editor/workspace/frame-
 git commit -m "Identify frame types in the workspace directory" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
-## Task 4: Replace Albums with a frame-specific Performance view
+## Task 4: Replace albums with a frame-specific performance view
 
 **Files:**
 - Create: `components/editor/workspace/frame-performance.tsx`
@@ -278,7 +278,7 @@ git add components/editor/workspace/frame-performance.tsx components/editor/cons
 git commit -m "Add selected-frame performance view" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
-## Task 5: Make Preview reflect the selected frame output
+## Task 5: Make preview reflect the selected frame output
 
 **Files:**
 - Modify: `components/editor/console-frame-workspace.tsx`

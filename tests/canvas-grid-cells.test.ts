@@ -106,4 +106,24 @@ describe('canvas explicit grid cells', () => {
     expect(geometry.width).toBe(4 * 1080)
     expect(geometry.height).toBe(3 * 1920)
   })
+
+  it('keeps a legacy grid without gridRows at its occupied width', () => {
+    const geometry = resolveGeometry(makeConfig([
+      slot('a', { row: 0, col: 0 }),
+      slot('b', { row: 0, col: 1 }),
+    ], 4))
+
+    expect(geometry.width).toBe(2 * 1080)
+    expect(geometry.height).toBe(1920)
+  })
+
+  it('preserves the configured grid origin for leading empty cells', () => {
+    const geometry = resolveGeometry(makeConfig([
+      slot('a', { row: 1, col: 1 }),
+    ], 2, 2))
+
+    expect(geometry.width).toBe(2 * 1080)
+    expect(geometry.height).toBe(2 * 1920)
+    expect(geometry.slots.map((entry) => [entry.x, entry.y])).toEqual([[1080, 1920]])
+  })
 })

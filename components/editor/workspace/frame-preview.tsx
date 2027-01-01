@@ -6,6 +6,7 @@ import { FrameScene } from '@/components/frame/frame-scene'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { resolveDisplay, clockParts } from '@/lib/schedule'
 import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
+import { resolveFrameViewport } from '@/lib/frame-viewport'
 import type { Frame } from '@/lib/frame-directory'
 import { FRAME_HEIGHT, FRAME_WIDTH, type FrameStore } from '@/lib/types'
 import { useWeather } from '@/hooks/use-frame-store'
@@ -26,7 +27,7 @@ export function FramePreview({
   showingId?: string | null
 }) {
   const boxRef = useRef<HTMLDivElement>(null)
-  const [scale, setScale] = useState(0)
+  const [box, setBox] = useState({ width: 0, height: 0 })
   const canvasOutput = useCanvasOutput(frame.id)
   const canvasNow = canvasOutput.syncedNow()
   const localNow = now?.getTime() ?? Date.now()
@@ -59,6 +60,8 @@ export function FramePreview({
   const weather = useWeather(layout?.settings ?? FALLBACK_WEATHER)
   const album = store.albums.find((entry) => entry.id === layout?.settings.albumId) ?? null
   const landscape = frame.resolutionWidth > frame.resolutionHeight
+  const viewport = resolveFrameViewport(box.width, box.height, landscape)
+  const scale = viewport.scale
   const resolution = `${frame.resolutionWidth} × ${frame.resolutionHeight} px`
   const canvasResolved = now
     ? resolveDisplay(store, clockParts(new Date(canvasNow), timezone))
@@ -69,15 +72,15 @@ export function FramePreview({
   const night = showCanvas ? canvasNight : localResolved?.night ? store.schedule.night : null
 
   useEffect(() => {
-    const box = boxRef.current
-    if (!box || typeof ResizeObserver === 'undefined') return
+    const boxElement = boxRef.current
+    if (!boxElement || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      const widthUnit = landscape ? FRAME_HEIGHT : FRAME_WIDTH
-      const heightUnit = landscape ? FRAME_WIDTH : FRAME_HEIGHT
-      setScale(Math.min(width / widthUnit, height / heightUnit))
+      setBox((current) => (
+        current.width === width && current.height === height ? current : { width, height }
+      ))
     })
-    observer.observe(box)
+    observer.observe(boxElement)
     return () => observer.disconnect()
   }, [landscape, layout?.id])
 
@@ -94,14 +97,21 @@ export function FramePreview({
       <div ref={boxRef} className="flex min-h-0 w-full flex-1 items-center justify-center overflow-hidden">
         {showCanvas ? (
           canvasOutput.model ? (
-            <div className="h-full min-h-0 w-full overflow-hidden rounded-lg shadow-lg ring-4 ring-[var(--bezel)]">
-              <CanvasOutputPreview
-                model={canvasOutput.model}
-                clock={canvasOutput.clock}
-                syncedNow={canvasOutput.syncedNow}
-                night={night}
-                frameId={frame.id}
-              />
+            <div className="flex h-full min-h-0 w-full flex-col items-center gap-2">
+              {canvasOutput.error ? (
+                <p role="alert" className="max-w-md px-4 text-center text-xs text-destructive">
+                  Could not refresh the live canvas preview: {canvasOutput.error}. Showing the last known state.
+                </p>
+              ) : null}
+              <div className="min-h-0 w-full flex-1 overflow-hidden rounded-lg shadow-lg ring-4 ring-[var(--bezel)]">
+                <CanvasOutputPreview
+                  model={canvasOutput.model}
+                  clock={canvasOutput.clock}
+                  syncedNow={canvasOutput.syncedNow}
+                  night={night}
+                  frameId={frame.id}
+                />
+              </div>
             </div>
           ) : (
             <p className="max-w-sm px-4 text-center text-xs text-muted-foreground" role={canvasOutput.error ? 'alert' : 'status'}>
@@ -116,8 +126,8 @@ export function FramePreview({
           <div
             className="relative overflow-hidden rounded-lg shadow-lg ring-4 ring-[var(--bezel)]"
             style={{
-              width: (landscape ? FRAME_HEIGHT : FRAME_WIDTH) * scale,
-              height: (landscape ? FRAME_WIDTH : FRAME_HEIGHT) * scale,
+              width: viewport.width,
+              height: viewport.height,
             }}
           >
             <div
@@ -147,7 +157,11 @@ export function FramePreview({
       <figcaption className="flex flex-wrap items-center justify-center gap-x-2 text-xs text-muted-foreground">
         {showCanvas ? (
           <>
-            <span>Now playing <span className="font-medium text-foreground">{canvasLabel}</span></span>
+            <span>
+              {canvasOutput.error ? 'Last known output on ' : 'Now playing '}
+              <span className="font-medium text-foreground">{canvasLabel}</span>
+            </span>
+            {canvasOutput.error ? <span className="text-destructive">Preview may be stale or offline</span> : null}
             {liveOutput?.count ? <span>Slot {liveOutput.marker ?? 1} of {liveOutput.count}</span> : null}
           </>
         ) : (

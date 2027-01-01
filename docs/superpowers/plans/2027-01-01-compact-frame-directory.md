@@ -1,4 +1,4 @@
-# Compact Frame Directory Implementation Plan
+# Compact frame directory implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -16,7 +16,7 @@
 - Modify `components/editor/frame-switcher.tsx` to narrow the popover, use one column, remove layout assignment, and supply card telemetry/actions.
 - Create `tests/frame-switcher-directory.test.tsx` for picker layout, telemetry, actions, and selection behavior.
 
-### Task 1: Add Frame Directory behavior tests
+### Task 1: Add frame directory behavior tests
 
 **Files:**
 - Create: `tests/frame-switcher-directory.test.tsx`

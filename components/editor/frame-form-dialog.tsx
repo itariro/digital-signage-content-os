@@ -1,5 +1,6 @@
 'use client'
 
+import { useEffect, useRef, useState } from 'react'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
@@ -60,6 +61,13 @@ export function FrameFormDialog({
   onSave: () => void
 }) {
   const resolution = getResolutionSelection(value)
+  const [customMode, setCustomMode] = useState(!resolution.preset)
+  const previousOpen = useRef(open)
+
+  useEffect(() => {
+    if (open && !previousOpen.current) setCustomMode(!getResolutionSelection(value).preset)
+    previousOpen.current = open
+  }, [open, value])
 
   function setPreset(presetId: string, orientation = resolution.orientation) {
     const preset = RESOLUTION_PRESETS.find((item) => item.id === presetId)
@@ -71,9 +79,18 @@ export function FrameFormDialog({
     })
   }
 
+  function selectResolution(presetId: string) {
+    if (presetId === 'custom') {
+      setCustomMode(true)
+      return
+    }
+    setCustomMode(false)
+    setPreset(presetId)
+  }
+
   function setOrientation(next: Orientation) {
     if (next === resolution.orientation) return
-    if (resolution.preset) {
+    if (!customMode && resolution.preset) {
       setPreset(resolution.preset.id, next)
       return
     }
@@ -131,11 +148,11 @@ export function FrameFormDialog({
               <FieldLabel>Resolution</FieldLabel>
               <ToggleGroup
                 aria-label="Resolution"
-                value={[resolution.value]}
-                onValueChange={(next) => next[0] && setPreset(next[0])}
+                value={[customMode ? 'custom' : resolution.value]}
+                onValueChange={(next) => next[0] && selectResolution(next[0])}
                 variant="outline"
                 spacing={1}
-                className="grid w-full grid-cols-2 sm:grid-cols-4"
+                className="grid w-full grid-cols-2 sm:grid-cols-5"
               >
                 {RESOLUTION_PRESETS.map((preset) => (
                   <ToggleGroupItem
@@ -150,23 +167,49 @@ export function FrameFormDialog({
                     </span>
                   </ToggleGroupItem>
                 ))}
-                {!resolution.preset && (
-                  <ToggleGroupItem
-                    value="custom"
-                    aria-label={`Custom ${value.resolutionWidth} × ${value.resolutionHeight}`}
-                    className="h-14 min-w-0 flex-col gap-0.5 px-1 sm:col-span-2"
-                  >
-                    <span className="text-sm font-semibold">Custom</span>
-                    <span className="text-[10px] text-muted-foreground">
-                      {value.resolutionWidth} × {value.resolutionHeight}
-                    </span>
-                  </ToggleGroupItem>
-                )}
+                <ToggleGroupItem
+                  value="custom"
+                  aria-label={`Custom ${value.resolutionWidth} × ${value.resolutionHeight}`}
+                  className="h-14 min-w-0 flex-col gap-0.5 px-1"
+                >
+                  <span className="text-sm font-semibold">Custom</span>
+                  <span className="text-[10px] text-muted-foreground">
+                    {value.resolutionWidth} × {value.resolutionHeight}
+                  </span>
+                </ToggleGroupItem>
               </ToggleGroup>
+              {customMode ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <Field className="gap-1">
+                    <FieldLabel htmlFor="frame-resolution-width">Width (px)</FieldLabel>
+                    <Input
+                      id="frame-resolution-width"
+                      type="number"
+                      min={1}
+                      inputMode="numeric"
+                      required
+                      value={value.resolutionWidth}
+                      onChange={(event) => onChange({ ...value, resolutionWidth: event.target.value })}
+                    />
+                  </Field>
+                  <Field className="gap-1">
+                    <FieldLabel htmlFor="frame-resolution-height">Height (px)</FieldLabel>
+                    <Input
+                      id="frame-resolution-height"
+                      type="number"
+                      min={1}
+                      inputMode="numeric"
+                      required
+                      value={value.resolutionHeight}
+                      onChange={(event) => onChange({ ...value, resolutionHeight: event.target.value })}
+                    />
+                  </Field>
+                </div>
+              ) : null}
               <FieldDescription>
-                {resolution.preset
-                  ? 'Choose a standard size, then set the display orientation.'
-                  : 'This existing custom resolution is preserved unless you choose a standard size.'}
+                {customMode
+                  ? 'Enter the display width and height in pixels.'
+                  : 'Choose a standard size, then set the display orientation.'}
               </FieldDescription>
             </Field>
             <SelectField

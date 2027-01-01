@@ -13,8 +13,18 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { createGridPreset, moveCanvasSlot, type GridPosition } from '@/lib/canvas/arrangement'
+import {
+  createGridPreset,
+  gridDimensions,
+  gridNeedsReflow,
+  moveCanvasSlot,
+  reflowCanvasGrid,
+  resizeCanvasGrid,
+  type GridPosition,
+} from '@/lib/canvas/arrangement'
 import { resolveGridCells } from '@/lib/canvas/geometry'
+import { classifyConnectionState } from '@/lib/console/telemetry-types'
+import { DISPLAY_PRESENCE_FRESH_MS, isPresenceFresh } from '@/lib/presence'
 import type { CanvasConfig } from '@/lib/types'
 import type { CanvasFrame } from '@/hooks/use-canvas-library'
 import { ConsolePanel } from '../frame-admin/console-panel'
@@ -48,11 +58,15 @@ function sameCell(left: Cell, right: Cell): boolean {
   return left.row === right.row && left.col === right.col
 }
 
-function frameState(frame: CanvasFrame, canvasId: string): string {
+function frameState(frame: CanvasFrame, canvasId: string, nowMs: number): string {
   if (frame.inCanvas && frame.inCanvas.canvasId !== canvasId) {
     return `${frame.inCanvas.state} on ${frame.inCanvas.name}`
   }
-  return frame.lastSeenAt ? 'Online' : 'Not connected'
+  if (!frame.lastSeenAt) return 'Not connected'
+  if (frame.type === 'virtual') {
+    return isPresenceFresh(frame.lastSeenAt, nowMs, DISPLAY_PRESENCE_FRESH_MS) ? 'Online' : 'Not connected'
+  }
+  return classifyConnectionState(frame.lastSeenAt, nowMs) === 'online' ? 'Online' : 'Not connected'
 }
 
 function typeBadge(frame: CanvasFrame) {
@@ -68,8 +82,10 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
     () => resolveGridCells(config, config.slots.length),
     [config],
   )
-  const rows = Math.min(16, Math.max(config.gridRows ?? 1, ...resolvedCells.map((cell) => cell.row + 1)))
-  const columns = Math.min(16, Math.max(config.gridColumns ?? 1, ...resolvedCells.map((cell) => cell.col + 1)))
+  const gridSize = useMemo(() => gridDimensions(config), [config])
+  const rows = gridSize.rows
+  const columns = gridSize.columns
+  const needsReflow = useMemo(() => gridNeedsReflow(config), [config])
   const slotsByCell = useMemo(
     () => new Map(resolvedCells.map((cell, index) => [keyOf(cell), config.slots[index]])),
     [config.slots, resolvedCells],
@@ -80,18 +96,39 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
     [config.slots],
   )
   const availableFrames = frames.filter((frame) => !assignedIds.has(frame.id))
+  const nowMs = Date.now()
   const [pickedFrameId, setPickedFrameId] = useState<string | null>(null)
   const [focusedCell, setFocusedCell] = useState<Cell>({ row: 0, col: 0 })
   const [dropCell, setDropCell] = useState<Cell | null>(null)
   const [message, setMessage] = useState('')
+  const [rowInput, setRowInput] = useState(String(rows))
+  const [columnInput, setColumnInput] = useState(String(columns))
   const cellButtons = useRef(new Map<string, HTMLButtonElement>())
   const focusGridAfterPick = useRef(false)
+
+  const visibleFocusedCell: Cell = {
+    row: Math.min(focusedCell.row, Math.max(0, rows - 1)),
+    col: Math.min(focusedCell.col, Math.max(0, columns - 1)),
+  }
+
+  useEffect(() => {
+    if (visibleFocusedCell.row === focusedCell.row && visibleFocusedCell.col === focusedCell.col) return
+    setFocusedCell(visibleFocusedCell)
+  }, [visibleFocusedCell.row, visibleFocusedCell.col, focusedCell.row, focusedCell.col])
+
+  useEffect(() => {
+    setRowInput(String(rows))
+  }, [rows])
+
+  useEffect(() => {
+    setColumnInput(String(columns))
+  }, [columns])
 
   useEffect(() => {
     if (!focusGridAfterPick.current) return
     focusGridAfterPick.current = false
-    cellButtons.current.get(keyOf(focusedCell))?.focus()
-  }, [focusedCell, pickedFrameId])
+    cellButtons.current.get(keyOf(visibleFocusedCell))?.focus()
+  }, [focusedCell, pickedFrameId, visibleFocusedCell.row, visibleFocusedCell.col])
 
   function focusCell(cell: Cell) {
     focusGridAfterPick.current = true
@@ -126,13 +163,14 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
 
     const sourceSlot = config.slots.find((slot) => slot.frameId === frameId)
     if (sourceSlot) {
-      try {
-        onChange(moveCanvasSlot(config, sourceSlot.id, destination))
-        setPickedFrameId(null)
-        setMessage(`${frame.name} moved to row ${destination.row + 1}, column ${destination.col + 1}.`)
-      } catch (error) {
-        setMessage(error instanceof Error ? error.message : 'Could not move this frame.')
+      const result = moveCanvasSlot(config, sourceSlot.id, destination)
+      if (!result.ok) {
+        setMessage(result.error)
+        return
       }
+      onChange(result.config)
+      setPickedFrameId(null)
+      setMessage(`${frame.name} moved to row ${destination.row + 1}, column ${destination.col + 1}.`)
       return
     }
 
@@ -160,37 +198,67 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
     setMessage(`${frame.name} assigned to row ${destination.row + 1}, column ${destination.col + 1}.`)
   }
 
-  function updateDimensions(nextRows: number, nextColumns: number) {
-    if (
-      !Number.isInteger(nextRows) ||
-      !Number.isInteger(nextColumns) ||
-      nextRows < 1 ||
-      nextColumns < 1 ||
-      nextRows > 16 ||
-      nextColumns > 16
-    ) {
-      setMessage('Grid rows and columns must be between 1 and 16.')
-      return
-    }
-    if (config.slots.length > nextRows * nextColumns) {
-      setMessage('The grid must have at least one cell for every existing slot.')
-      return
-    }
-    if (resolvedCells.some((cell) => cell.row >= nextRows || cell.col >= nextColumns)) {
-      setMessage('Move frames into the smaller grid before reducing its dimensions.')
-      return
+  function updateDimensions(nextRows: number, nextColumns: number, showError: boolean): boolean {
+    const result = resizeCanvasGrid(config, nextRows, nextColumns)
+    if (!result.ok) {
+      if (showError) setMessage(result.error)
+      return false
     }
     setMessage('')
-    onChange({ ...config, gridRows: nextRows, gridColumns: nextColumns })
+    onChange(result.config)
+    return true
+  }
+
+  function onRowInputChange(value: string) {
+    setRowInput(value)
+    if (value.trim() === '') return
+    updateDimensions(Number(value), columns, false)
+  }
+
+  function onColumnInputChange(value: string) {
+    setColumnInput(value)
+    if (value.trim() === '') return
+    updateDimensions(rows, Number(value), false)
+  }
+
+  function commitRowInput() {
+    const parsed = Number(rowInput)
+    if (parsed === rows) {
+      setMessage('')
+      setRowInput(String(rows))
+      return
+    }
+    if (!updateDimensions(parsed, columns, true)) setRowInput(String(rows))
+  }
+
+  function commitColumnInput() {
+    const parsed = Number(columnInput)
+    if (parsed === columns) {
+      setMessage('')
+      setColumnInput(String(columns))
+      return
+    }
+    if (!updateDimensions(rows, parsed, true)) setColumnInput(String(columns))
   }
 
   function selectPreset(nextRows: number, nextColumns: number) {
-    try {
-      setMessage('')
-      onChange(createGridPreset(config, nextRows, nextColumns))
-    } catch (error) {
-      setMessage(error instanceof Error ? error.message : 'Could not apply this grid preset.')
+    setMessage('')
+    const result = createGridPreset(config, nextRows, nextColumns)
+    if (!result.ok) {
+      setMessage(result.error)
+      return
     }
+    onChange(result.config)
+  }
+
+  function reflowGrid() {
+    const result = reflowCanvasGrid(config)
+    if (!result.ok) {
+      setMessage(result.error)
+      return
+    }
+    onChange(result.config)
+    setMessage(`Reflowed the grid to ${result.config.gridRows} × ${result.config.gridColumns}.`)
   }
 
   function moveFocus(cell: Cell, rowDelta: number, columnDelta: number, hasPickedFrame: boolean) {
@@ -261,8 +329,12 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
               type="number"
               min={1}
               max={16}
-              value={rows}
-              onChange={(event) => updateDimensions(Number(event.currentTarget.value), columns)}
+              value={rowInput}
+              onChange={(event) => onRowInputChange(event.currentTarget.value)}
+              onBlur={commitRowInput}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
               className="h-9 font-mono text-xs tabular-nums"
             />
           </Field>
@@ -273,8 +345,12 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
               type="number"
               min={1}
               max={16}
-              value={columns}
-              onChange={(event) => updateDimensions(rows, Number(event.currentTarget.value))}
+              value={columnInput}
+              onChange={(event) => onColumnInputChange(event.currentTarget.value)}
+              onBlur={commitColumnInput}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') event.currentTarget.blur()
+              }}
               className="h-9 font-mono text-xs tabular-nums"
             />
           </Field>
@@ -296,6 +372,24 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
             })}
           </div>
         </div>
+
+        {needsReflow ? (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <span>
+              This legacy grid uses {rows} × {columns}, above the 16-row or 16-column limit. Reflow it to keep every slot editable.
+            </span>
+            <button
+              type="button"
+              onClick={reflowGrid}
+              className="min-h-9 rounded-md border border-destructive/40 bg-background px-3 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              Reflow grid
+            </button>
+          </div>
+        ) : null}
 
         <div className="grid gap-3 @xl:grid-cols-[minmax(0,1fr)_minmax(15rem,0.8fr)]">
           <div className="flex min-w-0 flex-col gap-2">
@@ -332,7 +426,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
                       const foreignOwner = frame?.inCanvas && frame.inCanvas.canvasId !== canvasId
                       const cellIsDropTarget = dropCell !== null && sameCell(dropCell, cell)
                       const accessibleName = frame
-                        ? `${frame.name}, ${frame.type} frame, ${frameState(frame, canvasId)}, row ${row + 1}, column ${col + 1}`
+                        ? `${frame.name}, ${frame.type} frame, ${frameState(frame, canvasId, nowMs)}, row ${row + 1}, column ${col + 1}`
                         : `Empty slot, row ${row + 1}, column ${col + 1}`
                       return (
                         <div key={keyOf(cell)} role="gridcell" aria-rowindex={row + 1} aria-colindex={col + 1}>
@@ -342,7 +436,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
                               else cellButtons.current.delete(keyOf(cell))
                             }}
                             type="button"
-                            tabIndex={sameCell(focusedCell, cell) ? 0 : -1}
+                            tabIndex={sameCell(visibleFocusedCell, cell) ? 0 : -1}
                             aria-label={accessibleName}
                             draggable={Boolean(frame && !foreignOwner)}
                             onFocus={() => setFocusedCell(cell)}
@@ -386,7 +480,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
                                 <span className="w-full truncate text-[11px] font-medium text-foreground">{frame.name}</span>
                                 <span className="flex w-full flex-wrap items-center gap-1">
                                   {typeBadge(frame)}
-                                  <span className="truncate text-[10px] text-muted-foreground">{frameState(frame, canvasId)}</span>
+                                  <span className="truncate text-[10px] text-muted-foreground">{frameState(frame, canvasId, nowMs)}</span>
                                 </span>
                               </span>
                             ) : (
@@ -468,7 +562,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
                         <span className="max-w-full truncate text-xs font-medium text-foreground">{frame.name}</span>
                         <span className="flex flex-wrap items-center gap-1">
                           {typeBadge(frame)}
-                          <span className="text-[10px] text-muted-foreground">{frameState(frame, canvasId)}</span>
+                          <span className="text-[10px] text-muted-foreground">{frameState(frame, canvasId, nowMs)}</span>
                         </span>
                       </span>
                       {pickedFrameId === frame.id && <span className="shrink-0 text-[10px] text-primary">Selected</span>}

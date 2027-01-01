@@ -19,7 +19,7 @@ vi.mock('@/components/ui/popover', () => ({
 
 import { fetchFrames, FrameSwitcher } from '@/components/editor/frame-switcher'
 
-function render(props: { localNowMs?: number; canvasNowMs?: number } = {}) {
+function render(props: { currentFrameId?: string; localNowMs?: number; canvasNowMs?: number } = {}) {
   return renderToStaticMarkup(createElement(FrameSwitcher, {
     currentFrameId: 'home',
     onSelectFrame: () => true,
@@ -58,7 +58,8 @@ describe('FrameSwitcher frame list', () => {
     const html = render()
     expect(html).toContain('Home')
     expect(html).toContain('Local')
-    expect(html).toContain('aria-pressed="true"')
+    const homeButton = html.match(/<button[^>]*aria-label="Select Home"[^>]*>/)?.[0] ?? ''
+    expect(homeButton).toContain('aria-pressed="true"')
   })
 
   it('renders an empty list when /api/frames returns an error object', () => {
@@ -102,7 +103,7 @@ describe('FrameSwitcher frame list', () => {
         running: false,
       },
     }]
-    const html = render()
+    const html = render({ currentFrameId: 'inst-1' })
     expect(html).toContain('Enrolled as')
     expect(html).toContain('inst-1')
     expect(html).toContain('console.example.com')
@@ -144,7 +145,7 @@ describe('FrameSwitcher frame list', () => {
         running: false,
       },
     }]
-    const html = render({ localNowMs: localNow, canvasNowMs: canvasNow })
+    const html = render({ currentFrameId: 'inst-1', localNowMs: localNow, canvasNowMs: canvasNow })
     expect(html).toContain('Scheduled canvas Preview Wall, album Sync Check, slot 2 of 3 starts in 42s; screen still shows Morning')
     expect(html).toContain('Synced 2m ago')
     expect(html).not.toContain('Local layout is overridden')
@@ -174,7 +175,7 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('screen shows canvas background, slot 2 of 3')
   })
 
-  it('selects the configured fallback layout while the output shows the effective layout', () => {
+  it('shows the configured layout badge while the output summary shows the effective layout', () => {
     state.frames = [{
       ...frame,
       layoutId: 'l1',
@@ -199,7 +200,8 @@ describe('FrameSwitcher frame list', () => {
     }]
     const html = render()
     expect(html).toContain('Screen: local layout Evening')
-    expect(html).toContain('data-slot="select-value" class="flex flex-1 text-left">Morning</span>')
+    expect(html).toMatch(/<span[^>]*>Morning<\/span>/)
+    expect(html).not.toContain('data-slot="select-value"')
   })
 
   it('shows a sync error instead of unpaired status', () => {

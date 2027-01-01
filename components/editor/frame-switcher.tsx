@@ -145,9 +145,15 @@ export function FrameSwitcher({
 
   async function copyFrameUrl(frame: Frame) {
     try {
-      const freshLink = await fetchFreshDisplayLink(frame.id)
-      const url = new URL(freshLink, window.location.origin)
-      await navigator.clipboard.writeText(url.toString())
+      const urlPromise = fetchFreshDisplayLink(frame.id).then((fresh) =>
+        new URL(fresh, window.location.origin).toString(),
+      )
+      if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
+        const blobPromise = urlPromise.then((value) => new Blob([value], { type: 'text/plain' }))
+        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })])
+      } else {
+        await navigator.clipboard.writeText(await urlPromise)
+      }
       toast.success('Frame URL copied')
     } catch {
       toast.error('Could not copy the frame URL')

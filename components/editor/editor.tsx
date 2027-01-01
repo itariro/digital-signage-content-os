@@ -102,7 +102,7 @@ export function Editor({
   initialPanel?: 'frames' | null
   initialSection?: 'layouts' | 'albums' | 'schedule' | 'experiences' | 'canvas' | null
   onNavigate?: (view: ConsoleView) => void
-  onDirtyChange?: (dirty: boolean) => void
+  onDirtyChange?: (dirty: boolean, version: number) => void
 }) {
   const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
@@ -110,7 +110,7 @@ export function Editor({
   const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
   const { state, dirty } = editor
   const now = useNow()
-  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => onDirtyChange?.(dirty, state.version), [dirty, state.version, onDirtyChange])
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
   const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
@@ -184,7 +184,9 @@ export function Editor({
     canManageFrames && initialPanel === 'frames' ? 'frames' : null,
   )
   const [frameAdminSelectedId, setFrameAdminSelectedId] = useState<string | null>(null)
-  const [frameAdminInitialView, setFrameAdminInitialView] = useState<'dashboard' | 'frames'>('dashboard')
+  const [frameAdminInitialView, setFrameAdminInitialView] = useState<'dashboard' | 'frames'>(
+    () => (initialPanel === 'frames' ? 'frames' : 'dashboard'),
+  )
   const initialSectionApplied = useRef(false)
   useEffect(() => {
     if (initialSectionApplied.current || !initialSection) return
@@ -489,6 +491,10 @@ export function Editor({
   }
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    const target = e.target
+    if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
+      return
+    }
     const mod = e.metaKey || e.ctrlKey
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault()

@@ -10,6 +10,7 @@ import { getDatabaseMode } from '@/lib/db/mode'
 import { remoteEntityId } from '@/lib/sync/ids'
 import { isLibraryFrame } from '@/lib/canvas/library'
 import { authorizeDisplayOrOperator, displayUnauthorized } from '@/lib/display-auth'
+import { isOperatorRequest } from '@/lib/operator-request'
 import { recordDisplayPresence } from '@/lib/display-presence'
 import type { CanvasState } from '@/lib/types'
 
@@ -59,7 +60,7 @@ export async function GET(request: Request) {
     screenHeightMm: frame.screenHeightMm ?? null,
   }))
   const frame = frameRows.find((entry) => entry.identifier === entityId)
-  if (!isLibraryFrame(frameId) && access.display) {
+  if (!isLibraryFrame(frameId) && access.display && !isOperatorRequest(request)) {
     await recordDisplayPresence(frameId, { userAgent: request.headers.get('user-agent') })
   }
   return NextResponse.json(

@@ -171,6 +171,20 @@ describe('GET /api/canvas/state', () => {
     const res = await GET(new NextRequest('http://localhost/api/canvas/state?frame=bad%20frame'))
     expect(res.status).toBe(400)
   })
+
+  it('does not count console preview polls as display presence', async () => {
+    const { GET } = await import('@/app/api/canvas/state/route')
+    const { NextRequest } = await import('next/server')
+    const { getDisplayPresence } = await import('@/lib/display-presence')
+
+    await GET(new NextRequest('http://localhost/api/canvas/state?frame=frame-a', {
+      headers: { 'x-mural-operator-request': '1' },
+    }))
+    expect(await getDisplayPresence('frame-a')).toBeNull()
+
+    await GET(new NextRequest('http://localhost/api/canvas/state?frame=frame-a'))
+    expect((await getDisplayPresence('frame-a'))?.frameId).toBe('frame-a')
+  })
 })
 
 describe('POST /api/canvas/report', () => {

@@ -1,4 +1,4 @@
-# Compact Frame Directory Design
+# Compact frame directory design
 
 ## Goal
 

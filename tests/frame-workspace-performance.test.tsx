@@ -35,6 +35,15 @@ describe('FramePerformance', () => {
     expect(screen.getByTestId('dashboard').getAttribute('data-mode')).toBe('console')
   })
 
+  it('remounts the dashboard when the selected physical frame changes', () => {
+    const { rerender } = render(<FramePerformance frame={makeFrame('physical-1', 'physical')} />)
+    const first = screen.getByTestId('dashboard')
+    rerender(<FramePerformance frame={makeFrame('physical-2', 'physical')} />)
+    const second = screen.getByTestId('dashboard')
+    expect(second).not.toBe(first)
+    expect(second.getAttribute('data-instance-id')).toBe('physical-2')
+  })
+
   it('explains that local browser displays do not report console telemetry', () => {
     render(<FramePerformance frame={makeFrame('home', 'local')} />)
 

@@ -30,6 +30,7 @@ import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
 import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
+import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
 
@@ -60,7 +61,11 @@ function frameType(frame: Frame): 'physical' | 'virtual' | 'pending' | 'local' {
 }
 
 async function fetchStore(url: string): Promise<FrameStore> {
-  const response = await fetch(url, { credentials: 'include', cache: 'no-store' })
+  const response = await fetch(url, {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: { [OPERATOR_REQUEST_HEADER]: '1' },
+  })
   if (!response.ok) throw new Error(`Could not load frame content (HTTP ${response.status})`)
   return response.json() as Promise<FrameStore>
 }
@@ -149,9 +154,10 @@ export function ConsoleFrameWorkspace({
   onOpenCanvas,
   onOpenFrameAdmin,
 }: ConsoleFrameWorkspaceProps) {
+  const [tab, setTab] = useState<WorkspaceTab>('preview')
   const { data, error, isLoading, mutate } = useSWR<Frame[]>('/api/frames', fetchFrames, {
     revalidateOnFocus: true,
-    refreshInterval: 30_000,
+    refreshInterval: tab === 'preview' ? 15_000 : 30_000,
   })
   const now = useNow()
   const frames = useMemo(() => (Array.isArray(data) ? data : []), [data])
@@ -162,10 +168,11 @@ export function ConsoleFrameWorkspace({
   const [directoryWidth, resizeDirectory] = usePaneWidth('mural.workspace.directory-width', DIRECTORY_PANE)
   const [detailsWidth, resizeDetails] = usePaneWidth('mural.workspace.details-width', DETAILS_PANE)
   const [detailsOpen, setDetailsOpen] = useState(true)
-  const [tab, setTab] = useState<WorkspaceTab>('preview')
   const [frameForm, setFrameForm] = useState<FrameFormState | null>(null)
   const [frameFormBusy, setFrameFormBusy] = useState(false)
   const [frameFormMessage, setFrameFormMessage] = useState('')
+  const [restoreBusy, setRestoreBusy] = useState(false)
+  const [restoreMessage, setRestoreMessage] = useState('')
   const scrollRef = useRef<HTMLDivElement>(null)
   const restoredRef = useRef(false)
 
@@ -239,7 +246,10 @@ export function ConsoleFrameWorkspace({
   const {
     data: selectedStore,
     error: storeError,
-  } = useSWR<FrameStore>(storeKey, fetchStore, { revalidateOnFocus: false })
+  } = useSWR<FrameStore>(storeKey, fetchStore, {
+    revalidateOnFocus: false,
+    refreshInterval: tab === 'preview' ? 15_000 : 0,
+  })
 
   async function saveSchedule(next: FrameSchedule) {
     if (!selected) return
@@ -277,6 +287,43 @@ export function ConsoleFrameWorkspace({
   function openVirtualFrameForm() {
     setFrameForm(emptyFrameForm())
     setFrameFormMessage('')
+  }
+
+  async function restoreMissingFrame() {
+    if (!selected || restoreBusy) return
+    setRestoreBusy(true)
+    setRestoreMessage('')
+    try {
+      const response = await fetch('/api/frames', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: selected.id,
+          name: selected.name,
+          resolutionWidth: selected.resolutionWidth,
+          resolutionHeight: selected.resolutionHeight,
+          screenWidthMm: selected.screenWidthMm ?? '',
+          screenHeightMm: selected.screenHeightMm ?? '',
+        }),
+      })
+      if (!response.ok) {
+        const result: unknown = await response.json().catch(() => null)
+        const error = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
+          ? result.error
+          : `Could not restore frame record (HTTP ${response.status})`
+        throw new Error(error)
+      }
+      if (storeKey) {
+        const restoredStore = await fetchStore(storeKey)
+        await mutateCache(storeKey, restoredStore, { revalidate: false })
+      }
+      await mutate()
+    } catch (error) {
+      setRestoreMessage(error instanceof Error ? error.message : 'Could not restore the frame record.')
+    } finally {
+      setRestoreBusy(false)
+    }
   }
 
   async function createVirtualFrame() {
@@ -412,6 +459,24 @@ export function ConsoleFrameWorkspace({
   if (!selected) return null
   const type = frameType(selected)
   const status = frameStatus(selected)
+  const missingDocument = selected.needsAttention === 'missing-document'
+  const missingFrameNotice = (
+    <div className="flex flex-col items-center gap-3 p-6 text-center" role="alert">
+      <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+        This enrolled frame has no content document yet. Restore the frame record to preview and edit it.
+      </p>
+      <Button
+        type="button"
+        variant="outline"
+        className="min-h-10 gap-1.5 text-xs"
+        disabled={restoreBusy}
+        onClick={() => void restoreMissingFrame()}
+      >
+        {restoreBusy ? 'Restoring…' : 'Restore frame record'}
+      </Button>
+      {restoreMessage ? <p className="text-[11px] text-destructive">{restoreMessage}</p> : null}
+    </div>
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
@@ -480,7 +545,9 @@ export function ConsoleFrameWorkspace({
 
             <TabsContent value="preview" className="flex min-h-0 flex-1 overflow-hidden outline-none">
               <div className="flex min-w-0 flex-1 flex-col bg-muted/30 p-4">
-                {storeError ? (
+                {missingDocument ? (
+                  missingFrameNotice
+                ) : storeError ? (
                   <p className="text-xs text-muted-foreground">Could not load this frame&apos;s preview.</p>
                 ) : !selectedStore ? (
                   <Skeleton className="mx-auto h-full min-h-48 w-full max-w-3xl rounded-lg bg-muted" />
@@ -498,7 +565,9 @@ export function ConsoleFrameWorkspace({
             </TabsContent>
 
             <TabsContent value="schedule" className="min-h-0 flex-1 overflow-y-auto overscroll-contain outline-none">
-              {storeError ? (
+              {missingDocument ? (
+                missingFrameNotice
+              ) : storeError ? (
                 <p className="p-3 text-xs text-muted-foreground">Could not load this frame&apos;s schedule.</p>
               ) : !selectedStore ? (
                 <div className="flex flex-col gap-2 p-3" role="status" aria-label="Loading schedule">

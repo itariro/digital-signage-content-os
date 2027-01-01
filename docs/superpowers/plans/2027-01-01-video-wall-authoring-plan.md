@@ -1,4 +1,4 @@
-# Video Wall Authoring Implementation Plan
+# Video wall authoring implementation plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
@@ -173,7 +173,7 @@ git add lib/canvas/arrangement.ts tests/canvas-arrangement-operations.test.ts
 git commit -m "Add video wall grid placement helpers" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
-## Task 3: Surface physical and virtual members in the Canvas library
+## Task 3: Surface physical and virtual members in the canvas library
 
 **Files:**
 - Modify: `app/api/canvas/library/route.ts`
@@ -237,7 +237,7 @@ type CanvasGridEditorProps = {
 }
 ```
 
-Render preset buttons for 1×1, 2×2, 1×4, and 2×4 plus row and column controls bounded to 1–16. Render a cell button for every configured coordinate, frame cards in an available-members tray, and a visible type/status label on each card. A pointer drag places a frame; dropping on an occupied cell swaps assignments. Keyboard users pick up a frame with Space/Enter, move the target with arrow keys, assign with Enter, and cancel with Escape. Keep a select-based reassignment control for touch and screen-reader users.
+Render preset buttons for 1×1, 2×2, 1×4, and 2×4 plus row and column controls bounded to 1 to 16. Render a cell button for every configured coordinate, frame cards in an available-members tray, and a visible type/status label on each card. A pointer drag places a frame; dropping on an occupied cell swaps assignments. Keyboard users pick up a frame with Space/Enter, move the target with arrow keys, assign with Enter, and cancel with Escape. Keep a select-based reassignment control for touch and screen-reader users.
 
 - [ ] **Step 4: Prevent duplicate assignment in the UI**
 
@@ -249,7 +249,7 @@ In `ArrangementEditor`, render `CanvasGridEditor` when `config.arrangement === '
 
 - [ ] **Step 6: Use video-wall language in the Canvas library**
 
-In `LayoutsTab`, label the Canvas list “Video walls” and the create action “New video wall”. Continue creating `kind: 'canvas'` layouts through `createLayout`; preserve saved names and existing deployment buttons.
+In `LayoutsTab`, label the Canvas list "Video walls" and the create action "New video wall". Continue creating `kind: 'canvas'` layouts through `createLayout`; preserve saved names and existing deployment buttons.
 
 - [ ] **Step 7: Run Canvas editor tests**
 
@@ -264,7 +264,7 @@ git add components/editor/canvas-admin/canvas-grid-editor.tsx components/editor/
 git commit -m "Add a visual video wall arranger" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
 ```
 
-## Task 5: Preview a live Canvas slot in the selected-frame Preview tab
+## Task 5: Preview a live canvas slot in the selected-frame preview tab
 
 **Files:**
 - Modify: `components/editor/workspace/frame-preview.tsx`

@@ -1,4 +1,4 @@
-# Frame Workspace and Video Wall Design
+# Frame workspace and video wall design
 
 **Date:** 2027-01-01
 
