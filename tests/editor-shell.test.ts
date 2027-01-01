@@ -49,7 +49,7 @@ describe('editor navigation shell', () => {
     expect(editorSource).not.toContain('<WidgetToolbar')
     expect(editorSource).toContain('<Inspector')
     expect(editorSource).toContain('<Canvas')
-    expect(editorSource).toContain('w-72')
+    expect(editorSource).toContain('lg:w-86')
     expect(editorSource).toContain("{activeDrawer === 'layers' && <LayersPanel")
     expect(editorSource).toContain("{activeDrawer === 'layouts' && (")
     expect(editorSource).toContain("{activeDrawer === 'albums' && <AlbumsPanel")

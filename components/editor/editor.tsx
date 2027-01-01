@@ -67,7 +67,7 @@ const DRAWER_CONFIGS: Record<DrawerId, EditorDrawerConfig> = {
   schedule: { size: 'extra-large', minWidth: 720, maxWidth: '100%', resizable: true },
   notifications: { size: 'compact', minWidth: 320, resizable: true },
   experiences: { size: 'medium', minWidth: 360, resizable: true },
-  properties: { size: 'compact', minWidth: 320, resizable: true },
+  properties: { size: 'custom', width: 504, minWidth: 360, maxWidth: '100%', resizable: true },
 }
 
 function errorMessage(e: unknown) {
@@ -310,6 +310,12 @@ export function Editor({
 
   function confirmDiscard() {
     return !dirty || window.confirm('You have unsaved changes. Discard them?')
+  }
+
+  function selectFrame(id: string) {
+    if (id === viewFrameId || !confirmDiscard()) return false
+    window.location.assign(`/?frame=${encodeURIComponent(id)}`)
+    return true
   }
 
   function openLayout(id: string, source = store.layouts) {
@@ -608,12 +614,12 @@ export function Editor({
           clerkEnabled={clerkEnabled}
           localNowMs={now?.getTime() ?? Date.now()}
           canvasNowMs={singleFrame ? localCanvas.syncedNow() : undefined}
-          editor={editor}
-          isActive={store.activeId === state.layoutId}
+          dirty={dirty}
           saving={saving}
           onSave={save}
           onPreview={() => setPreviewOpen(true)}
-          onExport={exportLayout}
+          currentFrameId={viewFrameId}
+          onSelectFrame={selectFrame}
           onBackToWorkspace={!singleFrame && frameId ? () => window.location.assign('/') : undefined}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -758,6 +764,13 @@ export function Editor({
                     editor={editor}
                     customFonts={store.customFonts}
                     albums={liveAlbums}
+                    frameName={localDirectoryFrame?.name ?? (viewFrameId === 'home' ? 'Home frame' : viewFrameId)}
+                    isActive={store.activeId === state.layoutId}
+                    saving={saving}
+                    onSave={save}
+                    onPreview={() => setPreviewOpen(true)}
+                    onExport={exportLayout}
+                    onSetOnFrame={() => activate(state.layoutId)}
                     onOpenAlbums={() => {
                       setOpenAlbumId(state.settings.albumId)
                       showDrawer('albums')
@@ -768,12 +781,19 @@ export function Editor({
             </EditorDrawer>
           </main>
 
-          <aside aria-label="Inspector" className="editor-panel hidden min-h-0 flex-col overflow-hidden border-l border-border lg:flex lg:h-full lg:w-72 lg:shrink-0">
+          <aside aria-label="Inspector" className="editor-panel hidden min-h-0 flex-col overflow-hidden border-l border-border lg:flex lg:h-full lg:w-86 lg:shrink-0">
             <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
               <Inspector
                 editor={editor}
                 customFonts={store.customFonts}
                 albums={liveAlbums}
+                frameName={localDirectoryFrame?.name ?? (viewFrameId === 'home' ? 'Home frame' : viewFrameId)}
+                isActive={store.activeId === state.layoutId}
+                saving={saving}
+                onSave={save}
+                onPreview={() => setPreviewOpen(true)}
+                onExport={exportLayout}
+                onSetOnFrame={() => activate(state.layoutId)}
                 onOpenAlbums={() => {
                   setOpenAlbumId(state.settings.albumId)
                   showDrawer('albums')

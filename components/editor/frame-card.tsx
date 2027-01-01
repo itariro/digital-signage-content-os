@@ -3,7 +3,7 @@
 import { ExternalLink, Monitor, MonitorPlay } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import type { Frame, FrameType } from './frame-switcher'
+import type { Frame, FrameType } from '@/lib/frame-directory'
 import { StatusBadge } from './frame-admin/status-badge'
 import type { StatusTone } from './frame-admin/format'
 
@@ -17,6 +17,7 @@ export type FrameCardProps = {
   onOpenEditor?: (id: string) => void
   onViewDetails?: (id: string) => void
   showDetailsButton?: boolean
+  showOutputLine?: boolean
 }
 
 const TYPE_LABEL: Record<FrameType, string> = {
@@ -33,6 +34,8 @@ function frameType(frame: Frame): FrameType {
 }
 
 function statusOf(frame: Frame): { label: string; tone: StatusTone } {
+  if (frame.needsAttention) return { label: 'Needs attention', tone: 'danger' }
+  if (frame.type === 'pending') return { label: 'Awaiting check-in', tone: 'warning' }
   const mode = frame.output?.mode
   if (mode === 'canvas') return { label: 'On wall', tone: 'info' }
   if (mode === 'identify') return { label: 'Identify', tone: 'warning' }
@@ -61,10 +64,16 @@ export function FrameCard({
   onOpenEditor,
   onViewDetails,
   showDetailsButton = false,
+  showOutputLine = true,
 }: FrameCardProps) {
   const type = frameType(frame)
   const status = statusOf(frame)
   const line = outputLine(frame)
+  const typeLabel = frame.needsAttention === 'revoked'
+    ? 'Revoked'
+    : frame.needsAttention === 'missing-document'
+      ? 'Missing record'
+      : TYPE_LABEL[type]
 
   const sizeClasses: Record<FrameCardSize, string> = {
     S: 'p-2',
@@ -135,7 +144,7 @@ export function FrameCard({
 
             <div className="mt-2 flex flex-wrap items-center gap-1">
               <Badge variant="secondary" className="text-[10px]">
-                {TYPE_LABEL[type]}
+                {typeLabel}
               </Badge>
               <StatusBadge tone={status.tone} dot>
                 {status.label}
@@ -153,7 +162,7 @@ export function FrameCard({
               </p>
             )}
 
-            {line && <p className="mt-1.5 line-clamp-2 text-[10px] text-muted-foreground">{line}</p>}
+            {showOutputLine && line && <p className="mt-1.5 line-clamp-2 text-[10px] text-muted-foreground">{line}</p>}
           </div>
         </div>
       </button>

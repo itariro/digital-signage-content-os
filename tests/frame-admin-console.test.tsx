@@ -159,6 +159,30 @@ describe('FrameAdminDashboard', () => {
     expect(screen.getByText('Intel Celeron N4020')).toBeTruthy()
   })
 
+  it('shows reconciled counts from the shared frame directory', async () => {
+    const directoryFrames = [
+      { id: 'home', name: 'Home', type: 'local' },
+      { id: 'lobby', name: 'Lobby', type: 'physical' },
+      { id: 'preview', name: 'Preview', type: 'virtual' },
+      { id: 'kitchen', name: 'Kitchen', type: 'pending' },
+      { id: 'former', name: 'Former display', type: 'virtual', needsAttention: 'revoked' },
+    ]
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.endsWith('/api/instances/fleet')) return Response.json({ frames: [fleetFrame()] })
+      if (url.endsWith('/api/frames')) return Response.json(directoryFrames)
+      return Response.json(dashboardData())
+    })
+    globalThis.fetch = fetchMock as typeof fetch
+
+    render(<FrameAdminDashboard onOpenView={vi.fn()} />)
+    await flush()
+
+    expect(screen.getByRole('status', { name: 'Frame directory counts' }).textContent).toContain(
+      'Directory 5: 1 physical · 2 virtual · 1 pending · 1 local · 1 need attention',
+    )
+  })
+
   it('filters frames by connection state and updates the dashboard on selection', async () => {
     const frames = [
       fleetFrame({ id: 'frame-a', name: 'oculus-01', connectionState: 'online' }),
@@ -168,6 +192,7 @@ describe('FrameAdminDashboard', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.endsWith('/api/instances/fleet')) return Response.json({ frames })
+      if (url.endsWith('/api/frames')) return Response.json([])
       if (url.includes('/api/instances/frame-c/status')) {
         return Response.json(
           dashboardData({
@@ -189,14 +214,20 @@ describe('FrameAdminDashboard', () => {
     render(<FrameAdminDashboard onOpenView={vi.fn()} />)
     await flush()
 
-    expect(screen.getByRole('status').textContent).toContain('Showing 3 of 3 enrolled frames')
+    expect(screen.getByText((_, element) =>
+      element?.tagName === 'P' && element.textContent?.includes('Showing 3 of 3 enrolled frames') === true,
+    )).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /^Online/ }))
-    expect(screen.getByRole('status').textContent).toContain('Showing 2 of 3 enrolled frames')
+    expect(screen.getByText((_, element) =>
+      element?.tagName === 'P' && element.textContent?.includes('Showing 2 of 3 enrolled frames') === true,
+    )).toBeTruthy()
     expect(screen.queryByText('lobby-2')).toBeNull()
 
     fireEvent.click(screen.getByRole('button', { name: /^Offline/ }))
-    expect(screen.getByRole('status').textContent).toContain('Showing 1 of 3 enrolled frames')
+    expect(screen.getByText((_, element) =>
+      element?.tagName === 'P' && element.textContent?.includes('Showing 1 of 3 enrolled frames') === true,
+    )).toBeTruthy()
     expect(screen.getByRole('button', { name: /lobby-2/ })).toBeTruthy()
     expect(screen.queryByText('oculus-02')).toBeNull()
 

@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { filterFrameDirectory } from '@/lib/frame-directory'
 
 const state = vi.hoisted(() => ({ frames: [] as unknown }))
 
@@ -19,7 +20,11 @@ vi.mock('@/components/ui/popover', () => ({
 import { fetchFrames, FrameSwitcher } from '@/components/editor/frame-switcher'
 
 function render(props: { localNowMs?: number; canvasNowMs?: number } = {}) {
-  return renderToStaticMarkup(createElement(FrameSwitcher, props))
+  return renderToStaticMarkup(createElement(FrameSwitcher, {
+    currentFrameId: 'home',
+    onSelectFrame: () => true,
+    ...props,
+  }))
 }
 
 const frame = {
@@ -50,7 +55,10 @@ afterEach(() => {
 describe('FrameSwitcher frame list', () => {
   it('renders frames returned as an array', () => {
     state.frames = [frame]
-    expect(render()).toContain('Home')
+    const html = render()
+    expect(html).toContain('Home')
+    expect(html).toContain('Local')
+    expect(html).toContain('aria-pressed="true"')
   })
 
   it('renders an empty list when /api/frames returns an error object', () => {
@@ -211,6 +219,22 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('Sync rejected (401)')
     expect(html).not.toContain('Sync not configured')
     expect(html).toContain('Enrolled as inst-1 at console.example.com')
+  })
+})
+
+describe('filterFrameDirectory', () => {
+  it('filters by type, wall and search while keeping attention items separate', () => {
+    const frames = [
+      { ...frame, type: 'physical' as const, id: 'lobby', name: 'Lobby' },
+      { ...frame, type: 'virtual' as const, id: 'preview', name: 'Preview', wall: { id: 'wall-1', name: 'Lobby wall', state: 'draft' as const, row: 1, col: 1 } },
+      { ...frame, type: 'virtual' as const, id: 'revoked', name: 'Former display', needsAttention: 'revoked' as const },
+    ]
+    expect(filterFrameDirectory(frames, 'physical', '').frames.map((entry) => entry.id)).toEqual(['lobby'])
+    expect(filterFrameDirectory(frames, 'walls', '').frames.map((entry) => entry.id)).toEqual(['preview'])
+    expect(filterFrameDirectory(frames, 'all', 'former')).toMatchObject({
+      frames: [],
+      attentionFrames: [{ id: 'revoked' }],
+    })
   })
 })
 

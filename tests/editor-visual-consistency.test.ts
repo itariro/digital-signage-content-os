@@ -61,10 +61,11 @@ describe('editor visual system', () => {
   it('uses shared sections and editor controls throughout the inspector and layout settings', () => {
     const { inspector, 'layout-settings': layoutSettings, 'library-panel': library } = panelSources
 
-    for (const source of [inspector, layoutSettings]) {
-      expect(source).toContain('<Section title=')
-      expect(source).toContain("from '@/components/ui/input'")
-    }
+    expect(inspector).toContain('<Section title=')
+    expect(inspector).toContain("from '@/components/ui/input'")
+    expect(layoutSettings).toContain('function SettingsSection')
+    expect(layoutSettings).toContain('<SettingsSection title="Frame">')
+    expect(layoutSettings).toContain("from '@/components/ui/input'")
 
     expect(controls).toContain('editor-panel-section')
     expect(controls).toContain("from '@/components/ui/field'")
@@ -88,24 +89,27 @@ describe('editor visual system', () => {
 
   it('uses shared action components for shell text and icon actions', () => {
     const { editor, 'editor-drawer': drawer, 'top-bar': topBar, 'frame-switcher': frameSwitcher, 'preview-overlay': preview, canvas } = shellSources
+    const layoutSettings = panelSources['layout-settings']
 
     expect(editor).toContain('import { IconButton } from')
     expect(editor).toContain('<EditorDrawer')
     expect(drawer).toContain('<IconButton label={`Close ${title} panel`} onClick={onClose}>')
     expect(editor).toMatch(/<IconButton\s+label="Widgets"/)
 
-    expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+onClick=\{onPreview\}\s+className=/)
+    expect(topBar).toContain('aria-label="Preview layout"')
+    expect(topBar).toContain('onClick={onPreview}')
     expect(canvas).toMatch(/<EditorButton\s+type="button"\s+aria-label="Night preview"\s+aria-pressed=\{nightPreview\}\s+variant="quiet"\s+onClick=\{onToggleNight\}\s+className=/)
     expect(topBar).toMatch(/<EditorButton\s+type="button"\s+variant="primary"\s+onClick=\{onSave\}[\s\S]*?className=/)
-    expect(topBar).toContain('<IconButton label="Export layout JSON" onClick={onExport}')
-    expect(topBar).toContain('<IconButton label="Undo (⌘Z)"')
-    expect(topBar).toContain('<IconButton label="Redo (⇧⌘Z)"')
+    expect(layoutSettings).toContain('<IconButton label="Export layout JSON" onClick={onExport}')
+    expect(layoutSettings).toContain('<IconButton label="Undo (⌘Z)"')
+    expect(layoutSettings).toContain('<IconButton label="Redo (⇧⌘Z)"')
 
     expect(frameSwitcher).toMatch(/<EditorButton type="button" variant="primary"[^>]*onClick=\{saveFrame\}>[\s\S]*?Save frame/)
     expect(frameSwitcher).toMatch(/<EditorButton type="button" variant="quiet"[^>]*onClick=\{\(\) => setEditing\(null\)\}>[\s\S]*?Cancel/)
     expect(frameSwitcher.match(/<EditorButton\b/g)).toHaveLength(3)
-    expect(frameSwitcher).toMatch(/<IconButton\s+label=\{`Edit \$\{frame\.name\}`\}/)
-    expect(frameSwitcher).toMatch(/<IconButton\s+label=\{`Remove \$\{frame\.name\}`\}[\s\S]*?removeFrame\(frame\.id\)[\s\S]*?hover:text-destructive/)
+    expect(frameSwitcher).toContain('aria-label={`Edit ${frame.name}`}')
+    expect(frameSwitcher).toContain('aria-label={`Remove ${frame.name}`}')
+    expect(frameSwitcher).toContain('onClick={() => void removeFrame(frame)}')
     expect(frameSwitcher).toContain("from '@/components/ui/popover'")
 
     expect(preview).toMatch(/<EditorButton\s+type="button"\s+variant="secondary"\s+autoFocus\s+onClick=\{onClose\}\s+className=/)
@@ -113,10 +117,12 @@ describe('editor visual system', () => {
 
   it('keeps shell action callbacks and canvas interactions wired', () => {
     const { editor, 'top-bar': topBar, canvas } = shellSources
+    const layoutSettings = panelSources['layout-settings']
 
-    for (const handler of ['onPreview', 'onSave', 'onExport']) {
+    for (const handler of ['onPreview', 'onSave']) {
       expect(topBar).toContain(`onClick={${handler}}`)
     }
+    expect(layoutSettings).toContain('onClick={onExport}')
     expect(canvas).toContain('onClick={onToggleNight}')
     expect(editor).toContain("toggleDrawer('widgets', event.currentTarget)")
     expect(editor).toContain("toggleDrawer('frames', event.currentTarget)")
