@@ -20,6 +20,7 @@ import {
   gridNeedsReflow,
   moveCanvasSlot,
   reflowCanvasGrid,
+  replaceCanvasSlotFrame,
   resizeCanvasGrid,
   MAX_GRID_DIMENSION,
   type GridPosition,
@@ -185,10 +186,12 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
 
     const target = slotsByCell.get(keyOf(destination))
     if (target) {
-      onChange({
-        ...config,
-        slots: config.slots.map((slot) => slot.id === target.id ? { ...slot, frameId } : slot),
-      })
+      const result = replaceCanvasSlotFrame(config, target.id, frameId)
+      if (!result.ok) {
+        setMessage(result.error)
+        return
+      }
+      onChange(result.config)
     } else {
       const result = addCanvasSlot(
         config,

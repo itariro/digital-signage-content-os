@@ -7,6 +7,7 @@ import {
   maxCanvasSlots,
   moveCanvasSlot,
   reflowCanvasGrid,
+  replaceCanvasSlotFrame,
   resizeCanvasGrid,
   switchToGridArrangement,
   type GridOperationResult,
@@ -214,6 +215,26 @@ describe('canvas arrangement operations', () => {
     ])
     expect(next).toMatchObject({ gridRows: 3, gridColumns: 2 })
     expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
+  it('replaces the frame in an occupied slot through the service', () => {
+    const current = config([
+      slot('a', 'frame-a', { row: 0, col: 0 }),
+      slot('b', 'frame-b', { row: 0, col: 1 }),
+    ])
+    const next = expectOk(replaceCanvasSlotFrame(current, 'a', 'frame-c'))
+    expect(next.slots.map((entry) => [entry.id, entry.frameId, entry.cell])).toEqual([
+      ['a', 'frame-c', { row: 0, col: 0 }],
+      ['b', 'frame-b', { row: 0, col: 1 }],
+    ])
+    expect(replaceCanvasSlotFrame(current, 'missing', 'frame-c')).toMatchObject({
+      ok: false,
+      code: 'E_UNKNOWN_SLOT',
+    })
+    expect(replaceCanvasSlotFrame(current, 'a', 'frame-b')).toMatchObject({
+      ok: false,
+      code: 'E_OCCUPIED_CELLS',
+    })
   })
 
   it('adds a grid slot at an explicit destination without moving existing frames', () => {

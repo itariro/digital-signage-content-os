@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyFrameDirectoryState, summarizeFrameDirectory, type Frame } from '@/lib/frame-directory'
+import { classifyFrameDirectoryState, filterFrameDirectory, summarizeFrameDirectory, type Frame } from '@/lib/frame-directory'
 
 describe('classifyFrameDirectoryState', () => {
   it('distinguishes local, virtual, pending and checked-in physical frames', () => {
@@ -48,6 +48,8 @@ describe('classifyFrameDirectoryState', () => {
     expect(summarizeFrameDirectory([base])).toMatchObject({ local: 1, virtual: 0 })
     expect(summarizeFrameDirectory([{ ...base, id: 'virtual-1', type: 'virtual' }]))
       .toMatchObject({ local: 0, virtual: 1 })
+    expect(filterFrameDirectory([{ ...base, id: 'virtual-1', type: undefined }], 'virtual', '').frames)
+      .toHaveLength(1)
   })
 
   it('marks revoked documents and enrollments without a document for attention', () => {

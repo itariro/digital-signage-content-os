@@ -69,13 +69,14 @@ export function filterFrameDirectory(
 ): { frames: Frame[]; attentionFrames: Frame[] } {
   const search = query.trim().toLowerCase()
   const matchesFilter = (frame: Frame) => {
-    if (filter === 'physical') return frame.type === 'physical'
-    if (filter === 'virtual') return frame.type === 'virtual'
+    const type = frameType(frame)
+    if (filter === 'physical') return type === 'physical'
+    if (filter === 'virtual') return type === 'virtual'
     if (filter === 'walls') return Boolean(frame.wall)
     return true
   }
   const matchesQuery = (frame: Frame) =>
-    !search || [frame.name, frame.id, frame.type, frame.layoutName, frame.wall?.name, frame.needsAttention]
+    !search || [frame.name, frame.id, frameType(frame), frame.layoutName, frame.wall?.name, frame.needsAttention]
       .some((value) => value?.toLowerCase().includes(search))
   const matches = frames.filter((frame) => matchesFilter(frame) && matchesQuery(frame))
   return {

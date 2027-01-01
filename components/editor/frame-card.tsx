@@ -42,7 +42,7 @@ const TYPE_COLOR: Record<FrameType, string> = {
 
 export function frameStatus(frame: Frame): { label: string; tone: StatusTone } {
   if (frame.needsAttention) return { label: 'Needs attention', tone: 'danger' }
-  if (frame.type === 'pending') return { label: 'Awaiting check-in', tone: 'warning' }
+  if (frameType(frame) === 'pending') return { label: 'Awaiting check-in', tone: 'warning' }
   const mode = frame.output?.mode
   if (mode === 'canvas') return { label: 'On wall', tone: 'info' }
   if (mode === 'identify') return { label: 'Identify', tone: 'warning' }

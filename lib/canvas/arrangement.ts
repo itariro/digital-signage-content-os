@@ -226,6 +226,27 @@ export function addCanvasSlot(
   return { ok: true, config: next }
 }
 
+/** Replace the frame assigned to one slot without moving its grid cell. */
+export function replaceCanvasSlotFrame(
+  config: CanvasConfig,
+  slotId: string,
+  frameId: string | null,
+): GridOperationResult {
+  const index = config.slots.findIndex((slot) => slot.id === slotId)
+  if (index < 0) return failure('E_UNKNOWN_SLOT', `Unknown canvas slot: ${slotId}`)
+  if (frameId && config.slots.some((slot, slotIndex) => slotIndex !== index && slot.frameId === frameId)) {
+    return failure('E_OCCUPIED_CELLS', 'That frame is already assigned to this wall.')
+  }
+  const next: CanvasConfig = {
+    ...config,
+    slots: config.slots.map((slot, slotIndex) => (
+      slotIndex === index ? { ...slot, frameId } : slot
+    )),
+  }
+  if (!validGridConfig(next)) return failure('E_INVALID', 'Could not assign this frame.')
+  return { ok: true, config: next }
+}
+
 /** Switch to grid mode using the service bounds and structured result. */
 export function switchToGridArrangement(config: CanvasConfig): GridOperationResult {
   const count = config.slots.length

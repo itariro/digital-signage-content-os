@@ -15,6 +15,7 @@ import {
   deleteFrameRecord,
   fetchFrames,
   filterFrameDirectory,
+  frameType,
   saveFrameRecord,
   summarizeFrameDirectory,
   type Frame,
@@ -91,7 +92,7 @@ export function FrameSwitcher({
   }
 
   function removeFrame(frame: Frame) {
-    if (frame.type !== 'virtual' && frame.needsAttention !== 'revoked') {
+    if (frameType(frame) !== 'virtual' && frame.needsAttention !== 'revoked') {
       toast.error('Revoke enrolled frames from Frame administration')
       return
     }
@@ -322,7 +323,7 @@ export function FrameSwitcher({
                               >
                                 <Pencil className="size-4" aria-hidden />
                               </Button>
-                              {frame.id !== 'home' && frame.type === 'virtual' && (
+                              {frame.id !== 'home' && frameType(frame) === 'virtual' && (
                                 <Button
                                   type="button"
                                   variant="ghost"
