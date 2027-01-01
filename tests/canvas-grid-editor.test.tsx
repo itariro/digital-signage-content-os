@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { useState } from 'react'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { CanvasGridEditor } from '@/components/editor/canvas-admin/canvas-grid-editor'
 import type { CanvasFrame } from '@/hooks/use-canvas-library'
@@ -218,6 +218,21 @@ describe('CanvasGridEditor', () => {
       gridColumns: 2,
       slots: expect.arrayContaining([expect.objectContaining({ id: 'slot-16', cell: { row: 8, col: 0 } })]),
     }))
+  })
+
+  it('prevents Escape from closing the drawer while cancelling placement', () => {
+    const config = makeConfig({
+      slots: [{ id: 'slot-a', frameId: frame.id, offset: { x: 0, y: 0 }, scale: 1, cell: { row: 0, col: 0 } }],
+    })
+    render(<CanvasGridEditor canvasId="wall-a" config={config} frames={[frame]} onChange={vi.fn()} />)
+
+    const cell = screen.getByRole('button', { name: /^Lobby display/ })
+    fireEvent.keyDown(cell, { key: ' ' })
+    const escape = createEvent.keyDown(cell, { key: 'Escape' })
+    fireEvent(cell, escape)
+
+    expect(escape.defaultPrevented).toBe(true)
+    expect(screen.getByText('Frame placement cancelled.')).toBeTruthy()
   })
 
   it('disables frames owned by another live or scheduled wall', () => {

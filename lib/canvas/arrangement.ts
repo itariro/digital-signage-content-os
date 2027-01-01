@@ -1,4 +1,4 @@
-import type { CanvasConfig } from '@/lib/types'
+import type { CanvasConfig, CanvasSlot } from '@/lib/types'
 import { canvasConfigSchema } from './schema'
 import { resolveGridCells } from './geometry'
 
@@ -24,8 +24,8 @@ export type GridOperationResult =
   | { ok: true; config: CanvasConfig }
   | GridOperationFailure
 
-const MAX_GRID_DIMENSION = 16
-const MAX_GRID_SLOTS = 64
+export const MAX_GRID_DIMENSION = 16
+export const MAX_CANVAS_SLOTS = 64
 
 function failure(code: GridOperationErrorCode, error: string): GridOperationFailure {
   return { ok: false, code, error }
@@ -89,13 +89,22 @@ function validGridConfig(config: CanvasConfig): boolean {
   return canvasConfigSchema.safeParse(config).success
 }
 
+/** Maximum number of slots the current arrangement can hold. */
+export function maxCanvasSlots(config: CanvasConfig): number {
+  if (config.arrangement !== 'grid') return MAX_CANVAS_SLOTS
+  const columns = validDimension(config.gridColumns ?? 1)
+    ? config.gridColumns ?? 1
+    : Math.max(1, Math.ceil(Math.sqrt(config.slots.length)))
+  return Math.min(MAX_CANVAS_SLOTS, MAX_GRID_DIMENSION * columns)
+}
+
 /**
  * Reflow legacy grids whose implicit row or column extent exceeds the 16-row
  * limit. Slot order, identity, and tuning stay intact.
  */
 export function reflowCanvasGrid(config: CanvasConfig): GridOperationResult {
   const count = config.slots.length
-  if (count > MAX_GRID_SLOTS) return failure('E_CAPACITY', 'A video wall can contain at most 64 slots.')
+  if (count > MAX_CANVAS_SLOTS) return failure('E_CAPACITY', 'A video wall can contain at most 64 slots.')
   const configuredColumns = validDimension(config.gridColumns ?? 1) ? config.gridColumns ?? 1 : 1
   const columns = Math.min(
     MAX_GRID_DIMENSION,
@@ -138,14 +147,63 @@ export function resizeCanvasGrid(
   if (cells.some((cell) => cell.row >= rows || cell.col >= columns)) {
     return failure('E_OCCUPIED_CELLS', 'Move frames into the smaller grid before reducing its dimensions.')
   }
-  return {
-    ok: true,
-    config: {
-      ...config,
-      gridRows: rows,
-      gridColumns: columns,
-    },
+  const next: CanvasConfig = {
+    ...config,
+    gridRows: rows,
+    gridColumns: columns,
+    slots: config.slots.map((slot, index) => ({ ...slot, cell: cells[index] })),
   }
+  if (!validGridConfig(next)) return failure('E_INVALID', 'Could not resize this grid.')
+  return { ok: true, config: next }
+}
+
+/** Add one slot, assigning a row-major cell for grids without moving existing slots. */
+export function addCanvasSlot(config: CanvasConfig, slot: CanvasSlot): GridOperationResult {
+  if (config.slots.length >= maxCanvasSlots(config)) {
+    return failure('E_CAPACITY', 'A video wall can contain at most 64 slots.')
+  }
+  const slots = [...config.slots, slot]
+  if (config.arrangement !== 'grid') {
+    return { ok: true, config: { ...config, slots } }
+  }
+  const cells = resolveGridCells({ ...config, slots }, slots.length)
+  const cell = cells.at(-1)
+  if (!cell || cell.row >= MAX_GRID_DIMENSION || cell.col >= MAX_GRID_DIMENSION) {
+    return failure('E_DIMENSIONS', 'This grid is full. Increase its rows or columns before adding a slot.')
+  }
+  const gridRows = Math.max(
+    validDimension(config.gridRows ?? 1) ? config.gridRows ?? 1 : 1,
+    ...cells.map((entry) => entry.row + 1),
+  )
+  if (gridRows > MAX_GRID_DIMENSION) {
+    return failure('E_REFLOW_REQUIRED', 'This legacy grid uses more than 16 rows. Reflow it before adding slots.')
+  }
+  const next: CanvasConfig = {
+    ...config,
+    gridRows,
+    slots: [...config.slots, { ...slot, cell }],
+  }
+  if (!validGridConfig(next)) return failure('E_INVALID', 'Could not add this slot.')
+  return { ok: true, config: next }
+}
+
+/** Switch to grid mode using the service bounds and structured result. */
+export function switchToGridArrangement(config: CanvasConfig): GridOperationResult {
+  const count = config.slots.length
+  const configuredColumns = validDimension(config.gridColumns ?? 1) ? config.gridColumns ?? 1 : 0
+  const columns = Math.min(
+    MAX_GRID_DIMENSION,
+    Math.max(
+      1,
+      configuredColumns || Math.ceil(Math.sqrt(count)),
+      Math.ceil(count / MAX_GRID_DIMENSION),
+    ),
+  )
+  const rows = Math.min(
+    MAX_GRID_DIMENSION,
+    Math.max(validDimension(config.gridRows ?? 1) ? config.gridRows ?? 1 : 1, Math.ceil(count / columns)),
+  )
+  return createGridPreset(config, rows, columns)
 }
 
 export function moveCanvasSlot(
@@ -165,7 +223,7 @@ export function moveCanvasSlot(
   if (destination.col >= columns) {
     return failure('E_POSITION', 'Grid position exceeds configured columns')
   }
-  if (config.slots.length > MAX_GRID_SLOTS) {
+  if (config.slots.length > MAX_CANVAS_SLOTS) {
     return failure('E_CAPACITY', 'A video wall can contain at most 64 slots.')
   }
   if (

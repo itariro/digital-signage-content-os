@@ -1,15 +1,15 @@
 # Frame workspace and video wall design
 
-**Date:** 2027-01-01
+Date: 2027-01-01
 
-**Goal:** Integrate the console workspace into the existing app shell, make selected-frame information more useful, and provide a flexible Canvas-backed video-wall arranger.
+Integrate the console workspace into the existing app shell, make selected-frame information more useful, and provide a flexible Canvas-backed video-wall arranger.
 
 ## Scope and delivery order
 
 Deliver this as two independently testable subprojects:
 
-1. **Workspace shell and frame views:** share the console shell between workspace and editor views; improve the asset directory and add actions; replace the selected-frame tabs with Preview, Schedule, and Performance.
-2. **Video-wall authoring:** extend the existing Canvas management and deployment flow with named, configurable wall arrangements. This phase also completes active Canvas-slot previews.
+1. Workspace shell and frame views. Share the console shell between workspace and editor views; improve the asset directory and add actions; replace the selected-frame tabs with Preview, Schedule, and Performance.
+2. Video-wall authoring. Extend the existing Canvas management and deployment flow with named, configurable wall arrangements. This phase also completes active Canvas-slot previews.
 
 The workspace may link to Canvas management before wall authoring is complete. A wall action must not create a second wall data model.
 
@@ -31,7 +31,7 @@ Each directory item shows both its frame type and operational status. Use existi
 
 ## 2. Selected-frame views
 
-Replace the current Layout, Schedule, and Albums tabs with **Preview**, **Schedule**, and **Performance**. Layout and Albums editing remain available in the editor sidebar.
+Replace the current Layout, Schedule, and Albums tabs with Preview, Schedule, and Performance. Layout and Albums editing remain available in the editor sidebar.
 
 ### Preview
 

@@ -1,12 +1,12 @@
 # Compact frame directory implementation plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> For agentic workers: REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Make the frame picker about half as wide, remove layout assignment from it, put frame telemetry and actions inside each card, and make its cards and footer more compact.
+Make the frame picker about half as wide, remove layout assignment from it, put frame telemetry and actions inside each card, and make its cards and footer more compact.
 
-**Architecture:** Keep `FrameSwitcher` responsible for picker behavior and use the existing shared `FrameCard` for its visual entries. Add optional telemetry, actions, and compact sizing to `FrameCard`; use the directory's existing output and enrollment summaries without changing APIs.
+Keep `FrameSwitcher` responsible for picker behavior and use the existing shared `FrameCard` for its visual entries. Add optional telemetry, actions, and compact sizing to `FrameCard`; use the directory's existing output and enrollment summaries without changing APIs.
 
-**Tech Stack:** React, TypeScript, Tailwind CSS, Base UI Popover, Vitest, Testing Library.
+Built with React, TypeScript, Tailwind CSS, Base UI Popover, Vitest, and Testing Library.
 
 ---
 
@@ -18,10 +18,10 @@
 
 ### Task 1: Add frame directory behavior tests
 
-**Files:**
+Files:
 - Create: `tests/frame-switcher-directory.test.tsx`
 
-- [x] **Step 1: Add the picker regression test**
+- [x] Step 1: Add the picker regression test
 
 Create the test file with this fixture and test. It uses the same SWR provider and fetch stubbing patterns as the existing editor tests.
 
@@ -127,7 +127,7 @@ describe('FrameSwitcher directory', () => {
 })
 ```
 
-- [x] **Step 2: Run the test and confirm it fails against the current picker**
+- [x] Step 2: Run the test and confirm it fails against the current picker
 
 Run: `pnpm exec vitest run tests/frame-switcher-directory.test.tsx`
 
@@ -135,12 +135,12 @@ Expected: FAIL because output and actions are outside the card, layout assignmen
 
 ### Task 2: Embed directory details and actions in compact cards
 
-**Files:**
+Files:
 - Modify: `components/editor/frame-card.tsx`
 - Modify: `components/editor/frame-switcher.tsx`
 - Test: `tests/frame-switcher-directory.test.tsx`
 
-- [x] **Step 1: Add optional card content**
+- [x] Step 1: Add optional card content
 
 In `components/editor/frame-card.tsx`, import `ReactNode` as a type and add these optional fields to `FrameCardProps`:
 
@@ -172,7 +172,7 @@ For medium and large cards, render telemetry and actions after the selectable ca
 ) : null}
 ```
 
-- [x] **Step 2: Refactor the FrameSwitcher entries**
+- [x] Step 2: Refactor the FrameSwitcher entries
 
 In `components/editor/frame-switcher.tsx`:
 
@@ -199,13 +199,13 @@ Pass copy, edit, and open-display controls through `actions`. Keep their accessi
 Set `showOutputLine={false}` for picker cards so the directory's richer output line is shown only once through `telemetry`.
 Enable `compact` only for picker cards. Pass `undefined` instead of an empty telemetry fragment when no output or selected-frame enrollment data exists.
 
-- [x] **Step 3: Run the focused tests**
+- [x] Step 3: Run the focused tests
 
 Run: `pnpm exec vitest run tests/frame-switcher-directory.test.tsx tests/frame-workspace-directory.test.tsx tests/alert-confirmation.test.tsx tests/frame-admin-dashboard-ui.test.tsx`
 
 Expected: All four files pass. Tests confirm the width, single-column list, compact card/footer sizing, responsive hit-area classes, telemetry placement, in-card controls, removed layout selector, and unchanged selection callback.
 
-- [x] **Step 4: Check types and whitespace**
+- [x] Step 4: Check types and whitespace
 
 Run:
 
@@ -216,11 +216,11 @@ git diff --check
 
 Expected: TypeScript exits 0 and `git diff --check` reports no errors.
 
-- [x] **Step 5: Verify the live picker at desktop and mobile widths**
+- [x] Step 5: Verify the live picker at desktop and mobile widths
 
 Open the Frame Directory in the local app. Confirm it is about 28rem wide on desktop and fits within a 390px viewport without horizontal overflow. At desktop, confirm the card drops from about 193px to 145px and the footer from about 49px to 27px; verify output and sync details appear inside the selected card, all card actions stay visually attached, and no layout selector remains.
 
-- [x] **Step 6: Run the production build**
+- [x] Step 6: Run the production build
 
 Run: `pnpm build`
 

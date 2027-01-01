@@ -42,7 +42,7 @@ export function PreviewOverlay({ name, widgets, settings, weather, now, album, n
     ? canvas.detail ? `Live canvas output · ${canvas.detail}` : 'Live canvas output'
     : `Live preview at ${settings.resolution.replace('x', ' × ')}${weather?.sample ? ' · sample weather' : ' · live weather'}${night ? ' · night mode' : ''}`
   return (
-    <div role="dialog" aria-modal="true" aria-label={`Preview of ${heading}`} className="fixed inset-0 z-50 flex flex-col bg-background">
+    <div role="dialog" aria-modal="true" aria-label={`Preview of ${heading}`} data-preview-overlay="true" className="fixed inset-0 z-50 flex flex-col bg-background">
       <div className="editor-panel flex h-12 shrink-0 items-center justify-between border-b border-border px-4">
         <div>
           <p className="text-sm font-semibold text-foreground">{heading}</p>

@@ -185,8 +185,10 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
     rect.y += config.slots[index].offset.y
   })
 
-  const minX = preserveGridOrigin ? 0 : Math.min(...raw.map((rect) => rect.x))
-  const minY = preserveGridOrigin ? 0 : Math.min(...raw.map((rect) => rect.y))
+  const rawMinX = Math.min(...raw.map((rect) => rect.x))
+  const rawMinY = Math.min(...raw.map((rect) => rect.y))
+  const minX = preserveGridOrigin ? Math.min(0, rawMinX) : rawMinX
+  const minY = preserveGridOrigin ? Math.min(0, rawMinY) : rawMinY
 
   const slots: ResolvedSlot[] = raw.map((rect, index) => ({
     slotId: config.slots[index].id,

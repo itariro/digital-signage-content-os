@@ -7,7 +7,11 @@ import { resolveGeometry, resolveGridCells, validateGeometry, type FrameScreenSi
 import { nanoid } from 'nanoid'
 import type { Album, CanvasConfig, CanvasSlot, FrameStore, Layout } from '@/lib/types'
 import type { CanvasFrame } from '@/hooks/use-canvas-library'
-import { createGridPreset } from '@/lib/canvas/arrangement'
+import {
+  addCanvasSlot,
+  maxCanvasSlots,
+  switchToGridArrangement,
+} from '@/lib/canvas/arrangement'
 import { Field, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
@@ -61,9 +65,7 @@ export function ArrangementEditor({
   const hasAlbum = Boolean(layout.settings.albumId)
   const readyToDeploy = issues.length === 0 && !hasEmptySlot && hasAlbum
   const problemCount = issues.length + (hasEmptySlot ? 1 : 0) + (hasAlbum ? 0 : 1)
-  const slotLimit = config.arrangement === 'grid'
-    ? Math.min(64, 16 * (config.gridColumns ?? Math.max(1, Math.ceil(Math.sqrt(config.slots.length)))))
-    : 64
+  const slotLimit = maxCanvasSlots(config)
 
   function updateConfig(next: CanvasConfig) {
     onChange({ ...layout, canvas: next })
@@ -74,24 +76,14 @@ export function ArrangementEditor({
   }
 
   function addSlot(frameId: string | null) {
-    if (config.slots.length >= 64) return
     const slot: CanvasSlot = { id: nanoid(6), frameId, offset: { x: 0, y: 0 }, scale: 1 }
-    if (config.arrangement !== 'grid') {
-      updateConfig({ ...config, slots: [...config.slots, slot] })
+    const result = addCanvasSlot(config, slot)
+    if (!result.ok) {
+      setArrangementMessage(result.error)
       return
     }
-
-    const slots = [...config.slots, slot]
-    const cells = resolveGridCells({ ...config, slots }, slots.length)
-    const cell = cells.at(-1)
-    if (!cell || cell.row >= 16 || cell.col >= 16) return
-    const gridRows = Math.max(config.gridRows ?? 1, ...cells.map((entry) => entry.row + 1))
-    if (gridRows > 16) return
-    updateConfig({
-      ...config,
-      gridRows,
-      slots: [...config.slots, { ...slot, cell }],
-    })
+    setArrangementMessage('')
+    updateConfig(result.config)
   }
 
   function moveSlot(id: string, delta: number) {
@@ -141,12 +133,7 @@ export function ArrangementEditor({
                 updateConfig({ ...config, arrangement })
                 return
               }
-              const columns = Math.min(
-                16,
-                Math.max(1, config.gridColumns ?? Math.ceil(Math.sqrt(config.slots.length)), Math.ceil(config.slots.length / 16)),
-              )
-              const rows = Math.min(16, Math.max(config.gridRows ?? 1, Math.ceil(config.slots.length / columns)))
-              const result = createGridPreset(config, rows, columns)
+              const result = switchToGridArrangement(config)
               if (!result.ok) {
                 setArrangementMessage(result.error)
                 return

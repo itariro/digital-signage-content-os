@@ -42,6 +42,8 @@ describe('editor navigation shell', () => {
   it('exposes an overlay state and Escape dismissal', () => {
     expect(sidebarSource).toContain('aria-expanded')
     expect(editorSource).toContain('Escape')
+    expect(editorSource).toContain("if (e.key !== 'Escape' || e.defaultPrevented) return")
+    expect(editorSource).toContain('data-preview-overlay')
     expect(drawerSource).toContain('role="dialog"')
     expect(editorSource).toContain('<EditorDrawer')
   })

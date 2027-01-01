@@ -37,6 +37,7 @@ vi.mock('@/components/editor/canvas', () => ({
   Canvas: ({ editor }: { editor: { state: { widgets: unknown[] } } }) => (
     <div data-testid="local-editor">{editor.state.widgets.length}</div>
   ),
+  useFitScale: () => 0.3,
 }))
 const previewProps = vi.hoisted(() => ({ night: null as unknown, title: null as unknown }))
 const notificationProps = vi.hoisted(() => ({ notifications: null as unknown }))
@@ -46,7 +47,12 @@ vi.mock('@/components/frame/canvas/canvas-output-preview', () => ({
     return <div data-testid="live-preview" />
   },
 }))
-vi.mock('@/components/editor/top-bar', () => ({ TopBar: () => null, ThemeToggle: () => null }))
+vi.mock('@/components/editor/top-bar', () => ({
+  TopBar: ({ onPreview }: { onPreview?: () => void }) => (
+    onPreview ? <button type="button" onClick={onPreview}>Open preview</button> : null
+  ),
+  ThemeToggle: () => null,
+}))
 vi.mock('@/components/editor/inspector', () => ({ Inspector: () => null }))
 vi.mock('@/components/editor/editor-drawer', () => ({ EditorDrawer: () => null }))
 vi.mock('@/components/notifications/notification-provider', () => ({
@@ -345,5 +351,23 @@ describe('local editor under live canvas output', () => {
     fireEvent.keyDown(window, { key: 's', metaKey: true })
     await waitFor(() => expect(canvas.save).toHaveBeenCalledWith('/api/layouts/l1', 'PUT', expect.anything()))
     expect(() => fireEvent.keyDown(window, { key: 'Escape' })).not.toThrow()
+  })
+
+  it('closes the preview when Escape is pressed on its focused close button', async () => {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+    directory('canvas')
+    renderEditor()
+    await screen.findByTestId('live-preview')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open preview' }))
+    const closeButton = await screen.findByRole('button', { name: /Close/ })
+    closeButton.focus()
+    fireEvent.keyDown(closeButton, { key: 'Escape' })
+
+    expect(screen.queryByRole('dialog', { name: /Preview of/ })).toBeNull()
   })
 })

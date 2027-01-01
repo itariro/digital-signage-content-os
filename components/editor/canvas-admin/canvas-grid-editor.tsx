@@ -20,6 +20,8 @@ import {
   moveCanvasSlot,
   reflowCanvasGrid,
   resizeCanvasGrid,
+  MAX_CANVAS_SLOTS,
+  MAX_GRID_DIMENSION,
   type GridPosition,
 } from '@/lib/canvas/arrangement'
 import { resolveGridCells } from '@/lib/canvas/geometry'
@@ -175,7 +177,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
     }
 
     const target = slotsByCell.get(keyOf(destination))
-    if (!target && config.slots.length >= 64) {
+    if (!target && config.slots.length >= MAX_CANVAS_SLOTS) {
       setMessage('A video wall can contain at most 64 frames.')
       return
     }
@@ -328,7 +330,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
               id="canvas-grid-rows"
               type="number"
               min={1}
-              max={16}
+              max={MAX_GRID_DIMENSION}
               value={rowInput}
               onChange={(event) => onRowInputChange(event.currentTarget.value)}
               onBlur={commitRowInput}
@@ -344,7 +346,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
               id="canvas-grid-columns"
               type="number"
               min={1}
-              max={16}
+              max={MAX_GRID_DIMENSION}
               value={columnInput}
               onChange={(event) => onColumnInputChange(event.currentTarget.value)}
               onBlur={commitColumnInput}
@@ -379,7 +381,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
             className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
           >
             <span>
-              This legacy grid uses {rows} × {columns}, above the 16-row or 16-column limit. Reflow it to keep every slot editable.
+              This legacy grid uses {rows} × {columns}, above the {MAX_GRID_DIMENSION}-row or {MAX_GRID_DIMENSION}-column limit. Reflow it to keep every slot editable.
             </span>
             <button
               type="button"

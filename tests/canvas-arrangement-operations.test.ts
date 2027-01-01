@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addCanvasSlot,
   createGridPreset,
   gridDimensions,
   gridNeedsReflow,
+  maxCanvasSlots,
   moveCanvasSlot,
   reflowCanvasGrid,
   resizeCanvasGrid,
+  switchToGridArrangement,
   type GridOperationResult,
 } from '@/lib/canvas/arrangement'
 import { canvasConfigSchema } from '@/lib/canvas/schema'
@@ -150,6 +153,50 @@ describe('canvas arrangement operations', () => {
       slot('a', 'frame-a', { row: 1, col: 0 }),
       slot('b', 'frame-b', { row: 0, col: 0 }),
     ]), 1, 2)).toMatchObject({ ok: false, code: 'E_OCCUPIED_CELLS' })
+  })
+
+  it('materializes implicit cells so widening a wall does not move frames', () => {
+    const current = config([
+      slot('a', 'frame-a'),
+      slot('b', 'frame-b'),
+      slot('c', 'frame-c'),
+    ], { gridColumns: 2, gridRows: 2 })
+    current.slots = current.slots.map((entry) => ({ ...entry, cell: undefined }))
+
+    const next = expectOk(resizeCanvasGrid(current, 2, 3))
+
+    expect(next.slots.map((entry) => entry.cell)).toEqual([
+      { row: 0, col: 0 },
+      { row: 0, col: 1 },
+      { row: 1, col: 0 },
+    ])
+    expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
+  it('adds grid slots through the service using all resolved row extents', () => {
+    const current = config([
+      slot('a', 'frame-a', { row: 3, col: 0 }),
+    ], { gridColumns: 2, gridRows: undefined })
+
+    const next = expectOk(addCanvasSlot(current, {
+      id: 'new',
+      frameId: 'frame-b',
+      offset: { x: 0, y: 0 },
+      scale: 1,
+    }))
+
+    expect(next.gridRows).toBe(4)
+    expect(next.slots.at(-1)?.cell).toEqual({ row: 0, col: 0 })
+    expect(maxCanvasSlots(config([], { gridColumns: 2 }))).toBe(32)
+  })
+
+  it('switches an empty canvas to grid mode through the service', () => {
+    const next = expectOk(switchToGridArrangement(config([], {
+      arrangement: 'row',
+      gridColumns: undefined,
+      gridRows: undefined,
+    })))
+    expect(next).toMatchObject({ arrangement: 'grid', gridRows: 1, gridColumns: 1, slots: [] })
   })
 
   it('rejects missing slots and cells outside the supported grid', () => {

@@ -491,7 +491,14 @@ export function Editor({
   }
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented) return
     const target = e.target
+    const insidePreview = target instanceof Element && Boolean(target.closest('[data-preview-overlay]'))
+    if (e.key === 'Escape' && previewOpen && insidePreview) {
+      e.preventDefault()
+      setPreviewOpen(false)
+      return
+    }
     if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
       return
     }
@@ -552,7 +559,7 @@ export function Editor({
   })
 
   const dismissDrawerOnEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.defaultPrevented) return
     const target = e.target
     if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
       return
@@ -571,8 +578,8 @@ export function Editor({
   useEffect(() => {
     if (!activeDrawer) return
     const handler = (e: KeyboardEvent) => dismissDrawerOnEscape(e)
-    window.addEventListener('keydown', handler, true)
-    return () => window.removeEventListener('keydown', handler, true)
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
   }, [activeDrawer])
 
   useEffect(() => {
