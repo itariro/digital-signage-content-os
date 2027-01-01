@@ -157,31 +157,66 @@ export function resizeCanvasGrid(
   return { ok: true, config: next }
 }
 
-/** Add one slot, assigning a row-major cell for grids without moving existing slots. */
-export function addCanvasSlot(config: CanvasConfig, slot: CanvasSlot): GridOperationResult {
+/**
+ * Add one slot, either at an explicit grid cell or at the next row-major cell.
+ * Existing implicit cells are materialized so later resizes keep frames in place.
+ */
+export function addCanvasSlot(
+  config: CanvasConfig,
+  slot: CanvasSlot,
+  destination?: GridPosition,
+): GridOperationResult {
   if (config.slots.length >= maxCanvasSlots(config)) {
     return failure('E_CAPACITY', 'A video wall can contain at most 64 slots.')
   }
-  const slots = [...config.slots, slot]
   if (config.arrangement !== 'grid') {
-    return { ok: true, config: { ...config, slots } }
+    if (destination) return failure('E_NOT_GRID', 'Canvas slot placement requires a grid arrangement')
+    return { ok: true, config: { ...config, slots: [...config.slots, slot] } }
   }
-  const cells = resolveGridCells({ ...config, slots }, slots.length)
-  const cell = cells.at(-1)
-  if (!cell || cell.row >= MAX_GRID_DIMENSION || cell.col >= MAX_GRID_DIMENSION) {
+  const existingCells = resolveGridCells(config, config.slots.length)
+  let cell: GridPosition
+  if (destination) {
+    const positionError = assertPosition(destination)
+    if (positionError) return positionError
+    if (existingCells.some((entry) => samePosition(entry, destination))) {
+      return failure('E_OCCUPIED_CELLS', 'That slot already has a frame.')
+    }
+    cell = destination
+  } else {
+    const cells = resolveGridCells({ ...config, slots: [...config.slots, slot] }, config.slots.length + 1)
+    const placed = cells.at(-1)
+    if (!placed) {
+      return failure('E_DIMENSIONS', 'This grid is full. Increase its rows or columns before adding a slot.')
+    }
+    cell = placed
+  }
+  if (cell.row >= MAX_GRID_DIMENSION || cell.col >= MAX_GRID_DIMENSION) {
     return failure('E_DIMENSIONS', 'This grid is full. Increase its rows or columns before adding a slot.')
   }
+  const slots = [
+    ...config.slots.map((entry, index) => ({ ...entry, cell: existingCells[index] })),
+    { ...slot, cell },
+  ]
   const gridRows = Math.max(
     validDimension(config.gridRows ?? 1) ? config.gridRows ?? 1 : 1,
-    ...cells.map((entry) => entry.row + 1),
+    ...slots.map((entry) => (entry.cell?.row ?? 0) + 1),
   )
   if (gridRows > MAX_GRID_DIMENSION) {
     return failure('E_REFLOW_REQUIRED', 'This legacy grid uses more than 16 rows. Reflow it before adding slots.')
   }
+  const occupiedColumns = Math.max(1, ...slots.map((entry) => (entry.cell?.col ?? 0) + 1))
+  const gridColumns = Math.max(
+    validDimension(config.gridColumns ?? 0) ? config.gridColumns ?? 1 : 1,
+    occupiedColumns,
+  )
+  if (gridColumns > MAX_GRID_DIMENSION) {
+    return failure('E_DIMENSIONS', 'This grid is full. Increase its rows or columns before adding a slot.')
+  }
   const next: CanvasConfig = {
     ...config,
     gridRows,
-    slots: [...config.slots, { ...slot, cell }],
+    gridColumns,
+    slots,
   }
   if (!validGridConfig(next)) return failure('E_INVALID', 'Could not add this slot.')
   return { ok: true, config: next }

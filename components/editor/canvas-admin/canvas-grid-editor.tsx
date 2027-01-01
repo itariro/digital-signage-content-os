@@ -14,13 +14,13 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
+  addCanvasSlot,
   createGridPreset,
   gridDimensions,
   gridNeedsReflow,
   moveCanvasSlot,
   reflowCanvasGrid,
   resizeCanvasGrid,
-  MAX_CANVAS_SLOTS,
   MAX_GRID_DIMENSION,
   type GridPosition,
 } from '@/lib/canvas/arrangement'
@@ -177,25 +177,28 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
     }
 
     const target = slotsByCell.get(keyOf(destination))
-    if (!target && config.slots.length >= MAX_CANVAS_SLOTS) {
-      setMessage('A video wall can contain at most 64 frames.')
-      return
+    if (target) {
+      onChange({
+        ...config,
+        slots: config.slots.map((slot) => slot.id === target.id ? { ...slot, frameId } : slot),
+      })
+    } else {
+      const result = addCanvasSlot(
+        config,
+        {
+          id: nanoid(8),
+          frameId,
+          offset: { x: 0, y: 0 },
+          scale: 1,
+        },
+        destination,
+      )
+      if (!result.ok) {
+        setMessage(result.error)
+        return
+      }
+      onChange(result.config)
     }
-    onChange({
-      ...config,
-      slots: target
-        ? config.slots.map((slot) => slot.id === target.id ? { ...slot, frameId } : slot)
-        : [
-            ...config.slots,
-            {
-              id: nanoid(8),
-              frameId,
-              offset: { x: 0, y: 0 },
-              scale: 1,
-              cell: destination,
-            },
-          ],
-    })
     setPickedFrameId(null)
     setMessage(`${frame.name} assigned to row ${destination.row + 1}, column ${destination.col + 1}.`)
   }

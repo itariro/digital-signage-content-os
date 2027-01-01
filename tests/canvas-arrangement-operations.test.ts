@@ -190,6 +190,25 @@ describe('canvas arrangement operations', () => {
     expect(maxCanvasSlots(config([], { gridColumns: 2 }))).toBe(32)
   })
 
+  it('adds a grid slot at an explicit destination without moving existing frames', () => {
+    const current = config([
+      slot('a', 'frame-a', { row: 0, col: 0 }),
+    ])
+
+    const next = expectOk(addCanvasSlot(current, {
+      id: 'new',
+      frameId: 'frame-b',
+      offset: { x: 0, y: 0 },
+      scale: 1,
+    }, { row: 1, col: 1 }))
+
+    expect(next.slots.map((entry) => [entry.id, entry.cell])).toEqual([
+      ['a', { row: 0, col: 0 }],
+      ['new', { row: 1, col: 1 }],
+    ])
+    expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
   it('switches an empty canvas to grid mode through the service', () => {
     const next = expectOk(switchToGridArrangement(config([], {
       arrangement: 'row',
