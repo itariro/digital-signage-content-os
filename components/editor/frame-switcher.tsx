@@ -42,10 +42,10 @@ const FILTERS: { id: FrameDirectoryFilter; label: string }[] = [
 ]
 
 export function FrameSwitcher({
+  currentFrameId,
   singleFrame = false,
   localNowMs = Date.now(),
   canvasNowMs,
-  currentFrameId,
   onSelectFrame,
 }: {
   singleFrame?: boolean
@@ -71,6 +71,8 @@ export function FrameSwitcher({
     () => filterFrameDirectory(frames, filter, query),
     [frames, filter, query],
   )
+
+  const currentName = singleFrame ? undefined : frames.find((frame) => frame.id === currentFrameId)?.name
 
   async function saveFrame() {
     if (!editing) return
@@ -200,7 +202,7 @@ export function FrameSwitcher({
         }
       >
         <Monitor className="size-4 text-primary" aria-hidden />
-        <span className="hidden sm:inline">Frames</span>
+        <span className="hidden max-w-32 truncate sm:inline">{currentName ?? 'Frames'}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-[10px] tabular-nums">{frames.length}</Badge>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className="max-h-[min(82dvh,52rem)] w-[min(94vw,54rem)] gap-0 overflow-hidden p-0">

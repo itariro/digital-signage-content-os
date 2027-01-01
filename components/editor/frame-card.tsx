@@ -33,7 +33,7 @@ function frameType(frame: Frame): FrameType {
   return 'virtual'
 }
 
-function statusOf(frame: Frame): { label: string; tone: StatusTone } {
+export function frameStatus(frame: Frame): { label: string; tone: StatusTone } {
   if (frame.needsAttention) return { label: 'Needs attention', tone: 'danger' }
   if (frame.type === 'pending') return { label: 'Awaiting check-in', tone: 'warning' }
   const mode = frame.output?.mode
@@ -67,7 +67,7 @@ export function FrameCard({
   showOutputLine = true,
 }: FrameCardProps) {
   const type = frameType(frame)
-  const status = statusOf(frame)
+  const status = frameStatus(frame)
   const line = outputLine(frame)
   const typeLabel = frame.needsAttention === 'revoked'
     ? 'Revoked'

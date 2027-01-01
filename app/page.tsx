@@ -1,7 +1,9 @@
 import { auth } from '@clerk/nextjs/server'
 import type { OrganizationCustomRoleKey } from '@clerk/shared/types'
 import { readStore } from '@/lib/store'
+import { ConsoleApp } from '@/components/editor/console-app'
 import { Editor } from '@/components/editor/editor'
+import { editorEntry, toConsoleView } from '@/lib/console/view'
 import { FrameAdminGate } from '@/components/frame-admin-gate'
 import { Hero } from '@/components/landing/hero'
 import { canManageFrames as canManageFramesForUser } from '@/lib/console/access'
@@ -29,25 +31,24 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
     })
   }
   const { frame, panel } = await searchParams
-  const frameId = frame || undefined
-  const initialPanel = panel === 'frames' && canManageFrames ? 'frames' : null
-  const initialSection =
-    canManageFrames && (panel === 'layouts' || panel === 'albums' || panel === 'schedule' || panel === 'experiences' || panel === 'canvas')
-      ? panel
-      : null
+  const view = toConsoleView(frame, panel)
+  const { frameId } = view
   const store = await readStore(frameId)
   if (!store) return <main className="flex h-screen items-center justify-center bg-background"><p className="text-muted-foreground">Store not found.</p></main>
   return (
     <FrameAdminGate enabled={Boolean(process.env.KIOSK_MGMT_PORT)}>
-      <Editor
-        initialStore={store}
-        frameId={frameId}
-        singleFrame={Boolean(process.env.INSTANCE_ID)}
-        canManageFrames={canManageFrames}
-        clerkEnabled={hasClerk}
-        initialPanel={initialPanel}
-        initialSection={initialSection}
-      />
+      {process.env.INSTANCE_ID ? (
+        <Editor
+          initialStore={store}
+          frameId={frameId}
+          singleFrame
+          canManageFrames={canManageFrames}
+          clerkEnabled={hasClerk}
+          {...editorEntry(view, canManageFrames)}
+        />
+      ) : (
+        <ConsoleApp initialStore={store} initialView={view} canManageFrames={canManageFrames} clerkEnabled={hasClerk} />
+      )}
     </FrameAdminGate>
   )
 }

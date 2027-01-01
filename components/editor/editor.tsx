@@ -42,6 +42,7 @@ import { FrameAdminPanel } from './frame-admin-panel'
 import { CanvasAdminPanel } from './canvas-admin/canvas-admin-panel'
 import { EditorDrawer, type EditorDrawerConfig } from './editor-drawer'
 import { IconButton } from './controls'
+import type { ConsoleView } from '@/lib/console/view'
 
 const PANELS = [
   { id: 'layers', label: 'Layers', icon: Layers },
@@ -89,6 +90,8 @@ export function Editor({
   clerkEnabled = false,
   initialPanel = null,
   initialSection = null,
+  onNavigate,
+  onDirtyChange,
 }: {
   initialStore: FrameStore
   frameId?: string
@@ -97,12 +100,15 @@ export function Editor({
   clerkEnabled?: boolean
   initialPanel?: 'frames' | null
   initialSection?: 'layouts' | 'albums' | 'schedule' | 'experiences' | 'canvas' | null
+  onNavigate?: (view: ConsoleView) => void
+  onDirtyChange?: (dirty: boolean) => void
 }) {
   const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
   const theme = useEditorTheme()
   const { state, dirty } = editor
   const now = useNow()
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
   const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
@@ -313,7 +319,12 @@ export function Editor({
   }
 
   function selectFrame(id: string) {
-    if (id === viewFrameId || !confirmDiscard()) return false
+    if (id === viewFrameId) return false
+    if (onNavigate) {
+      onNavigate({ frameId: id })
+      return true
+    }
+    if (!confirmDiscard()) return false
     window.location.assign(`/?frame=${encodeURIComponent(id)}`)
     return true
   }
@@ -575,7 +586,7 @@ export function Editor({
   )
   const showWorkspace = !singleFrame && !frameId && canManageFrames
   const openConsoleFrame = (id: string, panel?: ConsoleWorkspacePanel | 'canvas') => {
-    window.location.assign(`/?frame=${encodeURIComponent(id)}${panel ? `&panel=${panel}` : ''}`)
+    onNavigate?.({ frameId: id, panel })
   }
   if (showWorkspace) {
     return (
@@ -620,7 +631,13 @@ export function Editor({
           onPreview={() => setPreviewOpen(true)}
           currentFrameId={viewFrameId}
           onSelectFrame={selectFrame}
-          onBackToWorkspace={!singleFrame && frameId ? () => window.location.assign('/') : undefined}
+          onBackToWorkspace={
+            !singleFrame && frameId
+              ? onNavigate
+                ? () => onNavigate({})
+                : () => window.location.assign('/')
+              : undefined
+          }
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <nav aria-label="Editor sections" className="editor-panel flex w-10 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-border py-2">
