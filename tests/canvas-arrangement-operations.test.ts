@@ -237,6 +237,16 @@ describe('canvas arrangement operations', () => {
     })
   })
 
+  it('replaces slot frames before physical screen settings are filled in', () => {
+    const current = config([
+      slot('a', 'frame-a', { row: 0, col: 0 }),
+    ], { unitMode: 'physical' })
+
+    const next = expectOk(replaceCanvasSlotFrame(current, 'a', 'frame-b'))
+
+    expect(next.slots[0].frameId).toBe('frame-b')
+  })
+
   it('adds a grid slot at an explicit destination without moving existing frames', () => {
     const current = config([
       slot('a', 'frame-a', { row: 0, col: 0 }),

@@ -86,7 +86,12 @@ function cellsFor(count: number, columns: number): GridPosition[] {
 
 function validGridConfig(config: CanvasConfig): boolean {
   if (config.slots.length === 0) return true
-  return canvasConfigSchema.safeParse(config).success
+  const parsed = canvasConfigSchema.safeParse(config)
+  if (parsed.success) return true
+  // Slot edits must not require unrelated unfinished physical-screen settings.
+  return parsed.error.issues.every((issue) => (
+    issue.path[0] === 'screenWidthMm' && issue.message === 'Physical units require screen dimensions'
+  ))
 }
 
 /** Maximum number of slots the current arrangement can hold. */

@@ -17,6 +17,7 @@ import { CanvasStage } from './canvas/canvas-stage'
 import { useCanvasClock } from './canvas/use-canvas-clock'
 import { FrameNoticeLayer } from '@/components/notifications/frame-notice-layer'
 import { NotificationProvider } from '@/components/notifications/notification-provider'
+import { FittedFrameViewport } from '@/components/frame/fitted-frame'
 import { resolveFrameViewport } from '@/lib/frame-viewport'
 
 const fetcher = async (url: string) => {
@@ -56,36 +57,19 @@ function useFrameViewport() {
 }
 
 function FrameViewport({
-  landscape,
-  scale,
+  viewport,
   children,
 }: {
-  landscape: boolean
-  scale: number
+  viewport: ReturnType<typeof useFrameViewport>
   children: ReactNode
 }) {
   return (
-    <div
+    <FittedFrameViewport
+      viewport={viewport}
       className="relative flex shrink-0 items-center justify-center overflow-hidden"
-      style={{
-        width: (landscape ? FRAME_HEIGHT : FRAME_WIDTH) * scale,
-        height: (landscape ? FRAME_WIDTH : FRAME_HEIGHT) * scale,
-      }}
     >
-      {landscape ? (
-        <div
-          className="absolute left-1/2 top-1/2"
-          style={{
-            width: FRAME_WIDTH * scale,
-            height: FRAME_HEIGHT * scale,
-            transform: 'translate(-50%, -50%) rotate(90deg)',
-            transformOrigin: 'center',
-          }}
-        >
-          {children}
-        </div>
-      ) : children}
-    </div>
+      {children}
+    </FittedFrameViewport>
   )
 }
 
@@ -220,7 +204,7 @@ export function FrameDisplay({
             onFps={onCanvasFps}
           />
         ) : layout && viewport.scale > 0 ? (
-          <FrameViewport landscape={viewport.landscape} scale={viewport.scale}>
+          <FrameViewport viewport={viewport}>
             <FrameScene
               widgets={layout.widgets}
               settings={layout.settings}
@@ -234,7 +218,7 @@ export function FrameDisplay({
             </FrameScene>
           </FrameViewport>
         ) : (
-          <FrameViewport landscape={viewport.landscape} scale={viewport.scale}>
+          <FrameViewport viewport={viewport}>
             <div
               className="relative overflow-hidden"
               style={{ width: FRAME_WIDTH * viewport.scale, height: FRAME_HEIGHT * viewport.scale }}

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { CanvasOutputPreview } from '@/components/frame/canvas/canvas-output-preview'
+import { FittedFrameViewport } from '@/components/frame/fitted-frame'
 import { FrameScene } from '@/components/frame/frame-scene'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
 import { resolveDisplay, clockParts } from '@/lib/schedule'
@@ -9,7 +10,7 @@ import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
 import { resolveFrameViewport } from '@/lib/frame-viewport'
 import { googleFontHref } from '@/lib/fonts'
 import type { Frame } from '@/lib/frame-directory'
-import { FRAME_HEIGHT, FRAME_WIDTH, type FrameStore } from '@/lib/types'
+import type { FrameStore } from '@/lib/types'
 import { useWeather } from '@/hooks/use-frame-store'
 
 const FALLBACK_WEATHER = { lat: 0, lon: 0, units: 'metric' as const }
@@ -128,33 +129,20 @@ export function FramePreview({
             </p>
           )
         ) : layout && scale > 0 ? (
-          <div
+          <FittedFrameViewport
+            viewport={viewport}
             className="relative overflow-hidden rounded-lg shadow-lg ring-4 ring-[var(--bezel)]"
-            style={{
-              width: viewport.width,
-              height: viewport.height,
-            }}
           >
-            <div
-              className="absolute left-1/2 top-1/2"
-              style={{
-                width: FRAME_WIDTH * scale,
-                height: FRAME_HEIGHT * scale,
-                transform: `translate(-50%, -50%)${landscape ? ' rotate(90deg)' : ''}`,
-                transformOrigin: 'center',
-              }}
-            >
-              <FrameScene
-                widgets={layout.widgets}
-                settings={layout.settings}
-                album={album}
-                weather={weather}
-                now={now}
-                scale={scale}
-                night={night}
-              />
-            </div>
-          </div>
+            <FrameScene
+              widgets={layout.widgets}
+              settings={layout.settings}
+              album={album}
+              weather={weather}
+              now={now}
+              scale={scale}
+              night={night}
+            />
+          </FittedFrameViewport>
         ) : layout ? null : (
           <p className="p-4 text-sm text-muted-foreground">This frame has no layout to preview.</p>
         )}

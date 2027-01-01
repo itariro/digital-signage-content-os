@@ -18,6 +18,7 @@ import {
   createGridPreset,
   gridDimensions,
   gridNeedsReflow,
+  maxCanvasSlots,
   moveCanvasSlot,
   reflowCanvasGrid,
   replaceCanvasSlotFrame,
@@ -376,7 +377,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
                 <button
                   key={label}
                   type="button"
-                  disabled={config.slots.length > presetRows * presetColumns}
+                  disabled={!createGridPreset(config, presetRows, presetColumns).ok}
                   aria-pressed={rows === presetRows && columns === presetColumns}
                   onClick={() => selectPreset(presetRows, presetColumns)}
                   className="min-h-9 rounded-md border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
@@ -411,7 +412,7 @@ export function CanvasGridEditor({ canvasId, config, frames, onChange }: CanvasG
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">Grid slots</h3>
               <span className="text-[11px] text-muted-foreground">
-                {config.slots.length} of 64 slots
+                {config.slots.length} of {maxCanvasSlots(config)} slots
               </span>
             </div>
             <div

@@ -81,6 +81,18 @@ describe('CanvasGridEditor', () => {
     expect(within(slot).getByText('physical')).toBeTruthy()
   })
 
+  it('shows the slot capacity owned by the arrangement service', () => {
+    render(
+      <CanvasGridEditor
+        canvasId="wall-a"
+        config={makeConfig({ gridColumns: 2, slots: [] })}
+        frames={[frame]}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('0 of 32 slots')).toBeTruthy()
+  })
+
   it('swaps occupied slots when a frame is dropped onto another cell', () => {
     const onChange = vi.fn()
     const secondFrame: CanvasFrame = {
