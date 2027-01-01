@@ -30,7 +30,7 @@ import { SchedulePanel } from './schedule-panel'
 import { StatusBadge } from './frame-admin/status-badge'
 import { useNow } from '@/hooks/use-now'
 import type { FrameStore, FrameSchedule } from '@/lib/types'
-import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
+import { copyDisplayLink, displayLinkEndpoint } from '@/lib/display-link'
 import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
 
 export type ConsoleWorkspacePanel = 'layouts' | 'albums' | 'schedule' | 'experiences'
@@ -107,23 +107,14 @@ function CopyButton({ frameId }: { frameId: string }) {
         onClick={async () => {
           setFailed(false)
           setManualUrl('')
-          const urlPromise = fetchFreshDisplayLink(frameId).then((fresh) =>
-            new URL(fresh, window.location.origin).toString(),
-          )
-          try {
-            if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
-              const blobPromise = urlPromise.then((value) => new Blob([value], { type: 'text/plain' }))
-              await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })])
-            } else {
-              await navigator.clipboard.writeText(await urlPromise)
-            }
-            if (activeFrameRef.current !== frameId) return
+          const result = await copyDisplayLink(frameId)
+          if (activeFrameRef.current !== frameId) return
+          if (result.ok) {
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1500)
-          } catch {
-            if (activeFrameRef.current !== frameId) return
+          } else {
             setFailed(true)
-            setManualUrl(await urlPromise.catch(() => ''))
+            setManualUrl(result.url ?? '')
           }
         }}
       >

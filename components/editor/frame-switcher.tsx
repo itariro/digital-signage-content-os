@@ -20,7 +20,7 @@ import {
   type Frame,
   type FrameDirectoryFilter,
 } from '@/lib/frame-directory'
-import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
+import { copyDisplayLink, displayLinkEndpoint } from '@/lib/display-link'
 import { directoryOutputLine, enrollmentSummaryLine } from './frame-output-format'
 import { FrameCard } from './frame-card'
 import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
@@ -138,20 +138,9 @@ export function FrameSwitcher({
   }
 
   async function copyFrameUrl(frame: Frame) {
-    try {
-      const urlPromise = fetchFreshDisplayLink(frame.id).then((fresh) =>
-        new URL(fresh, window.location.origin).toString(),
-      )
-      if (typeof ClipboardItem !== 'undefined' && typeof navigator.clipboard?.write === 'function') {
-        const blobPromise = urlPromise.then((value) => new Blob([value], { type: 'text/plain' }))
-        await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blobPromise })])
-      } else {
-        await navigator.clipboard.writeText(await urlPromise)
-      }
-      toast.success('Frame URL copied')
-    } catch {
-      toast.error('Could not copy the frame URL')
-    }
+    const result = await copyDisplayLink(frame.id)
+    if (result.ok) toast.success('Frame URL copied')
+    else toast.error(result.error)
   }
 
   return (
