@@ -54,7 +54,7 @@ export function frameType(frame: Pick<Frame, 'id' | 'type'>): FrameType {
 export function summarizeFrameDirectory(frames: Frame[]): FrameDirectoryCounts {
   return frames.reduce(
     (counts, frame) => {
-      counts[frame.type ?? 'virtual'] += 1
+      counts[frameType(frame)] += 1
       if (frame.needsAttention) counts.needsAttention += 1
       return counts
     },
