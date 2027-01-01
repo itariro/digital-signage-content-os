@@ -10,7 +10,7 @@ function makeStore(overrides?: Partial<FrameStore>): FrameStore {
     customFonts: [],
     schedule: { enabled: false, rules: [], night: { enabled: false, start: '22:00', end: '06:00', brightness: 30, warmth: 0, hideSeconds: false } },
     albums: [],
-    experiences: { enabled: false, rules: [], settings: { schoolHolidays: [] } },
+    experiences: { enabled: false, rules: [], settings: { schoolHolidays: [], timezone: 'UTC' } },
     ...overrides,
   }
 }

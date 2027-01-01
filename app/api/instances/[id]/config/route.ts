@@ -6,6 +6,8 @@ import { eq } from 'drizzle-orm'
 import { mutateStore } from '@/lib/store'
 import { audit } from '@/lib/audit'
 import { resolveActor } from '@/lib/http-auth'
+import { scheduleSchema } from '@/lib/schema'
+import { scheduleVersionError } from '@/lib/schedule-capability'
 
 export const dynamic = 'force-dynamic'
 
@@ -41,6 +43,17 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   const tables = getTables()
   const [doc] = await db.select().from(tables.frameDocuments).where(eq(tables.frameDocuments.identifier, id))
   if (!doc) return NextResponse.json({ error: 'instance not found' }, { status: 404 })
+  if (parsed.data.schedule !== undefined) {
+    const parsedSchedule = scheduleSchema.safeParse(parsed.data.schedule)
+    if (!parsedSchedule.success) {
+      return NextResponse.json(
+        { error: parsedSchedule.error.issues[0]?.message ?? 'invalid schedule patch' },
+        { status: 400 },
+      )
+    }
+    const versionError = await scheduleVersionError(id, parsedSchedule.data)
+    if (versionError) return NextResponse.json({ error: versionError }, { status: 409 })
+  }
 
   // Apply through the per-frame serialized mutate path: single writer,
   // normalize repairs shape, persist bumps revision so the instance pulls.

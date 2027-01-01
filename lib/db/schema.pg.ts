@@ -205,6 +205,13 @@ export const instanceTelemetry = pgTable('instance_telemetry', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
 })
 
+export const displayPresence = pgTable('display_presence', {
+  frameId: text('frame_id').primaryKey(),
+  firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull(),
+  lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull(),
+  userAgent: text('user_agent'),
+})
+
 export const instanceCommands = pgTable('instance_commands', {
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),

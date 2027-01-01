@@ -132,7 +132,7 @@ export function ArrangementEditor({
               label="Grid columns"
               value={config.gridColumns ?? 2}
               min={1}
-              max={8}
+              max={16}
               step={1}
               onChange={(v) => updateConfig({ ...config, gridColumns: v })}
             />

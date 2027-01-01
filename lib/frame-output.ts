@@ -1,4 +1,6 @@
-import { clockParts, DEFAULT_SCHEDULE, resolveDisplay } from '@/lib/schedule'
+import { clockParts, DEFAULT_SCHEDULE, resolveDisplay, resolveStoreTimezone } from '@/lib/schedule'
+import { frameHostTimezone } from '@/lib/zoned-time'
+import { getDatabaseMode } from '@/lib/db/mode'
 import type { Album, CanvasDeployment, CanvasState, FrameSchedule, FrameStore, Layout, ScheduleRule } from '@/lib/types'
 import { sanitizeCanvasState } from '@/lib/canvas/state-validation'
 import type { CanvasRenderModel } from '@/lib/canvas/render-model'
@@ -57,6 +59,7 @@ function normalizeSchedule(value: unknown): FrameSchedule {
     enabled: schedule.enabled === true,
     rules,
     night,
+    ...(typeof schedule.timezone === 'string' && schedule.timezone.trim() ? { timezone: schedule.timezone.trim() } : {}),
   }
 }
 
@@ -78,7 +81,10 @@ function localSelection(
     const selected = layouts.find((layout) => layout.id === localLayoutId)
     if (selected) return { layout: selected, album: albumFor(selected, albums) }
   }
-  const timezone = resolveTimezone(raw?.experiences?.settings?.timezone)
+  const timezone = resolveStoreTimezone(
+    { schedule: raw?.schedule, experiences: raw?.experiences },
+    frameHostTimezone(getDatabaseMode()),
+  )
   const resolved = resolveDisplay(
     { activeId: raw?.activeId ?? null, layouts, schedule: normalizeSchedule(raw?.schedule) },
     clockParts(new Date(nowMs), timezone),

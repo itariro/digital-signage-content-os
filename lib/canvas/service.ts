@@ -18,6 +18,8 @@ import { canvasSceneSchema } from '@/lib/canvas/schema'
 import { resolveGeometry, validateGeometry, canvasPhysicalIssues, type FrameScreenSize } from '@/lib/canvas/geometry'
 import { ensureCanvasLibrary } from '@/lib/canvas/library'
 import { leadMs } from '@/lib/canvas/lead'
+import { isDisplayPresent } from '@/lib/display-presence'
+import { compareVersions, hasComparableVersion } from '@/lib/semver'
 import {
   canvasDeploymentFloor,
   listCanvasStates,
@@ -44,6 +46,7 @@ export type CanvasErrorCode =
   | 'E_RELEASE_AT'
   | 'E_IDENTIFY_SECONDS'
   | 'E_MISSING_MEASUREMENTS'
+  | 'E_DEVICE_OLDER'
 
 export type CanvasFailure = {
   ok: false
@@ -104,6 +107,59 @@ async function enrolledIds(): Promise<Set<string>> {
   const tables = getTables()
   const rows = await getDb().select({ id: tables.instances.id }).from(tables.instances)
   return new Set(rows.map((row) => row.id))
+}
+
+async function frameDocumentIds(): Promise<Set<string>> {
+  const tables = getTables()
+  const rows = await getDb().select({ id: tables.frameDocuments.identifier }).from(tables.frameDocuments)
+  return new Set(rows.map((row) => row.id))
+}
+
+const CAPABILITY_VERSION = '0.13.1'
+
+function versionAtLeast(version: string, minimum: string): boolean {
+  if (!hasComparableVersion(version)) return true
+  return compareVersions(version, minimum) >= 0
+}
+
+function needsExtendedCapacity(config: CanvasConfig): boolean {
+  return config.slots.length > 16
+    || (config.arrangement === 'grid' && (config.gridColumns ?? 0) > 8)
+    || config.slots.some((slot) => slot.cell !== undefined)
+}
+
+async function deviceVersions(ids: Set<string>): Promise<Map<string, string>> {
+  const tables = getTables()
+  const rows = await getDb()
+    .select({ instanceId: tables.instanceTelemetry.instanceId, appVersion: tables.instanceTelemetry.appVersion })
+    .from(tables.instanceTelemetry)
+  const versions = new Map<string, string>()
+  for (const row of rows) {
+    if (ids.has(row.instanceId) && typeof row.appVersion === 'string' && row.appVersion.trim()) {
+      versions.set(row.instanceId, row.appVersion.trim())
+    }
+  }
+  return versions
+}
+
+/** A physical member is eligible when enrolled; a virtual member also needs a recent screen heartbeat. */
+async function frameEligibility(ids: Set<string>, nowMs: number): Promise<Map<string, { eligible: boolean; reason?: string }>> {
+  const enrolled = await enrolledIds()
+  const docs = await frameDocumentIds()
+  const result = new Map<string, { eligible: boolean; reason?: string }>()
+  for (const id of ids) {
+    if (enrolled.has(id)) {
+      result.set(id, { eligible: true })
+      continue
+    }
+    if (!docs.has(id)) {
+      result.set(id, { eligible: false, reason: 'unknown' })
+      continue
+    }
+    const present = await isDisplayPresent(id, nowMs)
+    result.set(id, present ? { eligible: true } : { eligible: false, reason: 'virtual-not-present' })
+  }
+  return result
 }
 
 export function assertCanvasDeployable(config: CanvasConfig, frames: FrameScreenSize[]): void {
@@ -216,15 +272,38 @@ async function deployCanvasNow(input: {
     return fail('E_UNASSIGNED_SLOT', 'Every slot needs a frame before going live')
   }
   const enrolled = await enrolledIds()
+  const docs = await frameDocumentIds()
   const assignedIds = new Set(config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
   const assignedSizes = await frameScreenSizes(assignedIds)
   const missing = canvasPhysicalIssues(config, assignedSizes)
   if (missing.length > 0) {
     return fail('E_MISSING_MEASUREMENTS', `missing physical screen dimensions: ${missing.join(', ')}`, { frameIds: missing })
   }
+  const eligibility = await frameEligibility(assignedIds, now)
   for (const slot of config.slots) {
-    if (slot.frameId && !enrolled.has(slot.frameId)) {
-      return fail('E_UNKNOWN_FRAME', 'A slot names a frame that is not enrolled', { frameId: slot.frameId })
+    if (!slot.frameId) continue
+    const member = eligibility.get(slot.frameId)
+    if (!member?.eligible) {
+      return fail(
+        'E_UNKNOWN_FRAME',
+        member?.reason === 'virtual-not-present'
+          ? 'A virtual frame has no screen opening its URL yet'
+          : 'A slot names a frame that is not enrolled',
+        { frameId: slot.frameId, reason: member?.reason ?? 'unknown' },
+      )
+    }
+  }
+  if (needsExtendedCapacity(config)) {
+    const versions = await deviceVersions(assignedIds)
+    for (const frameId of assignedIds) {
+      const version = versions.get(frameId)
+      if (version && !versionAtLeast(version, CAPABILITY_VERSION)) {
+        return fail(
+          'E_DEVICE_OLDER',
+          `Frame ${frameId} runs ${version}; larger walls need v${CAPABILITY_VERSION} or newer`,
+          { frameId, appVersion: version, requiredVersion: CAPABILITY_VERSION },
+        )
+      }
     }
   }
 
@@ -306,7 +385,7 @@ async function deployCanvasNow(input: {
   for (const row of rows) {
     const owner = row.data.pending ?? row.data.active
     if (!owner || owner.canvasId !== input.layoutId || present.has(row.instanceId)) continue
-    if (!enrolled.has(row.instanceId)) {
+    if (!enrolled.has(row.instanceId) && !docs.has(row.instanceId)) {
       skipped.push({ frameId: row.instanceId, reason: 'revoked' })
       continue
     }
@@ -358,6 +437,7 @@ async function releaseCanvasNow(input: {
   await pruneCanvasState(now)
   const rows = await listCanvasStates()
   const enrolled = await enrolledIds()
+  const docs = await frameDocumentIds()
   const affected = rows.filter((row) =>
     row.data.active?.canvasId === layout.id || row.data.pending?.canvasId === layout.id,
   )
@@ -365,7 +445,7 @@ async function releaseCanvasNow(input: {
   let releaseAt = now + chosenLead
   const assignedFrames = new Set(loaded.config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
   for (const row of affected) {
-    if (!enrolled.has(row.instanceId) || !assignedFrames.has(row.instanceId)) continue
+    if ((!enrolled.has(row.instanceId) && !docs.has(row.instanceId)) || !assignedFrames.has(row.instanceId)) continue
     const pendingLive = row.data.pending?.canvasId === layout.id && row.data.pending.effectiveAt <= now
       ? row.data.pending
       : null
@@ -380,7 +460,7 @@ async function releaseCanvasNow(input: {
   const skipped: SkippedMember[] = []
 
   for (const row of affected) {
-    if (!enrolled.has(row.instanceId)) {
+    if (!enrolled.has(row.instanceId) && !docs.has(row.instanceId)) {
       skipped.push({ frameId: row.instanceId, reason: 'revoked' })
       continue
     }
@@ -434,7 +514,9 @@ export async function identifyCanvas(input: {
   const now = Date.now()
   await pruneCanvasState(now)
   const rows = await listCanvasStates()
-  const enrolled = await enrolledIds()
+  const docs = await frameDocumentIds()
+  const assignedIds = new Set(config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
+  const eligibility = await frameEligibility(assignedIds, now)
   const geometry = resolveGeometry(config)
   const until = input.seconds === 0 ? null : now + input.seconds * 1000
   const updates: { instanceId: string; state: CanvasState }[] = []
@@ -446,8 +528,12 @@ export async function identifyCanvas(input: {
       skipped.push({ frameId: slot.frameId, slotId: slot.id, reason: 'unassigned' })
       continue
     }
-    if (!enrolled.has(slot.frameId)) {
+    if (!docs.has(slot.frameId) && !eligibility.get(slot.frameId)?.eligible) {
       skipped.push({ frameId: slot.frameId, reason: 'revoked' })
+      continue
+    }
+    if (!eligibility.get(slot.frameId)?.eligible) {
+      skipped.push({ frameId: slot.frameId, reason: 'not present' })
       continue
     }
     const row = rows.find((entry) => entry.instanceId === slot.frameId)

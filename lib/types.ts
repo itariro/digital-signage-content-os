@@ -266,6 +266,7 @@ export type CanvasSlot = {
   offset: { x: number; y: number }
   scale: number
   rotation?: 0 | 90 | 180 | 270
+  cell?: { row: number; col: number }
 }
 
 export type CanvasConfig = {
@@ -453,6 +454,11 @@ export type ScheduleRule = {
   days: number[]
   start: string
   end: string
+  /** Optional inclusive start date (YYYY-MM-DD) in the schedule timezone. */
+  startDate?: string
+  /** Optional inclusive end date (YYYY-MM-DD) for the rule's start day. */
+  endDate?: string
+  note?: string
 }
 
 export type NightMode = {
@@ -468,6 +474,7 @@ export type FrameSchedule = {
   enabled: boolean
   rules: ScheduleRule[]
   night: NightMode
+  timezone?: string
 }
 
 export type FrameNotification = {

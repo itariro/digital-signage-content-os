@@ -64,6 +64,13 @@
       "when": 1796100000000,
       "tag": "0008_command_delivery",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0009_display_presence",
+      "breakpoints": true
     }
   ]
 }

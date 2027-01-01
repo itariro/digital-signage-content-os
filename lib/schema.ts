@@ -209,29 +209,52 @@ export const presetInputSchema = z.object({
 })
 
 const clock = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use HH:MM')
+const isoDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD')
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00Z`)
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value
+  }, 'Use a valid date')
 
-export const scheduleSchema = z.object({
-  enabled: z.boolean(),
-  rules: z
-    .array(
-      z.object({
-        id: z.string().min(1).max(40),
-        layoutId: z.string().min(1).max(40),
-        days: z.array(z.number().int().min(0).max(6)).max(7),
-        start: clock,
-        end: clock,
-      }),
-    )
-    .max(24),
-  night: z.object({
+export const scheduleSchema = z
+  .object({
     enabled: z.boolean(),
-    start: clock,
-    end: clock,
-    brightness: z.number().min(5).max(100),
-    warmth: z.number().min(0).max(100),
-    hideSeconds: z.boolean(),
-  }),
-})
+    timezone: z.string().max(100).optional(),
+    rules: z
+      .array(
+        z.object({
+          id: z.string().min(1).max(40),
+          layoutId: z.string().min(1).max(40),
+          days: z.array(z.number().int().min(0).max(6)).max(7),
+          start: clock,
+          end: clock,
+          startDate: isoDate.optional(),
+          endDate: isoDate.optional(),
+          note: z.string().max(300).optional(),
+        }),
+      )
+      .max(24),
+    night: z.object({
+      enabled: z.boolean(),
+      start: clock,
+      end: clock,
+      brightness: z.number().min(5).max(100),
+      warmth: z.number().min(0).max(100),
+      hideSeconds: z.boolean(),
+    }),
+  })
+  .superRefine((schedule, ctx) => {
+    schedule.rules.forEach((rule, index) => {
+      if (rule.startDate && rule.endDate && rule.endDate < rule.startDate) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['rules', index, 'endDate'],
+          message: 'End date must be on or after the start date',
+        })
+      }
+    })
+  })
 
 export const fontInputSchema = z.object({
   family: z

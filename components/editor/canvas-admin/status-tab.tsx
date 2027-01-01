@@ -158,6 +158,7 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
                     <TableHead className={`${HEAD_CLASS} pl-4`}>Marker</TableHead>
                     <TableHead className={HEAD_CLASS}>Frame</TableHead>
                     <TableHead className={HEAD_CLASS}>Last seen</TableHead>
+                    <TableHead className={HEAD_CLASS}>Sync</TableHead>
                     <TableHead className={HEAD_CLASS}>Delivered</TableHead>
                     <TableHead className={HEAD_CLASS}>Rendering</TableHead>
                     <TableHead className={HEAD_CLASS}>Clock</TableHead>
@@ -184,6 +185,13 @@ export function StatusTab({ layoutId }: { layoutId?: string }) {
                         </TableCell>
                         <TableCell className="py-2 font-mono text-[11px] tabular-nums text-muted-foreground">
                           {formatSeen(row.reportedAtMs, now)}
+                        </TableCell>
+                        <TableCell className="py-2 text-[11px] text-muted-foreground">
+                          {row.syncQuality === 'Unverified' ? (
+                            <StatusBadge tone="warning" dot>Unverified</StatusBadge>
+                          ) : (
+                            row.syncQuality ?? '—'
+                          )}
                         </TableCell>
                         <TableCell className="py-2 font-mono text-[11px] tabular-nums text-foreground">
                           {formatNumber(row.revision)}

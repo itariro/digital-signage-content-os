@@ -85,6 +85,38 @@ export function canvasPhysicalIssues(config: CanvasConfig, frames: FrameScreenSi
     .map((frame) => frame.id)
 }
 
+type GridCell = { row: number; col: number }
+
+/**
+ * Assign each slot a grid cell. Explicit cells are reserved first so automatic
+ * placement never steals a cell assigned later in the slot list.
+ */
+export function resolveGridCells(config: CanvasConfig, count: number): GridCell[] {
+  const columns = Math.min(16, Math.max(1, config.gridColumns ?? Math.ceil(Math.sqrt(count))))
+  const occupied = new Set<string>()
+  const result: (GridCell | undefined)[] = new Array(count)
+
+  config.slots.forEach((slot, index) => {
+    if (!slot.cell || index >= count) return
+    result[index] = slot.cell
+    occupied.add(`${slot.cell.row}:${slot.cell.col}`)
+  })
+
+  let cursor = 0
+  for (let index = 0; index < count; index++) {
+    if (result[index]) continue
+    let cell: GridCell
+    do {
+      cell = { row: Math.floor(cursor / columns), col: cursor % columns }
+      cursor++
+    } while (occupied.has(`${cell.row}:${cell.col}`))
+    result[index] = cell
+    occupied.add(`${cell.row}:${cell.col}`)
+  }
+
+  return result as GridCell[]
+}
+
 /**
  * Place slots on the canvas. Pure and deterministic: the same config always
  * produces the same geometry. Coordinates are canvas px with the minimum
@@ -119,14 +151,13 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
       y += size.h + gap
     })
   } else {
-    const columns = Math.min(8, Math.max(1, config.gridColumns ?? Math.ceil(Math.sqrt(config.slots.length))))
+    const cells = resolveGridCells(config, sizes.length)
     const cellW = Math.max(...sizes.map((size) => size.w))
     const cellH = Math.max(...sizes.map((size) => size.h))
     sizes.forEach((size, index) => {
-      const column = index % columns
-      const row = Math.floor(index / columns)
-      const cellX = column * (cellW + gap)
-      const cellY = row * (cellH + gap)
+      const cell = cells[index]
+      const cellX = cell.col * (cellW + gap)
+      const cellY = cell.row * (cellH + gap)
       raw.push({
         x: cellX + crossOffset(config.align, cellW, size.w),
         y: cellY + crossOffset(config.align, cellH, size.h),

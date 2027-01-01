@@ -8,7 +8,7 @@ const hook = readFileSync(path.join(root, 'hooks/use-canvas-output.ts'), 'utf8')
 
 describe('frame clock wiring', () => {
   it('resolves the display night mode in the frame timezone', () => {
-    expect(display).toContain('resolveOptionalTimezone(store.experiences?.settings?.timezone, canvasData?.timezone)')
+    expect(display).toContain('resolveOptionalTimezone(\n    store.schedule?.timezone || store.experiences?.settings?.timezone,\n    canvasData?.timezone,\n  )')
     expect(display).toContain('clockParts(now ?? new Date(), frameTimeZone)')
   })
 

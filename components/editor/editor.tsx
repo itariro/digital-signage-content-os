@@ -8,7 +8,7 @@ import type { Album, AlbumTheme, DisplayDecision, Experiences, FrameSchedule, Fr
 import { THEME_META } from '@/lib/albums'
 import { activeSlide } from '@/components/frame/frame-scene'
 import { formatLocalInputValue, resolveOptionalTimezone } from '@/lib/zoned-time'
-import { clockParts, resolveDisplay } from '@/lib/schedule'
+import { clockParts, resolveDisplay, resolveStoreTimezone } from '@/lib/schedule'
 import { liveCanvasOutput, summarizeFrameOutput } from '@/lib/frame-output'
 import { resolveCanvasPreRoll, resolvePendingCanvasDeployment } from '@/lib/canvas/takeover'
 import { useCanvasOutput } from '@/hooks/use-canvas-output'
@@ -18,6 +18,7 @@ import { fetchFrames, type Frame as DirectoryFrame } from './frame-switcher'
 import { AlbumsPanel } from './albums-panel'
 import { ExperiencesPanel } from './experiences-panel'
 import { SchedulePanel } from './schedule-panel'
+import { ConsoleFrameWorkspace, type ConsoleWorkspacePanel } from './console-frame-workspace'
 import { FRAME_HEIGHT, FRAME_WIDTH } from '@/lib/types'
 import { googleFontHref } from '@/lib/fonts'
 import { BUILTIN_COMBOS, createWidget, getDefinition, instantiateGroup, normalizeGroup } from '@/lib/widgets'
@@ -63,7 +64,7 @@ const DRAWER_CONFIGS: Record<DrawerId, EditorDrawerConfig> = {
   layouts: { size: 'medium', minWidth: 360, resizable: true },
   albums: { size: 'medium', minWidth: 360, resizable: true },
   fonts: { size: 'compact', minWidth: 320, resizable: true },
-  schedule: { size: 'medium', minWidth: 360, resizable: true },
+  schedule: { size: 'extra-large', minWidth: 720, maxWidth: '100%', resizable: true },
   notifications: { size: 'compact', minWidth: 320, resizable: true },
   experiences: { size: 'medium', minWidth: 360, resizable: true },
   properties: { size: 'compact', minWidth: 320, resizable: true },
@@ -87,6 +88,7 @@ export function Editor({
   canManageFrames = false,
   clerkEnabled = false,
   initialPanel = null,
+  initialSection = null,
 }: {
   initialStore: FrameStore
   frameId?: string
@@ -94,6 +96,7 @@ export function Editor({
   canManageFrames?: boolean
   clerkEnabled?: boolean
   initialPanel?: 'frames' | null
+  initialSection?: 'layouts' | 'albums' | 'schedule' | 'experiences' | 'canvas' | null
 }) {
   const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
@@ -111,7 +114,10 @@ export function Editor({
   const localEnrollment = localDirectoryFrame?.enrollment ?? null
   const localOutput = localDirectoryFrame?.output ?? null
   const [showLocalEditor, setShowLocalEditor] = useState(false)
-  const frameTimeZone = resolveOptionalTimezone(store.experiences?.settings?.timezone, localCanvas.snapshot?.timezone)
+  const frameTimeZone = resolveOptionalTimezone(
+    store.schedule?.timezone || store.experiences?.settings?.timezone,
+    localCanvas.snapshot?.timezone,
+  )
   const resolvedDisplay = resolveDisplay(store, clockParts(now ?? new Date(), frameTimeZone))
   const canvasNight = localCanvas.model?.takeover?.deployment.config.nightMode === 'inherit'
     ? (resolvedDisplay.night ? store.schedule.night : null)
@@ -164,6 +170,14 @@ export function Editor({
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
     canManageFrames && initialPanel === 'frames' ? 'frames' : null,
   )
+  const initialSectionApplied = useRef(false)
+  useEffect(() => {
+    if (initialSectionApplied.current || !initialSection) return
+    initialSectionApplied.current = true
+    if (singleFrame) return
+    if (initialSection === 'canvas' && !canManageFrames) return
+    setActiveDrawer(initialSection)
+  }, [initialSection, singleFrame, canManageFrames])
   const drawerTriggers = useRef(new Map<DrawerId, HTMLButtonElement>())
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewDecision, setPreviewDecision] = useState<DisplayDecision | null>(null)
@@ -549,6 +563,25 @@ export function Editor({
     () => ({ now, weather, settings: state.settings, slide: activeSlide(layoutAlbum, now) }),
     [now, weather, state.settings, layoutAlbum],
   )
+  const showWorkspace = !singleFrame && !frameId && canManageFrames
+  const openConsoleFrame = (id: string, panel?: ConsoleWorkspacePanel | 'canvas') => {
+    window.location.assign(`/?frame=${encodeURIComponent(id)}${panel ? `&panel=${panel}` : ''}`)
+  }
+  if (showWorkspace) {
+    return (
+      <LiveDataContext value={liveData}>
+        <NotificationProvider notifications={store.notifications}>
+          <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
+            <ConsoleFrameWorkspace
+              onEditFrame={(id, panel) => openConsoleFrame(id, panel)}
+              onOpenArranger={(id) => id && openConsoleFrame(id, 'canvas')}
+            />
+          </div>
+          <Toaster theme={theme} position="bottom-center" toastOptions={{ className: 'font-sans' }} />
+        </NotificationProvider>
+      </LiveDataContext>
+    )
+  }
   const drawerTitle =
     activeDrawer === 'widgets'
       ? 'Widgets'
@@ -576,6 +609,7 @@ export function Editor({
           onSave={save}
           onPreview={() => setPreviewOpen(true)}
           onExport={exportLayout}
+          onBackToWorkspace={!singleFrame && frameId ? () => window.location.assign('/') : undefined}
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
           <nav aria-label="Editor sections" className="editor-panel flex w-10 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-border py-2">
@@ -711,7 +745,7 @@ export function Editor({
                 )}
                 {activeDrawer === 'albums' && <AlbumsPanel albums={liveAlbums} openId={openAlbumId} layoutAlbumId={state.settings.albumId} onOpen={setOpenAlbumId} onCreate={createAlbum} onUpdate={updateAlbum} onDelete={deleteAlbum} onUseOnLayout={attachAlbum} />}
                 {activeDrawer === 'fonts' && <FontsPanel customFonts={store.customFonts} onAdd={addFont} onRemove={removeFont} />}
-                {activeDrawer === 'schedule' && <SchedulePanel schedule={store.schedule} layouts={liveLayouts} activeId={store.activeId} now={now} onSave={saveSchedule} />}
+                {activeDrawer === 'schedule' && <SchedulePanel schedule={store.schedule} layouts={liveLayouts} activeId={store.activeId} now={now} onSave={saveSchedule} timezone={resolveStoreTimezone(store, typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' : 'UTC')} experiences={store.experiences} frameId={frameId} frameName={localDirectoryFrame?.name} layoutName={store.layouts.find((layout) => layout.id === store.activeId)?.name} output={effectiveOutput} onOpenExperiences={() => showDrawer('experiences')} />}
                 {activeDrawer === 'experiences' && <ExperiencesPanel experiences={store.experiences} layouts={liveLayouts} onSave={saveExperiences} />}
                 {activeDrawer === 'notifications' && <NotificationsPanel />}
                 {activeDrawer === 'properties' && (

@@ -1,3 +1,5 @@
+import { getDb } from '@/lib/db'
+import { getTables } from '@/lib/db/tables'
 import { listInstanceCards } from '@/lib/console/service'
 import { resolveGeometry } from '@/lib/canvas/geometry'
 import { canvasContentHash, deployedCanvasContentHash } from '@/lib/canvas/hash'
@@ -80,6 +82,11 @@ export async function getCanvasStatus(
   const stateRows = await listCanvasStates()
   const cards = await listInstanceCards()
   const cardsById = new Map(cards.map((card) => [card.id, card]))
+  const frameDocuments = getTables().frameDocuments
+  const documentRows = await getDb()
+    .select({ identifier: frameDocuments.identifier, name: frameDocuments.name })
+    .from(frameDocuments)
+  const documentsById = new Map(documentRows.map((row) => [row.identifier, row]))
 
   const statuses: CanvasStatusRowWithState[] = []
 
@@ -103,9 +110,12 @@ export async function getCanvasStatus(
       const frameId = slot.frameId ?? ''
       const stateRow = frameId ? rowsByInstance.get(frameId) ?? null : null
       const card = frameId ? cardsById.get(frameId) ?? null : null
+      const document = frameId ? documentsById.get(frameId) ?? null : null
+      const isVirtual = Boolean(document) && !card
       const deployment = stateRow?.data.pending ?? stateRow?.data.active ?? null
       const deploymentRevision = deployment?.revision ?? null
       const rowRevision = stateRow?.revision ?? 0
+      const reportedAtMs = toEpochMs(stateRow?.reportedAt ?? null)
 
       statuses.push({
         canvasId: layout.id,
@@ -113,9 +123,13 @@ export async function getCanvasStatus(
         slotId: slot.id,
         marker: markers.get(slot.id) ?? geometry.slots.find((value) => value.slotId === slot.id)?.marker ?? 0,
         frameId,
-        frameName: card?.frame?.name ?? (frameId || null),
-        frameExists: Boolean(card),
-        reportedAtMs: toEpochMs(stateRow?.reportedAt ?? null),
+        frameName: card?.frame?.name ?? document?.name ?? (frameId || null),
+        frameExists: Boolean(card || document),
+        isVirtual,
+        // A virtual frame has no installed agent to vouch for its clock or
+        // rendering until its browser posts a real report.
+        syncQuality: isVirtual ? (reportedAtMs !== null ? 'Verified' : 'Unverified') : 'Verified',
+        reportedAtMs,
         revision: rowRevision,
         deploymentRevision,
         reportedRevision: stateRow?.reportedRevision ?? null,
