@@ -173,7 +173,11 @@ export function addCanvasSlot(
     if (destination) return failure('E_NOT_GRID', 'Canvas slot placement requires a grid arrangement')
     return { ok: true, config: { ...config, slots: [...config.slots, slot] } }
   }
-  const existingCells = resolveGridCells(config, config.slots.length)
+  const columns = config.gridColumns !== undefined && validDimension(config.gridColumns)
+    ? config.gridColumns
+    : Math.max(1, Math.ceil(Math.sqrt(Math.max(1, config.slots.length))))
+  const gridConfig = { ...config, gridColumns: columns }
+  const existingCells = resolveGridCells(gridConfig, config.slots.length)
   let cell: GridPosition
   if (destination) {
     const positionError = assertPosition(destination)
@@ -183,7 +187,7 @@ export function addCanvasSlot(
     }
     cell = destination
   } else {
-    const cells = resolveGridCells({ ...config, slots: [...config.slots, slot] }, config.slots.length + 1)
+    const cells = resolveGridCells({ ...gridConfig, slots: [...config.slots, slot] }, config.slots.length + 1)
     const placed = cells.at(-1)
     if (!placed) {
       return failure('E_DIMENSIONS', 'This grid is full. Increase its rows or columns before adding a slot.')

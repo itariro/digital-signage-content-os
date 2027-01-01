@@ -20,6 +20,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { FrameFormDialog, emptyFrameForm, type FrameFormState } from './frame-form-dialog'
 import { fetchFrames, type Frame } from './frame-switcher'
+import { saveFrameRecord } from '@/lib/frame-directory'
 import { frameStatus } from './frame-card'
 import { FrameDirectoryPane, type DirectoryFilter, type FrameGroup } from './workspace/frame-directory-pane'
 import { FramePreview } from './workspace/frame-preview'
@@ -294,25 +295,17 @@ export function ConsoleFrameWorkspace({
     setRestoreBusy(true)
     setRestoreMessage('')
     try {
-      const response = await fetch('/api/frames', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: selected.id,
-          name: selected.name,
-          resolutionWidth: selected.resolutionWidth,
-          resolutionHeight: selected.resolutionHeight,
-          screenWidthMm: selected.screenWidthMm ?? '',
-          screenHeightMm: selected.screenHeightMm ?? '',
-        }),
+      const result = await saveFrameRecord({
+        id: selected.id,
+        name: selected.name,
+        resolutionWidth: selected.resolutionWidth,
+        resolutionHeight: selected.resolutionHeight,
+        screenWidthMm: selected.screenWidthMm ?? '',
+        screenHeightMm: selected.screenHeightMm ?? '',
       })
-      if (!response.ok) {
-        const result: unknown = await response.json().catch(() => null)
-        const error = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
-          ? result.error
-          : `Could not restore frame record (HTTP ${response.status})`
-        throw new Error(error)
+      if (!result.ok) {
+        setRestoreMessage(result.error)
+        return
       }
       if (storeKey) {
         const restoredStore = await fetchStore(storeKey)
@@ -331,18 +324,10 @@ export function ConsoleFrameWorkspace({
     setFrameFormBusy(true)
     setFrameFormMessage('')
     try {
-      const response = await fetch('/api/frames', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(frameForm),
-      })
-      if (!response.ok) {
-        const result: unknown = await response.json().catch(() => null)
-        const error = result && typeof result === 'object' && 'error' in result && typeof result.error === 'string'
-          ? result.error
-          : `Could not add virtual frame (HTTP ${response.status})`
-        throw new Error(error)
+      const result = await saveFrameRecord(frameForm)
+      if (!result.ok) {
+        setFrameFormMessage(result.error)
+        return
       }
       setFrameForm(null)
       await mutate()

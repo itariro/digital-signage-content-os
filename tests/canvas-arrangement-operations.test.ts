@@ -190,6 +190,32 @@ describe('canvas arrangement operations', () => {
     expect(maxCanvasSlots(config([], { gridColumns: 2 }))).toBe(32)
   })
 
+  it('adds a fifth slot to a legacy four-slot grid without changing its layout', () => {
+    const current = config([
+      slot('a', 'frame-a'),
+      slot('b', 'frame-b'),
+      slot('c', 'frame-c'),
+      slot('d', 'frame-d'),
+    ], { arrangement: 'grid', gridColumns: undefined, gridRows: undefined })
+
+    const next = expectOk(addCanvasSlot(current, {
+      id: 'new',
+      frameId: 'frame-e',
+      offset: { x: 0, y: 0 },
+      scale: 1,
+    }))
+
+    expect(next.slots.map((entry) => [entry.id, entry.cell])).toEqual([
+      ['a', { row: 0, col: 0 }],
+      ['b', { row: 0, col: 1 }],
+      ['c', { row: 1, col: 0 }],
+      ['d', { row: 1, col: 1 }],
+      ['new', { row: 2, col: 0 }],
+    ])
+    expect(next).toMatchObject({ gridRows: 3, gridColumns: 2 })
+    expect(canvasConfigSchema.safeParse(next).success).toBe(true)
+  })
+
   it('adds a grid slot at an explicit destination without moving existing frames', () => {
     const current = config([
       slot('a', 'frame-a', { row: 0, col: 0 }),

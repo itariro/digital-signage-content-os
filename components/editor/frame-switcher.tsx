@@ -11,7 +11,15 @@ import type { FrameOutputSummary } from '@/lib/frame-output'
 import { Input } from '@/components/ui/input'
 import { FrameFormDialog, emptyFrameForm, type FrameFormState } from './frame-form-dialog'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
-import { fetchFrames, filterFrameDirectory, summarizeFrameDirectory, type Frame, type FrameDirectoryFilter } from '@/lib/frame-directory'
+import {
+  deleteFrameRecord,
+  fetchFrames,
+  filterFrameDirectory,
+  saveFrameRecord,
+  summarizeFrameDirectory,
+  type Frame,
+  type FrameDirectoryFilter,
+} from '@/lib/frame-directory'
 import { displayLinkEndpoint, fetchFreshDisplayLink } from '@/lib/display-link'
 import { directoryOutputLine, enrollmentSummaryLine } from './frame-output-format'
 import { FrameCard } from './frame-card'
@@ -70,19 +78,13 @@ export function FrameSwitcher({
     setMessage('')
     try {
       const isNew = !frames.some((frame) => frame.id === editing.id)
-      const response = await fetch('/api/frames', {
-        method: isNew ? 'POST' : 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editing),
-      })
-      if (!response.ok) {
-        setMessage(await responseError(response))
+      const result = await saveFrameRecord(editing, isNew ? 'POST' : 'PATCH')
+      if (!result.ok) {
+        setMessage(result.error)
         return
       }
       setEditing(null)
       await mutate()
-    } catch {
-      setMessage('Could not save frame. Check your connection and try again.')
     } finally {
       setBusy(false)
     }
@@ -101,15 +103,13 @@ export function FrameSwitcher({
       onConfirm: async () => {
         setBusy(true)
         try {
-          const response = await fetch(`/api/frames?id=${encodeURIComponent(frame.id)}`, { method: 'DELETE' })
-          if (!response.ok) {
-            toast.error(await responseError(response))
+          const result = await deleteFrameRecord(frame.id)
+          if (!result.ok) {
+            toast.error(result.error)
             return
           }
           await mutate()
           toast.success('Frame removed')
-        } catch {
-          toast.error('Could not remove frame. Check your connection and try again.')
         } finally {
           setBusy(false)
         }
@@ -120,24 +120,18 @@ export function FrameSwitcher({
   async function repairFrame(frame: Frame) {
     setBusy(true)
     try {
-      const response = await fetch('/api/frames', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: frame.id,
-          name: frame.name,
-          resolutionWidth: frame.resolutionWidth,
-          resolutionHeight: frame.resolutionHeight,
-        }),
+      const result = await saveFrameRecord({
+        id: frame.id,
+        name: frame.name,
+        resolutionWidth: frame.resolutionWidth,
+        resolutionHeight: frame.resolutionHeight,
       })
-      if (!response.ok) {
-        toast.error(await responseError(response))
+      if (!result.ok) {
+        toast.error(result.error)
         return
       }
       await mutate()
       toast.success('Frame record restored')
-    } catch {
-      toast.error('Could not restore the frame record. Check your connection and try again.')
     } finally {
       setBusy(false)
     }
@@ -158,14 +152,6 @@ export function FrameSwitcher({
     } catch {
       toast.error('Could not copy the frame URL')
     }
-  }
-
-  async function responseError(response: Response) {
-    const result: unknown = await response.json().catch(() => null)
-    if (result && typeof result === 'object' && 'error' in result && typeof result.error === 'string') {
-      return result.error
-    }
-    return `Request failed (HTTP ${response.status})`
   }
 
   return (

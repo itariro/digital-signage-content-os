@@ -111,3 +111,52 @@ export async function fetchFrames(url: string): Promise<Frame[]> {
   if (!Array.isArray(result)) throw new Error('Unexpected frames response')
   return result as Frame[]
 }
+
+export type FrameRecordInput = {
+  id: string
+  name: string
+  resolutionWidth: string | number
+  resolutionHeight: string | number
+  screenWidthMm?: string | number | null
+  screenHeightMm?: string | number | null
+}
+
+export type FrameRecordResult =
+  | { ok: true; id: string }
+  | { ok: false; error: string }
+
+async function frameRequestError(response: Response): Promise<string> {
+  const result: unknown = await response.json().catch(() => null)
+  if (result && typeof result === 'object' && 'error' in result && typeof result.error === 'string') {
+    return result.error
+  }
+  return `Request failed (HTTP ${response.status})`
+}
+
+export async function saveFrameRecord(
+  input: FrameRecordInput,
+  method: 'POST' | 'PATCH' = 'POST',
+): Promise<FrameRecordResult> {
+  try {
+    const response = await fetch('/api/frames', {
+      method,
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(input),
+    })
+    if (!response.ok) return { ok: false, error: await frameRequestError(response) }
+    return { ok: true, id: input.id }
+  } catch {
+    return { ok: false, error: 'Could not reach the frame service. Check your connection and try again.' }
+  }
+}
+
+export async function deleteFrameRecord(id: string): Promise<FrameRecordResult> {
+  try {
+    const response = await fetch(`/api/frames?id=${encodeURIComponent(id)}`, { method: 'DELETE' })
+    if (!response.ok) return { ok: false, error: await frameRequestError(response) }
+    return { ok: true, id }
+  } catch {
+    return { ok: false, error: 'Could not reach the frame service. Check your connection and try again.' }
+  }
+}
