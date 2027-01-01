@@ -42,7 +42,7 @@ import { LibraryPanel } from './library-panel'
 import { FrameAdminPanel } from './frame-admin-panel'
 import { CanvasAdminPanel } from './canvas-admin/canvas-admin-panel'
 import { EditorDrawer, type EditorDrawerConfig } from './editor-drawer'
-import type { ConsoleView } from '@/lib/console/view'
+import { consoleViewHref, type ConsoleView } from '@/lib/console/view'
 import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 
 const PANELS = [
@@ -348,11 +348,12 @@ export function Editor({
       onNavigate({ frameId: id })
       return true
     }
+    const href = consoleViewHref({ frameId: id })
     if (dirty) {
-      requestDiscard(() => window.location.assign(`/?frame=${encodeURIComponent(id)}`))
+      requestDiscard(() => window.location.assign(href))
       return false
     }
-    window.location.assign(`/?frame=${encodeURIComponent(id)}`)
+    window.location.assign(href)
     return true
   }
 
@@ -707,7 +708,7 @@ export function Editor({
             !singleFrame && frameId
               ? onNavigate
                 ? () => onNavigate({})
-                : () => window.location.assign('/')
+                : () => window.location.assign(consoleViewHref({}))
               : undefined
           }
         />

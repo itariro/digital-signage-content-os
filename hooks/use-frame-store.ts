@@ -2,6 +2,7 @@
 
 import useSWR from 'swr'
 import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
+import { frameStoreUrl } from '@/lib/frame-store'
 import type { FrameStore, LayoutSettings, WeatherData } from '@/lib/types'
 
 const fetcher = async (url: string, { signal }: { signal?: AbortSignal } = {}) => {
@@ -17,7 +18,7 @@ export function useFrameStore(
   frameId?: string,
   options?: { refreshInterval?: number },
 ) {
-  const url = frameId ? `/api/store?frame=${encodeURIComponent(frameId)}` : '/api/store'
+  const url = frameStoreUrl(frameId)
   const { data, mutate } = useSWR<FrameStore>(url, fetcher, {
     fallbackData,
     revalidateOnFocus: false,

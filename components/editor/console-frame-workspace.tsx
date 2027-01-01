@@ -22,6 +22,7 @@ import { FrameFormDialog, emptyFrameForm, type FrameFormState } from './frame-fo
 import { fetchFrames, type Frame } from './frame-switcher'
 import { filterFrameDirectory, frameType, saveFrameRecord } from '@/lib/frame-directory'
 import { fetchFrameStore, frameStoreUrl, loadFrameStore } from '@/lib/frame-store'
+import { consoleViewHref } from '@/lib/console/view'
 import { frameStatus } from './frame-card'
 import { FrameDirectoryPane, type DirectoryFilter, type FrameGroup } from './workspace/frame-directory-pane'
 import { FramePreview } from './workspace/frame-preview'
@@ -237,7 +238,7 @@ export function ConsoleFrameWorkspace({
   function editFrame(frameId: string, panel?: ConsoleWorkspacePanel) {
     if (onEditFrame) onEditFrame(frameId, panel)
     else if (typeof window !== 'undefined') {
-      window.location.assign(`/?frame=${encodeURIComponent(frameId)}${panel ? `&panel=${panel}` : ''}`)
+      window.location.assign(consoleViewHref({ frameId, panel }))
     }
   }
 

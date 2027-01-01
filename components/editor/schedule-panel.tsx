@@ -78,6 +78,7 @@ import {
 import type { Frame, FrameType } from './frame-switcher'
 import type { FrameOutputSummary } from '@/lib/frame-output'
 import { fetchFreshDisplayLink } from '@/lib/display-link'
+import { consoleViewHref } from '@/lib/console/view'
 import { FrameScene } from '@/components/frame/frame-scene'
 import { useLiveData } from './widget-preview'
 import { cn } from '@/lib/utils'
@@ -1748,7 +1749,7 @@ export function SchedulePanel({
               <Badge className="h-4 shrink-0 px-1.5 text-[9px] uppercase">Editing</Badge>
             ) : (
               <a
-                href={`/?frame=${encodeURIComponent(row.id)}&panel=schedule`}
+                href={consoleViewHref({ frameId: row.id, panel: 'schedule' })}
                 title={`Open ${row.name} schedule`}
                 className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-primary hover:underline"
               >
@@ -1871,7 +1872,7 @@ export function SchedulePanel({
                 href={
                   row.editable
                     ? undefined
-                    : `/?frame=${encodeURIComponent(row.id)}&panel=schedule`
+                    : consoleViewHref({ frameId: row.id, panel: 'schedule' })
                 }
                 onPointerDown={
                   row.editable && edges.allowMove
