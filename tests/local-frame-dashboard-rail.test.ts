@@ -7,13 +7,12 @@ const editor = readFileSync(path.join(root, 'components/editor/editor.tsx'), 'ut
 
 describe('local frame dashboard rail entry', () => {
   it('shows a This frame rail entry on single-frame instances', () => {
-    expect(editor).toContain("singleFrame ? 'This frame' : 'Frames'")
     expect(editor).toContain("singleFrame ? 'This frame' : 'Frame administration'")
     expect(editor).toContain('activeDrawer === \'frames\'')
     expect(editor).toContain('(canManageFrames || singleFrame)')
   })
 
   it('mounts the local frame admin panel with its local prop', () => {
-    expect(editor).toContain('<FrameAdminPanel local={singleFrame} />')
+    expect(editor).toMatch(/<FrameAdminPanel[\s\S]*?local=\{singleFrame\}[\s\S]*?initialSelectedId=\{frameAdminSelectedId\}/)
   })
 })

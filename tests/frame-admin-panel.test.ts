@@ -24,7 +24,8 @@ describe('frame administration panel', () => {
   it('replaces the tab interface with the unified fleet dashboard and keeps admin views reachable', () => {
     expect(panelSource).toContain("export type { FrameAdminView } from './frame-admin/views'")
     expect(panelSource).not.toContain('<Tabs')
-    expect(panelSource).toContain("const [view, setView] = useState<FrameAdminView>('dashboard')")
+    expect(panelSource).toContain("initialView = 'dashboard'")
+    expect(panelSource).toContain('const [view, setView] = useState<FrameAdminView>(initialView)')
     expect(panelSource).toContain('<FrameAdminDashboard')
     expect(panelSource).toContain('selectedId={selectedFrameId}')
     expect(panelSource).toContain('onSelectFrame={setSelectedFrameId}')
@@ -37,7 +38,7 @@ describe('frame administration panel', () => {
 
   it('mounts the panel only while the authorized drawer is active and gives it a wide resizable drawer', () => {
     expect(editorSource).toMatch(
-      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel local=\{singleFrame\} \/>/,
+      /\{activeDrawer === 'frames' && \(canManageFrames \|\| singleFrame\) && \(\s*<FrameAdminPanel[\s\S]*?local=\{singleFrame\}/,
     )
     expect(editorSource).not.toContain('frame-console')
     expect(editorSource).toMatch(/frames: \{ size: 'full', minWidth: 720, maxWidth: '100%', resizable: true \}/)

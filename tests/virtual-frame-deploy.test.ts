@@ -27,6 +27,7 @@ type SeedMember = { id: string; type: 'physical' | 'virtual' }
 async function seed(options: {
   members: SeedMember[]
   gridColumns?: number
+  gridRows?: number
   explicitCells?: boolean
   cells?: { row: number; col: number }[]
   markVirtual?: boolean
@@ -124,6 +125,7 @@ async function seed(options: {
     canvas: {
       arrangement: 'grid',
       gridColumns: options.gridColumns ?? Math.max(1, options.members.length),
+      ...(options.gridRows === undefined ? {} : { gridRows: options.gridRows }),
       gap: 0,
       align: 'start',
       slots,
@@ -275,6 +277,73 @@ describe('virtual frame canvas members', () => {
       .where(eq(getTables().instanceTelemetry.instanceId, 'fb'))
     const allowed = await deployCanvas({ layoutId, actor: 'op' })
     expect(allowed.ok).toBe(true)
+  })
+
+  it('blocks custom grids taller than eight rows on older devices', async () => {
+    const { layoutId } = await seed({
+      members: [{ id: 'fa', type: 'physical' }],
+      gridColumns: 1,
+      gridRows: 9,
+    })
+
+    const result = await deployCanvas({ layoutId, actor: 'op' })
+
+    expect(result.ok).toBe(false)
+    if (result.ok) return
+    expect(result.code).toBe('E_DEVICE_OLDER')
+    expect(result.details).toMatchObject({ frameId: 'fa', requiredCapability: 'canvas-grid' })
+  })
+
+  it('requires the authored grid capability even for small grids', async () => {
+    const { layoutId } = await seed({
+      members: [{ id: 'fa', type: 'physical' }],
+      gridColumns: 2,
+      gridRows: 2,
+      explicitCells: true,
+      cells: [{ row: 1, col: 1 }],
+      capable: true,
+    })
+
+    const blocked = await deployCanvas({ layoutId, actor: 'op' })
+    expect(blocked.ok).toBe(false)
+    if (blocked.ok) return
+    expect(blocked.code).toBe('E_DEVICE_OLDER')
+    expect(blocked.details).toMatchObject({ frameId: 'fa', requiredCapability: 'canvas-grid' })
+
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb()
+      .update(getTables().instanceTelemetry)
+      .set({ details: { capabilities: ['canvas-64', 'canvas-grid'] } })
+      .where(eq(getTables().instanceTelemetry.instanceId, 'fa'))
+    const allowed = await deployCanvas({ layoutId, actor: 'op' })
+    expect(allowed.ok).toBe(true)
+  })
+
+  it('skips authored grid members without the grid capability during identify', async () => {
+    const { layoutId } = await seed({
+      members: [{ id: 'fa', type: 'physical' }],
+      gridColumns: 1,
+      gridRows: 1,
+      capable: true,
+    })
+    const { identifyCanvas } = await import('@/lib/canvas/service')
+    const skipped = await identifyCanvas({ layoutId, seconds: 20, actor: 'op' })
+    expect(skipped.ok).toBe(true)
+    if (!skipped.ok) return
+    expect(skipped.members).toHaveLength(0)
+    expect(skipped.skipped).toContainEqual({ frameId: 'fa', slotId: 's1', reason: 'device older' })
+
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb()
+      .update(getTables().instanceTelemetry)
+      .set({ details: { capabilities: ['canvas-64', 'canvas-grid'] } })
+      .where(eq(getTables().instanceTelemetry.instanceId, 'fa'))
+    const identified = await identifyCanvas({ layoutId, seconds: 20, actor: 'op' })
+    expect(identified.ok).toBe(true)
+    if (!identified.ok) return
+    expect(identified.members).toHaveLength(1)
   })
 
   it('deploys and releases a mixed 2x4 physical and virtual wall', async () => {

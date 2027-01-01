@@ -135,6 +135,11 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
   })
   const gap = canvasGapPx(config)
   const raw: { x: number; y: number; w: number; h: number }[] = []
+  let gridExtent: { width: number; height: number } | null = null
+  // Legacy grids saved before gridRows keep the pre-upgrade bounding box and
+  // origin so an upgrade alone never shifts a deployed wall's coordinates.
+  const legacyGrid = config.arrangement === 'grid' && config.gridRows === undefined
+  const preserveGridOrigin = config.arrangement === 'grid' && !legacyGrid
 
   if (config.arrangement === 'row') {
     const height = Math.max(...sizes.map((size) => size.h))
@@ -154,6 +159,14 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
     const cells = resolveGridCells(config, sizes.length)
     const cellW = Math.max(...sizes.map((size) => size.w))
     const cellH = Math.max(...sizes.map((size) => size.h))
+    if (!legacyGrid) {
+      const gridColumns = Math.max(config.gridColumns ?? 1, ...cells.map((cell) => cell.col + 1))
+      const gridRows = Math.max(config.gridRows ?? 1, ...cells.map((cell) => cell.row + 1))
+      gridExtent = {
+        width: gridColumns * (cellW + gap) - gap,
+        height: gridRows * (cellH + gap) - gap,
+      }
+    }
     sizes.forEach((size, index) => {
       const cell = cells[index]
       const cellX = cell.col * (cellW + gap)
@@ -172,8 +185,10 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
     rect.y += config.slots[index].offset.y
   })
 
-  const minX = Math.min(...raw.map((rect) => rect.x))
-  const minY = Math.min(...raw.map((rect) => rect.y))
+  const rawMinX = Math.min(...raw.map((rect) => rect.x))
+  const rawMinY = Math.min(...raw.map((rect) => rect.y))
+  const minX = preserveGridOrigin ? Math.min(0, rawMinX) : rawMinX
+  const minY = preserveGridOrigin ? Math.min(0, rawMinY) : rawMinY
 
   const slots: ResolvedSlot[] = raw.map((rect, index) => ({
     slotId: config.slots[index].id,
@@ -187,8 +202,8 @@ export function resolveGeometry(config: CanvasConfig, frames: FrameScreenSize[] 
     rotation: config.slots[index].rotation ?? 0,
   }))
 
-  const width = Math.max(...slots.map((slot) => slot.x + slot.w))
-  const height = Math.max(...slots.map((slot) => slot.y + slot.h))
+  const width = Math.max(gridExtent?.width ?? 0, ...slots.map((slot) => slot.x + slot.w))
+  const height = Math.max(gridExtent?.height ?? 0, ...slots.map((slot) => slot.y + slot.h))
 
   return { width, height, slots, gaps: computeGaps(slots) }
 }

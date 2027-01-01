@@ -13,6 +13,7 @@ import { ConsolePanel } from '../frame-admin/console-panel'
 import type { StatusTone } from '../frame-admin/format'
 import { StatusBadge } from '../frame-admin/status-badge'
 import { ArrangementEditor } from './arrangement-editor'
+import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 import {
   CanvasDetail,
   CanvasSidebar,
@@ -37,6 +38,7 @@ function layoutState(layout: Layout, frames: CanvasFrame[]) {
 
 export function LayoutsTab() {
   const { store, frames, createLayout, updateLayout, deleteLayout, deploy, release, identify } = useCanvasLibrary()
+  const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
   const [openId, setOpenId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Layout | null>(null)
   const [leadSeconds, setLeadSeconds] = useState(15)
@@ -73,41 +75,55 @@ export function LayoutsTab() {
 
   async function create() {
     await run(async () => {
-      const { id } = await createLayout(`Canvas ${store.layouts.length + 1}`, emptyCanvasConfig())
+      const { id } = await createLayout(`Video wall ${store.layouts.length + 1}`, emptyCanvasConfig())
       setOpenId(id)
-    }, 'Canvas layout created')
+    }, 'Video wall created')
   }
 
   async function save() {
     if (!draft) return
-    await run(() => updateLayout(draft.id, draft), 'Layout saved to the library')
+    await run(() => updateLayout(draft.id, draft), 'Video wall saved to the library')
   }
 
-  async function remove(layout: Layout) {
-    if (!window.confirm(`Delete "${layout.name}"? Release it first if it is live.`)) return
-    await run(async () => {
-      await deleteLayout(layout.id)
-      if (openId === layout.id) {
-        setOpenId(null)
-        setDraft(null)
-      }
-    }, 'Layout deleted')
+  function remove(layout: Layout) {
+    requestConfirmation({
+      title: `Delete video wall "${layout.name}"?`,
+      description: 'Release it first if it is live.',
+      confirmLabel: 'Delete video wall',
+      destructive: true,
+      onConfirm: () => run(async () => {
+        await deleteLayout(layout.id)
+        if (openId === layout.id) {
+          setOpenId(null)
+          setDraft(null)
+        }
+      }, 'Video wall deleted'),
+    })
   }
 
   function selectLayout(nextId: string) {
     if (nextId === openId) return
-    if (dirty && !window.confirm('Discard unpublished changes to this layout?')) return
+    if (dirty) {
+      requestConfirmation({
+        title: 'Discard unpublished layout changes?',
+        description: 'Your changes to this video wall have not been saved.',
+        confirmLabel: 'Discard changes',
+        onConfirm: () => setOpenId(nextId),
+      })
+      return
+    }
     setOpenId(nextId)
   }
 
   const openLayout = canvasLayouts.find((layout) => layout.id === openId) ?? null
   const selectedState = openLayout ? layoutState(openLayout, frames) : null
   const selectedAlbum = draft ? store.albums.find((album) => album.id === draft.settings.albumId) ?? null : null
+  const draftFrameCount = draft?.canvas?.slots.filter((slot) => Boolean(slot.frameId)).length ?? 0
 
   return (
     <CanvasSidebarLayout>
       <CanvasSidebar
-        title="Canvas layouts"
+        title="Video walls"
         count={canvasLayouts.length}
         actions={
           <EditorButton
@@ -119,7 +135,7 @@ export function LayoutsTab() {
             className="h-8 w-full justify-start text-xs"
           >
             <Plus className="mr-1.5 size-3.5" aria-hidden />
-            {busy ? 'Working…' : 'New layout'}
+            {busy ? 'Working…' : 'New video wall'}
           </EditorButton>
         }
       >
@@ -167,7 +183,7 @@ export function LayoutsTab() {
                   ) : null}
                 </div>
                 <p className="mt-1 font-mono text-[11px] leading-snug text-muted-foreground">
-                  {draft.canvas?.slots.length ?? 0} slots · {selectedState?.users.length ?? 0} frames
+                  {draft.canvas?.slots.length ?? 0} slots · {draftFrameCount} frames
                   {selectedAlbum ? ` · ${selectedAlbum.name}` : ' · No album selected'}
                 </p>
               </div>
@@ -188,7 +204,7 @@ export function LayoutsTab() {
                   className="h-8 text-xs"
                 >
                   <Save className="mr-1.5 size-3.5" aria-hidden />
-                  {busy ? 'Working…' : 'Save layout'}
+                  {busy ? 'Working…' : 'Save video wall'}
                 </EditorButton>
               </div>
             </header>
@@ -304,6 +320,7 @@ export function LayoutsTab() {
           </div>
         )}
       </CanvasDetail>
+      {confirmationDialog}
     </CanvasSidebarLayout>
   )
 }

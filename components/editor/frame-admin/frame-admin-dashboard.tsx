@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useMemo, useRef, useState } from 'react'
+import useSWR from 'swr'
 import { KeyRound, RefreshCw, Server } from 'lucide-react'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,7 @@ import { FrameFleetSidebar } from './frame-fleet-sidebar'
 import { appendSample, emptyMetricHistory, type MetricHistory } from './sparkline'
 import { useFleetFrames } from './use-fleet'
 import type { FrameAdminSubView } from './views'
+import { fetchFrames, summarizeFrameDirectory, type Frame, type FrameDirectoryCounts } from '@/lib/frame-directory'
 
 const EMPTY_FRAMES: FleetFrameSummary[] = []
 
@@ -88,6 +90,10 @@ export function FrameAdminDashboard({
     30_000,
     mode === 'local' ? '/api/admin/frame/fleet' : '/api/instances/fleet',
   )
+  const {
+    data: directoryFrames,
+    error: directoryError,
+  } = useSWR<Frame[]>(mode === 'console' ? '/api/frames' : null, fetchFrames, { refreshInterval: 30_000 })
   const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null)
   const [samples, setSamples] = useState<Record<string, MetricHistory>>({})
   const sampleStampsRef = useRef<Record<string, string>>({})
@@ -96,6 +102,9 @@ export function FrameAdminDashboard({
   const selectFrame = controlledSelection ? onSelectFrame : setInternalSelectedId
 
   const frames = useMemo(() => (state.status === 'loaded' ? state.frames : EMPTY_FRAMES), [state])
+  const directoryCounts: (FrameDirectoryCounts & { total: number }) | undefined = directoryFrames
+    ? { ...summarizeFrameDirectory(directoryFrames), total: directoryFrames.length }
+    : undefined
 
   useEffect(() => {
     if (state.status !== 'loaded') return
@@ -150,6 +159,8 @@ export function FrameAdminDashboard({
         state={state}
         selectedId={selectedId}
         samples={samples}
+        directoryCounts={directoryCounts}
+        directoryError={directoryError}
         onSelect={(id) => selectFrame(id)}
         onOpenView={onOpenView}
         mode={mode}

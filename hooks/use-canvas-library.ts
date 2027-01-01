@@ -3,6 +3,7 @@
 import { useCallback } from 'react'
 import useSWR, { mutate as mutateCache } from 'swr'
 import { useFrameStore } from '@/hooks/use-frame-store'
+import { frameStoreUrl } from '@/lib/frame-store'
 import { CANVAS_LIBRARY_ID } from '@/lib/canvas/ids'
 import { emptyCanvasConfig } from '@/lib/canvas/defaults'
 import type { Album, CanvasConfig, FrameStore, Slideshow } from '@/lib/types'
@@ -20,6 +21,7 @@ export const EMPTY_CANVAS_LIBRARY_STORE: FrameStore = {
 export type CanvasFrame = {
   id: string
   name: string
+  type: 'physical' | 'virtual'
   lastSeenAt: string | null
   screenWidthMm?: number | null
   screenHeightMm?: number | null
@@ -45,7 +47,7 @@ async function call(path: string, method: string, body?: unknown): Promise<any> 
   const json = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(json.error ?? 'Something went wrong')
   await Promise.all([
-    mutateCache(`/api/store?frame=${encodeURIComponent(CANVAS_LIBRARY_ID)}`),
+    mutateCache(frameStoreUrl(CANVAS_LIBRARY_ID)),
     mutateCache('/api/canvas/library'),
   ])
   return json
@@ -55,6 +57,7 @@ export function useCanvasLibrary() {
   const { store } = useFrameStore(EMPTY_CANVAS_LIBRARY_STORE, CANVAS_LIBRARY_ID)
   const { data } = useSWR<{ store: FrameStore; frames: CanvasFrame[] }>('/api/canvas/library', fetcher, {
     revalidateOnFocus: false,
+    refreshInterval: 15_000,
     fallbackData: { store: EMPTY_CANVAS_LIBRARY_STORE, frames: [] },
   })
 

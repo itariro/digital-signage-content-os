@@ -171,6 +171,20 @@ describe('GET /api/canvas/state', () => {
     const res = await GET(new NextRequest('http://localhost/api/canvas/state?frame=bad%20frame'))
     expect(res.status).toBe(400)
   })
+
+  it('does not count console preview polls as display presence', async () => {
+    const { GET } = await import('@/app/api/canvas/state/route')
+    const { NextRequest } = await import('next/server')
+    const { getDisplayPresence } = await import('@/lib/display-presence')
+
+    await GET(new NextRequest('http://localhost/api/canvas/state?frame=frame-a', {
+      headers: { 'x-mural-operator-request': '1' },
+    }))
+    expect(await getDisplayPresence('frame-a')).toBeNull()
+
+    await GET(new NextRequest('http://localhost/api/canvas/state?frame=frame-a'))
+    expect((await getDisplayPresence('frame-a'))?.frameId).toBe('frame-a')
+  })
 })
 
 describe('POST /api/canvas/report', () => {
@@ -360,6 +374,60 @@ describe('canvas management API routes', () => {
       name: 'Wall',
       state: 'scheduled',
     })
+  })
+
+  it('labels enrolled and virtual library members without losing status metadata', async () => {
+    const { layoutId } = await seed()
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { CANVAS_LIBRARY_ID } = await import('@/lib/canvas/library')
+    const { setFrameKind } = await import('@/lib/frame-identity')
+    const { recordDisplayPresence } = await import('@/lib/display-presence')
+    const { mutateStore } = await import('@/lib/store')
+    const now = new Date()
+    await getDb().insert(getTables().frameDocuments).values({
+      id: nanoid(10),
+      identifier: 'virtual-1',
+      name: 'Virtual display',
+      data: {
+        activeId: null,
+        layouts: [],
+        presets: [],
+        customFonts: [],
+        schedule: { enabled: false, rules: [], night: { enabled: false } },
+        albums: [],
+        experiences: { enabled: false, rules: [], settings: { schoolHolidays: [] } },
+      },
+      createdAt: now,
+      updatedAt: now,
+    })
+    await setFrameKind('virtual-1', 'virtual')
+    await recordDisplayPresence('virtual-1', { nowMs: now.getTime() })
+    await mutateStore((store) => {
+      const layout = store.layouts.find((entry) => entry.id === layoutId)
+      layout?.canvas?.slots.push({
+        id: 'sv',
+        frameId: 'virtual-1',
+        offset: { x: 0, y: 0 },
+        scale: 1,
+      })
+    }, CANVAS_LIBRARY_ID)
+
+    const { POST } = await import('@/app/api/canvas/deploy/route')
+    const deployed = await POST(await post('/api/canvas/deploy', { layoutId }))
+    expect(deployed.status).toBe(200)
+
+    const { GET } = await import('@/app/api/canvas/library/route')
+    const response = await GET(new NextRequest('http://localhost/api/canvas/library', {
+      headers: { 'x-admin-token': 'canvas-api-admin' },
+    }))
+    const payload = await response.json()
+    const physical = payload.frames.find((frame: { id: string }) => frame.id === 'f0')
+    const virtual = payload.frames.find((frame: { id: string }) => frame.id === 'virtual-1')
+    expect(physical).toMatchObject({ type: 'physical', lastSeenAt: expect.any(String) })
+    expect(virtual).toMatchObject({ type: 'virtual', lastSeenAt: expect.any(String) })
+    expect(physical.inCanvas).toMatchObject({ canvasId: layoutId, state: 'scheduled' })
+    expect(virtual.inCanvas).toMatchObject({ canvasId: layoutId, state: 'scheduled' })
   })
 
   it('rejects unknown request keys with 400', async () => {

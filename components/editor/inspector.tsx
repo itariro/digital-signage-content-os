@@ -32,7 +32,7 @@ import { getDefinition } from '@/lib/widgets'
 import { normalizeWidgetStyle } from '@/lib/text-effects'
 import type { EditorApi } from '@/hooks/use-editor'
 import { AngleDial, ColorField, GradientStopPicker, IconButton, ImageFillField, NumberField, Section, Segmented, SelectField, SliderField, ThemeSwatches, ToggleField } from './controls'
-import { LayoutSettingsPanel } from './layout-settings'
+import { LayoutEditorHeader, LayoutSettingsPanel } from './layout-settings'
 import { WidgetPreview } from './widget-preview'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -45,26 +45,60 @@ type InspectorProps = {
   albums: Album[]
   onOpenAlbums: () => void
   onSavePreset: (widgets: Widget[]) => void
+  frameName: string
+  isActive: boolean
+  saving: boolean
+  onSave: () => void
+  onPreview: () => void
+  onExport: () => void
+  onSetOnFrame: () => void
 }
 
-export function Inspector({ editor, customFonts, albums, onOpenAlbums, onSavePreset }: InspectorProps) {
+export function Inspector({
+  editor,
+  customFonts,
+  albums,
+  onOpenAlbums,
+  onSavePreset,
+  frameName,
+  isActive,
+  saving,
+  onSave,
+  onPreview,
+  onExport,
+  onSetOnFrame,
+}: InspectorProps) {
   const { widgets, selected } = editor.state
   const selection = widgets.filter((w) => selected.includes(w.id))
 
-  if (selection.length === 0) return <LayoutSettingsPanel editor={editor} albums={albums} onOpenAlbums={onOpenAlbums} />
-
   return (
     <div className="editor-panel flex min-h-0 flex-col">
-      <SelectionHeader editor={editor} selection={selection} onSavePreset={onSavePreset} />
-      {selection.length === 1 && <TemplateSection editor={editor} widget={selection[0]} />}
-      {selection.length === 1 && selection[0].type === 'sticker' && <StickerLayersSection editor={editor} widget={selection[0]} />}
-      {selection.length === 1 && <ContentSection editor={editor} widget={selection[0]} />}
-      {selection.length === 1 && (selection[0].type === 'text' || selection[0].type === 'sticker') && (
-        <TextEffectsSections editor={editor} widget={selection[0]} />
+      <LayoutEditorHeader
+        editor={editor}
+        frameName={frameName}
+        isActive={isActive}
+        saving={saving}
+        onSave={onSave}
+        onPreview={onPreview}
+        onExport={onExport}
+        onSetOnFrame={onSetOnFrame}
+      />
+      {selection.length === 0 ? (
+        <LayoutSettingsPanel editor={editor} albums={albums} onOpenAlbums={onOpenAlbums} />
+      ) : (
+        <div className="flex flex-col">
+          <SelectionHeader editor={editor} selection={selection} onSavePreset={onSavePreset} />
+          {selection.length === 1 && <TemplateSection editor={editor} widget={selection[0]} />}
+          {selection.length === 1 && selection[0].type === 'sticker' && <StickerLayersSection editor={editor} widget={selection[0]} />}
+          {selection.length === 1 && <ContentSection editor={editor} widget={selection[0]} />}
+          {selection.length === 1 && (selection[0].type === 'text' || selection[0].type === 'sticker') && (
+            <TextEffectsSections editor={editor} widget={selection[0]} />
+          )}
+          {selection.length > 1 && <ArrangeSection editor={editor} selection={selection} />}
+          <StyleSections editor={editor} selection={selection} customFonts={customFonts} />
+          {selection.length === 1 && <GeometrySection editor={editor} widget={selection[0]} />}
+        </div>
       )}
-      {selection.length > 1 && <ArrangeSection editor={editor} selection={selection} />}
-      <StyleSections editor={editor} selection={selection} customFonts={customFonts} />
-      {selection.length === 1 && <GeometrySection editor={editor} widget={selection[0]} />}
     </div>
   )
 }
@@ -87,7 +121,7 @@ function SelectionHeader({
   const Icon = def.icon
 
   return (
-    <div className="editor-panel sticky top-0 z-10 flex flex-col gap-2 border-b border-border bg-card/95 px-3 py-3 backdrop-blur">
+    <div className="editor-panel flex flex-col gap-2 border-b border-border px-3 py-3">
       <div className="flex items-center gap-3">
         <span className="flex size-9 items-center justify-center rounded-lg bg-secondary text-foreground">
           <Icon className="size-4" aria-hidden />

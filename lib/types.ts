@@ -272,6 +272,7 @@ export type CanvasSlot = {
 export type CanvasConfig = {
   arrangement: CanvasArrangement
   gridColumns?: number
+  gridRows?: number
   gap: number
   align: Align
   slots: CanvasSlot[]

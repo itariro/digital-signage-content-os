@@ -7,6 +7,7 @@ import { SYSTEM_CLOCK } from '@/lib/canvas/clock'
 import { canvasRenderModel, nextCanvasDeadlineMs } from '@/lib/canvas/render-model'
 import { scheduleCanvasDeadline } from '@/lib/canvas/stage'
 import { useCanvasClock } from '@/components/frame/canvas/use-canvas-clock'
+import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
 import type { CanvasState } from '@/lib/types'
 
 export type CanvasSnapshot = {
@@ -25,7 +26,7 @@ const fetcher = async (url: string): Promise<CanvasSnapshot> => {
   const requestedAt = Date.now()
   const response = await fetch(url, {
     cache: 'no-store',
-    headers: { 'Cache-Control': 'no-cache' },
+    headers: { 'Cache-Control': 'no-cache', [OPERATOR_REQUEST_HEADER]: '1' },
   })
   if (!response.ok) throw new Error('Request failed')
   const receivedAt = Date.now()

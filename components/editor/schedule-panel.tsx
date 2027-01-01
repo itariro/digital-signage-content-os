@@ -78,6 +78,7 @@ import {
 import type { Frame, FrameType } from './frame-switcher'
 import type { FrameOutputSummary } from '@/lib/frame-output'
 import { fetchFreshDisplayLink } from '@/lib/display-link'
+import { consoleViewHref } from '@/lib/console/view'
 import { FrameScene } from '@/components/frame/frame-scene'
 import { useLiveData } from './widget-preview'
 import { cn } from '@/lib/utils'
@@ -1748,7 +1749,7 @@ export function SchedulePanel({
               <Badge className="h-4 shrink-0 px-1.5 text-[9px] uppercase">Editing</Badge>
             ) : (
               <a
-                href={`/?frame=${encodeURIComponent(row.id)}&panel=schedule`}
+                href={consoleViewHref({ frameId: row.id, panel: 'schedule' })}
                 title={`Open ${row.name} schedule`}
                 className="inline-flex shrink-0 items-center gap-0.5 text-[10px] font-medium text-primary hover:underline"
               >
@@ -1871,7 +1872,7 @@ export function SchedulePanel({
                 href={
                   row.editable
                     ? undefined
-                    : `/?frame=${encodeURIComponent(row.id)}&panel=schedule`
+                    : consoleViewHref({ frameId: row.id, panel: 'schedule' })
                 }
                 onPointerDown={
                   row.editable && edges.allowMove
@@ -1935,7 +1936,7 @@ export function SchedulePanel({
   }
 
   return (
-    <div className="relative flex min-h-full flex-col bg-background text-foreground">
+    <div className="@container relative flex min-h-full flex-col bg-background text-foreground">
       <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2155,7 +2156,7 @@ export function SchedulePanel({
       )}
 
       <div className={cn('flex min-h-0 flex-1 flex-col gap-3 p-3', !embedded && 'editor-panel')}>
-        <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_296px]">
+        <div className="grid min-h-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_296px]">
           <div className="flex min-w-0 flex-col gap-3">
             <Section
               title={
@@ -2164,7 +2165,7 @@ export function SchedulePanel({
                   : 'Day across frames'
               }
               action={
-                <div className="hidden flex-wrap items-center gap-2 text-[10px] text-muted-foreground sm:flex">
+                <div className="hidden flex-wrap items-center gap-2 text-[10px] text-muted-foreground @md:flex">
                   <span className="inline-flex items-center gap-1">
                     <span className="size-2.5 rounded-sm bg-primary" aria-hidden />
                     Now

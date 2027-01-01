@@ -20,7 +20,7 @@ import { ensureCanvasLibrary } from '@/lib/canvas/library'
 import { leadMs } from '@/lib/canvas/lead'
 import { isDisplayPresent } from '@/lib/display-presence'
 import { getFrameKind } from '@/lib/frame-identity'
-import { CAPABILITY_CANVAS_64, deviceCapabilities } from '@/lib/device-capabilities'
+import { CAPABILITY_CANVAS_64, CAPABILITY_CANVAS_GRID, deviceCapabilities } from '@/lib/device-capabilities'
 import {
   canvasDeploymentFloor,
   listCanvasStates,
@@ -119,21 +119,37 @@ async function frameDocumentIds(): Promise<Set<string>> {
 function needsExtendedCapacity(config: CanvasConfig): boolean {
   return config.slots.length > 16
     || (config.arrangement === 'grid' && (config.gridColumns ?? 0) > 8)
+    || (config.arrangement === 'grid' && (config.gridRows ?? 0) > 8)
     || (config.arrangement === 'grid' && config.slots.some((slot) => slot.cell !== undefined))
+}
+
+function requiredCanvasCapabilities(config: CanvasConfig): string[] {
+  const required: string[] = []
+  // Configured grid bounds and origin arithmetic changed in this build, so
+  // authored grids need a capability newer than canvas-64. Legacy grids
+  // without gridRows keep the older bounding-box behavior.
+  if (config.arrangement === 'grid' && config.gridRows !== undefined) {
+    required.push(CAPABILITY_CANVAS_GRID)
+  }
+  if (needsExtendedCapacity(config)) required.push(CAPABILITY_CANVAS_64)
+  return required
 }
 
 async function missingCanvasCapability(
   ids: Set<string>,
   enrolled: Set<string>,
-): Promise<{ frameId: string; appVersion: string | null } | null> {
+  capabilities: string[],
+): Promise<{ frameId: string; appVersion: string | null; capability: string } | null> {
   const caps = await deviceCapabilities(ids)
   for (const frameId of ids) {
     // Virtual frames run the current browser bundle and have no kiosk
     // telemetry row to report capabilities.
     if (!enrolled.has(frameId)) continue
     const info = caps.get(frameId)
-    if (info?.capabilities.has(CAPABILITY_CANVAS_64)) continue
-    return { frameId, appVersion: info?.appVersion ?? null }
+    for (const capability of capabilities) {
+      if (info?.capabilities.has(capability)) continue
+      return { frameId, appVersion: info?.appVersion ?? null, capability }
+    }
   }
   return null
 }
@@ -294,16 +310,17 @@ async function deployCanvasNow(input: {
       )
     }
   }
-  if (needsExtendedCapacity(config)) {
-    const missing = await missingCanvasCapability(assignedIds, enrolled)
+  const requiredCapabilities = requiredCanvasCapabilities(config)
+  if (requiredCapabilities.length > 0) {
+    const missing = await missingCanvasCapability(assignedIds, enrolled, requiredCapabilities)
     if (missing) {
       return fail(
         'E_DEVICE_OLDER',
-        `Frame ${missing.frameId} does not report the ${CAPABILITY_CANVAS_64} capability; larger walls need an updated kiosk`,
+        `Frame ${missing.frameId} does not report the ${missing.capability} capability; update the kiosk to deploy this wall`,
         {
           frameId: missing.frameId,
           appVersion: missing.appVersion,
-          requiredCapability: CAPABILITY_CANVAS_64,
+          requiredCapability: missing.capability,
         },
       )
     }
@@ -521,7 +538,8 @@ export async function identifyCanvas(input: {
   const assignedIds = new Set(config.slots.map((slot) => slot.frameId).filter((id): id is string => Boolean(id)))
   const eligibility = await frameEligibility(assignedIds, now)
   const cancelling = input.seconds === 0
-  const needsCapability = !cancelling && needsExtendedCapacity(config)
+  const requiredCapabilities = requiredCanvasCapabilities(config)
+  const needsCapability = !cancelling && requiredCapabilities.length > 0
   const caps = needsCapability ? await deviceCapabilities(assignedIds) : null
   const geometry = resolveGeometry(config)
   const until = cancelling ? null : now + input.seconds * 1000
@@ -552,9 +570,12 @@ export async function identifyCanvas(input: {
         continue
       }
     }
-    if (needsCapability && enrolled.has(slot.frameId) && !caps?.get(slot.frameId)?.capabilities.has(CAPABILITY_CANVAS_64)) {
-      skipped.push({ frameId: slot.frameId, slotId: slot.id, reason: 'device older' })
-      continue
+    if (needsCapability && enrolled.has(slot.frameId)) {
+      const info = caps?.get(slot.frameId)
+      if (requiredCapabilities.some((capability) => !info?.capabilities.has(capability))) {
+        skipped.push({ frameId: slot.frameId, slotId: slot.id, reason: 'device older' })
+        continue
+      }
     }
     const row = rows.find((entry) => entry.instanceId === slot.frameId)
     const state = stateForRow(row)

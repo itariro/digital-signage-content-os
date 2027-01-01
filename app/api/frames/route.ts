@@ -24,8 +24,9 @@ import {
   resolvePendingCanvasDeployment,
 } from '@/lib/canvas/takeover'
 import { resolveGridCells } from '@/lib/canvas/geometry'
-import { clearFrameKind, setFrameKind } from '@/lib/frame-identity'
+import { clearFrameKind, listFrameKinds, setFrameKind } from '@/lib/frame-identity'
 import { clearDisplaySession } from '@/lib/display-auth'
+import { classifyFrameDirectoryState } from '@/lib/frame-directory'
 
 export const dynamic = 'force-dynamic'
 
@@ -67,19 +68,24 @@ export async function GET(request?: Request) {
   }
 
   const frameDocuments = getTables().frameDocuments
-  const [documents, canvasRows, instanceRows, libraryStore] = await Promise.all([
+  const [documents, canvasRows, instanceRows, libraryStore, frameKinds] = await Promise.all([
     getDb().select().from(frameDocuments)
       .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
       .orderBy(desc(frameDocuments.updatedAt)),
     listCanvasStates(),
-    getDb().select({ id: getTables().instances.id }).from(getTables().instances),
+    getDb().select({
+      id: getTables().instances.id,
+      lastSeenAt: getTables().instances.lastSeenAt,
+    }).from(getTables().instances),
     readStore(CANVAS_LIBRARY_ID),
+    listFrameKinds(),
   ])
   const now = new Date()
   const clock = process.env.INSTANCE_ID ? getCanvasClock(now.getTime()) : SYSTEM_CLOCK
   const canvasNowMs = syncedCanvasTime(clock, now.getTime())
   const canvasById = new Map(canvasRows.map((row) => [row.instanceId, row]))
-  const enrolledIds = new Set(instanceRows.map((row) => row.id))
+  const instancesById = new Map(instanceRows.map((row) => [row.id, row]))
+  const documentIds = new Set(documents.map((document) => document.identifier))
   const enrollment = getLocalEnrollmentSummary()
   const hosted = getDatabaseMode() === 'postgres'
   const hostTimezone = frameHostTimezone(getDatabaseMode()) ?? null
@@ -129,13 +135,21 @@ export async function GET(request?: Request) {
     })
   }
 
-  return NextResponse.json(await Promise.all(documents.map(async (document) => {
+  const frameSummaries = await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
     const normalized = normalize(store)
     const layouts = Array.isArray(normalized?.layouts) ? normalized.layouts : []
     // Top-level layout fields are the configured local fallback that PATCH
     // edits through activeId. output.* is what is actually on screen.
     const fallbackLayout = layouts.find((layout) => layout.id === normalized?.activeId) ?? null
+    const instance = instancesById.get(document.identifier)
+    const directoryState = classifyFrameDirectoryState({
+      isLocal: document.identifier === 'home' && getDatabaseMode() === 'sqlite',
+      hasDocument: true,
+      hasEnrollment: Boolean(instance),
+      checkedIn: Boolean(instance?.lastSeenAt),
+      frameKind: frameKinds.get(document.identifier) ?? null,
+    })
     let decisionLayoutId: string | undefined
     try {
       const { decision } = await getDecision(document.identifier, now, {
@@ -149,16 +163,11 @@ export async function GET(request?: Request) {
     const row = canvasById.get(remoteEntityId(document.identifier))
     const output = summarizeFrameOutput(normalized, row?.data ?? null, canvasNowMs, now.getTime(),
       decisionLayoutId ? { localLayoutId: decisionLayoutId } : undefined)
-    const type = document.identifier === 'home' && getDatabaseMode() === 'sqlite'
-      ? 'local'
-      : enrolledIds.has(document.identifier)
-        ? 'physical'
-        : 'virtual'
-    const token = hosted ? await displayTokenForFrame(document.identifier) : null
+    const token = hosted && !directoryState.needsAttention ? await displayTokenForFrame(document.identifier) : null
     return {
       id: document.identifier,
       name: document.name,
-      type,
+      ...directoryState,
       hosted,
       layoutId: fallbackLayout?.id ?? null,
       layoutName: fallbackLayout?.name ?? null,
@@ -177,7 +186,29 @@ export async function GET(request?: Request) {
       ...(token ? { displayKey: token } : {}),
       ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
-  })))
+  }))
+  const missingDocuments = instanceRows
+    .filter((instance) => !documentIds.has(instance.id))
+    .map((instance) => ({
+      id: instance.id,
+      name: instance.id,
+      ...classifyFrameDirectoryState({
+        isLocal: false,
+        hasDocument: false,
+        hasEnrollment: true,
+        checkedIn: Boolean(instance.lastSeenAt),
+        frameKind: null,
+      }),
+      layoutId: null,
+      layoutName: null,
+      layouts: [],
+      wall: wallByFrame.get(instance.id) ?? null,
+      resolutionWidth: 1920,
+      resolutionHeight: 1080,
+      screenWidthMm: null,
+      screenHeightMm: null,
+    }))
+  return NextResponse.json([...frameSummaries, ...missingDocuments])
 }
 
 export async function POST(request: Request) {
@@ -197,8 +228,11 @@ export async function POST(request: Request) {
   if (isLibraryFrame(identifier)) return NextResponse.json({ error: 'That frame id is reserved' }, { status: 400 })
   const violation = singleFrameViolation()
   if (violation && identifier !== 'home') return violation
-  const [existing] = await db.select({ id: frameDocuments.id }).from(frameDocuments).where(eq(frameDocuments.identifier, identifier)).limit(1)
-  if (existing) return NextResponse.json({ error: 'Frame ID already exists' }, { status: 409 })
+  const [existingFrames, existingInstances] = await Promise.all([
+    db.select({ id: frameDocuments.id }).from(frameDocuments).where(eq(frameDocuments.identifier, identifier)).limit(1),
+    db.select({ id: getTables().instances.id }).from(getTables().instances).where(eq(getTables().instances.id, identifier)).limit(1),
+  ])
+  if (existingFrames.length > 0) return NextResponse.json({ error: 'Frame ID already exists' }, { status: 409 })
   const homeStore = await readStore()
   if (!homeStore) return NextResponse.json({ error: 'Home frame is not available' }, { status: 503 })
   const data = structuredClone(homeStore)
@@ -209,7 +243,7 @@ export async function POST(request: Request) {
     createdAt: now, updatedAt: now, resolutionWidth: Number(body.resolutionWidth) || 1920, resolutionHeight: Number(body.resolutionHeight) || 1080,
     screenWidthMm: Number(body.screenWidthMm) || null, screenHeightMm: Number(body.screenHeightMm) || null,
   })
-  await setFrameKind(identifier, 'virtual')
+  if (existingInstances.length === 0) await setFrameKind(identifier, 'virtual')
   return NextResponse.json({ ok: true, id: identifier }, { status: 201 })
 }
 

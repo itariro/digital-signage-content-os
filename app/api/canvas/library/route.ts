@@ -67,6 +67,7 @@ export async function GET(request: Request) {
   const enrolledFrames = cards.map((card) => ({
     id: card.id,
     name: card.frame?.name ?? card.id,
+    type: 'physical' as const,
     lastSeenAt: card.lastSeenAt ? new Date(card.lastSeenAt).toISOString() : null,
     screenWidthMm: card.frame?.screenWidthMm ?? null,
     screenHeightMm: card.frame?.screenHeightMm ?? null,
@@ -81,6 +82,7 @@ export async function GET(request: Request) {
     .map((document) => ({
       id: document.identifier,
       name: document.name,
+      type: 'virtual' as const,
       lastSeenAt: presenceByFrame.get(document.identifier) ?? null,
       screenWidthMm: document.screenWidthMm ?? null,
       screenHeightMm: document.screenHeightMm ?? null,

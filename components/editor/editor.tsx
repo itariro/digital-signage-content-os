@@ -19,6 +19,7 @@ import { AlbumsPanel } from './albums-panel'
 import { ExperiencesPanel } from './experiences-panel'
 import { SchedulePanel } from './schedule-panel'
 import { ConsoleFrameWorkspace, type ConsoleWorkspacePanel } from './console-frame-workspace'
+import { ConsoleSidebar, type ConsoleSidebarItem } from './console-sidebar'
 import { FRAME_HEIGHT, FRAME_WIDTH } from '@/lib/types'
 import { googleFontHref } from '@/lib/fonts'
 import { BUILTIN_COMBOS, createWidget, getDefinition, instantiateGroup, normalizeGroup } from '@/lib/widgets'
@@ -34,14 +35,15 @@ import { LayoutsPanel } from './layouts-panel'
 import { FontsPanel } from './fonts-panel'
 import { NotificationsPanel } from './notifications-panel'
 import { NotificationProvider } from '@/components/notifications/notification-provider'
-import { ThemeToggle, TopBar } from './top-bar'
+import { TopBar } from './top-bar'
 import { PreviewOverlay } from './preview-overlay'
 import { LiveDataContext } from './widget-preview'
 import { LibraryPanel } from './library-panel'
 import { FrameAdminPanel } from './frame-admin-panel'
 import { CanvasAdminPanel } from './canvas-admin/canvas-admin-panel'
 import { EditorDrawer, type EditorDrawerConfig } from './editor-drawer'
-import { IconButton } from './controls'
+import { consoleViewHref, type ConsoleView } from '@/lib/console/view'
+import { useAlertConfirmation } from '@/components/ui/use-alert-confirmation'
 
 const PANELS = [
   { id: 'layers', label: 'Layers', icon: Layers },
@@ -67,7 +69,7 @@ const DRAWER_CONFIGS: Record<DrawerId, EditorDrawerConfig> = {
   schedule: { size: 'extra-large', minWidth: 720, maxWidth: '100%', resizable: true },
   notifications: { size: 'compact', minWidth: 320, resizable: true },
   experiences: { size: 'medium', minWidth: 360, resizable: true },
-  properties: { size: 'compact', minWidth: 320, resizable: true },
+  properties: { size: 'custom', width: 504, minWidth: 360, maxWidth: '100%', resizable: true },
 }
 
 function errorMessage(e: unknown) {
@@ -89,6 +91,8 @@ export function Editor({
   clerkEnabled = false,
   initialPanel = null,
   initialSection = null,
+  onNavigate,
+  onDirtyChange,
 }: {
   initialStore: FrameStore
   frameId?: string
@@ -97,12 +101,16 @@ export function Editor({
   clerkEnabled?: boolean
   initialPanel?: 'frames' | null
   initialSection?: 'layouts' | 'albums' | 'schedule' | 'experiences' | 'canvas' | null
+  onNavigate?: (view: ConsoleView) => void
+  onDirtyChange?: (dirty: boolean, version: number) => void
 }) {
   const { store, call } = useFrameStore(initialStore, frameId, singleFrame ? { refreshInterval: 3_000 } : undefined)
   const editor = useEditor(initialStore.layouts.find((l) => l.id === initialStore.activeId) ?? initialStore.layouts[0])
   const theme = useEditorTheme()
+  const { requestConfirmation, confirmationDialog } = useAlertConfirmation()
   const { state, dirty } = editor
   const now = useNow()
+  useEffect(() => onDirtyChange?.(dirty, editor.revision), [dirty, editor.revision, onDirtyChange])
   const viewFrameId = frameId ?? 'home'
   const localCanvas = useCanvasOutput(viewFrameId, singleFrame)
   const { data: directoryFrames, mutate: refreshDirectory } = useSWR<DirectoryFrame[]>(
@@ -175,6 +183,10 @@ export function Editor({
   const [activeDrawer, setActiveDrawer] = useState<DrawerId | null>(() =>
     canManageFrames && initialPanel === 'frames' ? 'frames' : null,
   )
+  const [frameAdminSelectedId, setFrameAdminSelectedId] = useState<string | null>(null)
+  const [frameAdminInitialView, setFrameAdminInitialView] = useState<'dashboard' | 'frames'>(
+    () => (initialPanel === 'frames' ? 'frames' : 'dashboard'),
+  )
   const initialSectionApplied = useRef(false)
   useEffect(() => {
     if (initialSectionApplied.current || !initialSection) return
@@ -219,6 +231,12 @@ export function Editor({
     setActiveDrawer(id)
   }
 
+  function openFrameAdministration(frameId?: string | null, initialView: 'dashboard' | 'frames' = 'dashboard') {
+    setFrameAdminSelectedId(frameId ?? null)
+    setFrameAdminInitialView(initialView)
+    showDrawer('frames')
+  }
+
   const liveAlbums = useMemo(
     () => store.albums.map((a) => (albumDraft?.id === a.id ? albumDraft : a)),
     [store.albums, albumDraft],
@@ -247,17 +265,24 @@ export function Editor({
     }
   }
 
-  async function deleteAlbum(album: Album) {
-    if (!window.confirm(`Delete "${album.name}"? Layouts using it will fall back to the photo library.`)) return
-    try {
-      await albumQueue.current
-      await call(`/api/albums/${album.id}`, 'DELETE')
-      setOpenAlbumId(null)
-      if (state.settings.albumId === album.id) editor.updateSettings({ albumId: null })
-      toast.success('Album deleted')
-    } catch (e) {
-      toast.error(errorMessage(e))
-    }
+  function deleteAlbum(album: Album) {
+    requestConfirmation({
+      title: `Delete "${album.name}"?`,
+      description: 'Layouts using this album will fall back to the photo library.',
+      confirmLabel: 'Delete album',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await albumQueue.current
+          await call(`/api/albums/${album.id}`, 'DELETE')
+          setOpenAlbumId(null)
+          if (state.settings.albumId === album.id) editor.updateSettings({ albumId: null })
+          toast.success('Album deleted')
+        } catch (e) {
+          toast.error(errorMessage(e))
+        }
+      },
+    })
   }
 
   function attachAlbum(id: string | null) {
@@ -308,8 +333,28 @@ export function Editor({
     }
   }
 
-  function confirmDiscard() {
-    return !dirty || window.confirm('You have unsaved changes. Discard them?')
+  function requestDiscard(onConfirm: () => void | Promise<void>) {
+    requestConfirmation({
+      title: 'Discard unsaved changes?',
+      description: 'Your current layout has unsaved changes. Discard them to continue.',
+      confirmLabel: 'Discard changes',
+      onConfirm,
+    })
+  }
+
+  function selectFrame(id: string) {
+    if (id === viewFrameId) return false
+    if (onNavigate) {
+      onNavigate({ frameId: id })
+      return true
+    }
+    const href = consoleViewHref({ frameId: id })
+    if (dirty) {
+      requestDiscard(() => window.location.assign(href))
+      return false
+    }
+    window.location.assign(href)
+    return true
   }
 
   function openLayout(id: string, source = store.layouts) {
@@ -317,8 +362,15 @@ export function Editor({
     if (layout) editor.load(layout)
   }
 
-  async function createLayout(input: { name: string; widgets: Widget[]; settings: Layout['settings'] }, message: string) {
-    if (!confirmDiscard()) return
+  function createLayout(input: { name: string; widgets: Widget[]; settings: Layout['settings'] }, message: string) {
+    if (dirty) {
+      requestDiscard(() => performCreateLayout(input, message))
+      return
+    }
+    void performCreateLayout(input, message)
+  }
+
+  async function performCreateLayout(input: { name: string; widgets: Widget[]; settings: Layout['settings'] }, message: string) {
     try {
       const { store: next, id } = await call('/api/layouts', 'POST', input)
       await mutateCache('/api/frames')
@@ -330,16 +382,23 @@ export function Editor({
     }
   }
 
-  async function deleteLayout(layout: Layout) {
-    if (!window.confirm(`Delete "${layout.name}"? This cannot be undone.`)) return
-    try {
-      const { store: next } = await call(`/api/layouts/${layout.id}`, 'DELETE')
-      await mutateCache('/api/frames')
-      if (layout.id === state.layoutId && next.layouts[0]) editor.load(next.layouts[0])
-      toast.success('Layout deleted')
-    } catch (e) {
-      toast.error(errorMessage(e))
-    }
+  function deleteLayout(layout: Layout) {
+    requestConfirmation({
+      title: `Delete "${layout.name}"?`,
+      description: 'This action cannot be undone.',
+      confirmLabel: 'Delete layout',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          const { store: next } = await call(`/api/layouts/${layout.id}`, 'DELETE')
+          await mutateCache('/api/frames')
+          if (layout.id === state.layoutId && next.layouts[0]) editor.load(next.layouts[0])
+          toast.success('Layout deleted')
+        } catch (e) {
+          toast.error(errorMessage(e))
+        }
+      },
+    })
   }
 
   async function activate(id: string) {
@@ -433,6 +492,17 @@ export function Editor({
   }
 
   const onKeyDown = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented) return
+    const target = e.target
+    const insidePreview = target instanceof Element && Boolean(target.closest('[data-preview-overlay]'))
+    if (e.key === 'Escape' && previewOpen && insidePreview) {
+      e.preventDefault()
+      setPreviewOpen(false)
+      return
+    }
+    if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
+      return
+    }
     const mod = e.metaKey || e.ctrlKey
     if (mod && e.key.toLowerCase() === 's') {
       e.preventDefault()
@@ -490,7 +560,7 @@ export function Editor({
   })
 
   const dismissDrawerOnEscape = useEffectEvent((e: KeyboardEvent) => {
-    if (e.key !== 'Escape') return
+    if (e.key !== 'Escape' || e.defaultPrevented) return
     const target = e.target
     if (target instanceof Element && target.closest('[role="alertdialog"], [role="dialog"][aria-modal="true"], [role="menu"]')) {
       return
@@ -509,8 +579,8 @@ export function Editor({
   useEffect(() => {
     if (!activeDrawer) return
     const handler = (e: KeyboardEvent) => dismissDrawerOnEscape(e)
-    window.addEventListener('keydown', handler, true)
-    return () => window.removeEventListener('keydown', handler, true)
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
   }, [activeDrawer])
 
   useEffect(() => {
@@ -569,24 +639,42 @@ export function Editor({
   )
   const showWorkspace = !singleFrame && !frameId && canManageFrames
   const openConsoleFrame = (id: string, panel?: ConsoleWorkspacePanel | 'canvas') => {
-    window.location.assign(`/?frame=${encodeURIComponent(id)}${panel ? `&panel=${panel}` : ''}`)
+    onNavigate?.({ frameId: id, panel })
   }
-  if (showWorkspace) {
-    return (
-      <LiveDataContext value={liveData}>
-        <NotificationProvider notifications={store.notifications}>
-          <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background">
-            <ConsoleFrameWorkspace
-              initialPanel={initialPanel}
-              onEditFrame={(id, panel) => openConsoleFrame(id, panel)}
-              onOpenArranger={(id) => id && openConsoleFrame(id, 'canvas')}
-            />
-          </div>
-          <Toaster theme={theme} position="bottom-center" toastOptions={{ className: 'font-sans' }} />
-        </NotificationProvider>
-      </LiveDataContext>
-    )
+  const workspaceSidebarItems: ConsoleSidebarItem[] = [
+    { id: 'workspace', label: 'Workspace', icon: GalleryVerticalEnd, active: true, current: true },
+    ...(canManageFrames ? [
+      { id: 'canvas', label: 'Canvas', icon: MonitorPlay, active: activeDrawer === 'canvas' },
+      { id: 'frames', label: 'Frame administration', icon: Frame, active: activeDrawer === 'frames' },
+    ] : []),
+  ]
+  const editorSidebarItems: ConsoleSidebarItem[] = [
+    { id: 'widgets', label: 'Widgets', icon: Grid2X2, active: activeDrawer === 'widgets' },
+    ...((canManageFrames || singleFrame) ? [
+      { id: 'frames', label: singleFrame ? 'This frame' : 'Frame administration', icon: Frame, active: activeDrawer === 'frames' },
+    ] : []),
+    ...(canManageFrames && !singleFrame ? [
+      { id: 'canvas', label: 'Canvas', icon: MonitorPlay, active: activeDrawer === 'canvas' },
+    ] : []),
+    ...PANELS.map((panel) => ({
+      id: panel.id,
+      label: panel.id === 'experiences' ? 'Experiences' : panel.label,
+      icon: panel.icon,
+      active: activeDrawer === panel.id,
+    })),
+    { id: 'properties', label: 'Properties', icon: SlidersHorizontal, active: activeDrawer === 'properties', className: 'lg:hidden' },
+  ]
+  const sidebarItems = showWorkspace ? workspaceSidebarItems : editorSidebarItems
+
+  function selectSidebarItem(id: string, trigger: HTMLButtonElement) {
+    if (id === 'workspace') return
+    if (id === 'frames') {
+      setFrameAdminSelectedId(null)
+      setFrameAdminInitialView('dashboard')
+    }
+    toggleDrawer(id as DrawerId, trigger)
   }
+
   const drawerTitle =
     activeDrawer === 'widgets'
       ? 'Widgets'
@@ -599,6 +687,7 @@ export function Editor({
   return (
     <LiveDataContext value={liveData}>
       <NotificationProvider notifications={store.notifications}>
+      {confirmationDialog}
       {store.customFonts.map((family) => (
         <link key={family} rel="stylesheet" href={googleFontHref(family)} precedence="default" />
       ))}
@@ -608,77 +697,35 @@ export function Editor({
           clerkEnabled={clerkEnabled}
           localNowMs={now?.getTime() ?? Date.now()}
           canvasNowMs={singleFrame ? localCanvas.syncedNow() : undefined}
-          editor={editor}
-          isActive={store.activeId === state.layoutId}
+          dirty={dirty}
           saving={saving}
           onSave={save}
           onPreview={() => setPreviewOpen(true)}
-          onExport={exportLayout}
-          onBackToWorkspace={!singleFrame && frameId ? () => window.location.assign('/') : undefined}
+          currentFrameId={viewFrameId}
+          onSelectFrame={selectFrame}
+          workspaceMode={showWorkspace}
+          onBackToWorkspace={
+            !singleFrame && frameId
+              ? onNavigate
+                ? () => onNavigate({})
+                : () => window.location.assign(consoleViewHref({}))
+              : undefined
+          }
         />
         <div className="relative flex min-h-0 flex-1 overflow-hidden">
-          <nav aria-label="Editor sections" className="editor-panel flex w-10 shrink-0 flex-col items-center gap-0.5 overflow-y-auto border-r border-border py-2">
-            <IconButton
-              label="Widgets"
-              active={activeDrawer === 'widgets'}
-              aria-expanded={activeDrawer === 'widgets'}
-              aria-controls="editor-drawer"
-              onClick={(event) => toggleDrawer('widgets', event.currentTarget)}
-            >
-              <Grid2X2 aria-hidden />
-            </IconButton>
-            {(canManageFrames || singleFrame) && (
-              <IconButton
-                label={singleFrame ? 'This frame' : 'Frames'}
-                active={activeDrawer === 'frames'}
-                aria-expanded={activeDrawer === 'frames'}
-                aria-controls="editor-drawer"
-                onClick={(event) => toggleDrawer('frames', event.currentTarget)}
-              >
-                <Frame aria-hidden />
-              </IconButton>
-            )}
-            {canManageFrames && !singleFrame && (
-              <IconButton
-                label="Canvas"
-                active={activeDrawer === 'canvas'}
-                aria-expanded={activeDrawer === 'canvas'}
-                aria-controls="editor-drawer"
-                onClick={(event) => toggleDrawer('canvas', event.currentTarget)}
-              >
-                <MonitorPlay aria-hidden />
-              </IconButton>
-            )}
-            {PANELS.map((panel) => {
-              const Icon = panel.icon
-              const label = panel.id === 'experiences' ? 'Experiences' : panel.label
-              return (
-                <IconButton
-                  key={panel.id}
-                  label={label}
-                  active={activeDrawer === panel.id}
-                  aria-expanded={activeDrawer === panel.id}
-                  aria-controls="editor-drawer"
-                  onClick={(event) => toggleDrawer(panel.id, event.currentTarget)}
-                >
-                  <Icon aria-hidden />
-                </IconButton>
-              )
-            })}
-            <IconButton
-              label="Properties"
-              active={activeDrawer === 'properties'}
-              aria-expanded={activeDrawer === 'properties'}
-              aria-controls="editor-drawer"
-              onClick={(event) => toggleDrawer('properties', event.currentTarget)}
-              className="lg:hidden"
-            >
-              <SlidersHorizontal aria-hidden />
-            </IconButton>
-            <div className="mt-auto border-t border-border pt-2"><ThemeToggle /></div>
-          </nav>
-
-          <main className="canvas-surface editor-canvas relative min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ConsoleSidebar view={showWorkspace ? 'workspace' : 'editor'} items={sidebarItems} onSelect={selectSidebarItem} />
+          {showWorkspace ? (
+            <main className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+              <ConsoleFrameWorkspace
+                onEditFrame={(id, panel) => openConsoleFrame(id, panel)}
+                onOpenArranger={(id) => id && openConsoleFrame(id, 'canvas')}
+                onOpenCanvas={() => showDrawer('canvas')}
+                onOpenFrameAdmin={openFrameAdministration}
+              />
+            </main>
+          ) : (
+            <>
+              <main className="canvas-surface editor-canvas relative min-h-0 min-w-0 flex-1 overflow-hidden">
             <h1 className="sr-only">Lockscreen layout editor</h1>
             {singleFrame ? (
               <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex justify-center p-2">
@@ -721,7 +768,33 @@ export function Editor({
                 onDrop={addItem}
               />
             )}
-            <EditorDrawer
+              </main>
+
+              <aside aria-label="Inspector" className="editor-panel hidden min-h-0 flex-col overflow-hidden border-l border-border lg:flex lg:h-full lg:w-86 lg:shrink-0">
+                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                  <Inspector
+                    editor={editor}
+                    customFonts={store.customFonts}
+                    albums={liveAlbums}
+                    frameName={localDirectoryFrame?.name ?? (viewFrameId === 'home' ? 'Home frame' : viewFrameId)}
+                    isActive={store.activeId === state.layoutId}
+                    saving={saving}
+                    onSave={save}
+                    onPreview={() => setPreviewOpen(true)}
+                    onExport={exportLayout}
+                    onSetOnFrame={() => activate(state.layoutId)}
+                    onOpenAlbums={() => {
+                      setOpenAlbumId(state.settings.albumId)
+                      showDrawer('albums')
+                    }}
+                    onSavePreset={savePreset}
+                  />
+                </div>
+              </aside>
+            </>
+          )}
+
+          <EditorDrawer
               id="editor-drawer"
               title={drawerTitle}
               open={activeDrawer !== null}
@@ -730,7 +803,12 @@ export function Editor({
               drawerKey={activeDrawer ?? undefined}
             >
                 {activeDrawer === 'frames' && (canManageFrames || singleFrame) && (
-                  <FrameAdminPanel local={singleFrame} />
+                  <FrameAdminPanel
+                    key={`${singleFrame ? 'local' : 'console'}:${frameAdminSelectedId ?? ''}:${frameAdminInitialView}`}
+                    local={singleFrame}
+                    initialSelectedId={frameAdminSelectedId}
+                    initialView={frameAdminInitialView}
+                  />
                 )}
                 {canManageFrames && !singleFrame && activeDrawer === 'canvas' && <CanvasAdminPanel />}
                 {activeDrawer === 'widgets' && (
@@ -746,7 +824,21 @@ export function Editor({
                 )}
                 {activeDrawer === 'layers' && <LayersPanel editor={editor} />}
                 {activeDrawer === 'layouts' && (
-                  <LayoutsPanel layouts={liveLayouts} activeId={store.activeId} editingId={state.layoutId} onOpen={(id) => id !== state.layoutId && confirmDiscard() && openLayout(id)} onCreate={() => createLayout({ name: 'Untitled layout', widgets: [], settings: state.settings }, 'New layout created')} onDuplicate={(l) => createLayout({ name: `${l.name} copy`.slice(0, 80), widgets: l.widgets, settings: l.settings }, 'Layout duplicated')} onDelete={deleteLayout} onActivate={activate} onImport={importLayout} />
+                  <LayoutsPanel
+                    layouts={liveLayouts}
+                    activeId={store.activeId}
+                    editingId={state.layoutId}
+                    onOpen={(id) => {
+                      if (id === state.layoutId) return
+                      if (dirty) requestDiscard(() => openLayout(id))
+                      else openLayout(id)
+                    }}
+                    onCreate={() => createLayout({ name: 'Untitled layout', widgets: [], settings: state.settings }, 'New layout created')}
+                    onDuplicate={(layout) => createLayout({ name: `${layout.name} copy`.slice(0, 80), widgets: layout.widgets, settings: layout.settings }, 'Layout duplicated')}
+                    onDelete={deleteLayout}
+                    onActivate={activate}
+                    onImport={importLayout}
+                  />
                 )}
                 {activeDrawer === 'albums' && <AlbumsPanel albums={liveAlbums} openId={openAlbumId} layoutAlbumId={state.settings.albumId} onOpen={setOpenAlbumId} onCreate={createAlbum} onUpdate={updateAlbum} onDelete={deleteAlbum} onUseOnLayout={attachAlbum} />}
                 {activeDrawer === 'fonts' && <FontsPanel customFonts={store.customFonts} onAdd={addFont} onRemove={removeFont} />}
@@ -758,6 +850,13 @@ export function Editor({
                     editor={editor}
                     customFonts={store.customFonts}
                     albums={liveAlbums}
+                    frameName={localDirectoryFrame?.name ?? (viewFrameId === 'home' ? 'Home frame' : viewFrameId)}
+                    isActive={store.activeId === state.layoutId}
+                    saving={saving}
+                    onSave={save}
+                    onPreview={() => setPreviewOpen(true)}
+                    onExport={exportLayout}
+                    onSetOnFrame={() => activate(state.layoutId)}
                     onOpenAlbums={() => {
                       setOpenAlbumId(state.settings.albumId)
                       showDrawer('albums')
@@ -765,23 +864,7 @@ export function Editor({
                     onSavePreset={savePreset}
                   />
                 )}
-            </EditorDrawer>
-          </main>
-
-          <aside aria-label="Inspector" className="editor-panel hidden min-h-0 flex-col overflow-hidden border-l border-border lg:flex lg:h-full lg:w-72 lg:shrink-0">
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              <Inspector
-                editor={editor}
-                customFonts={store.customFonts}
-                albums={liveAlbums}
-                onOpenAlbums={() => {
-                  setOpenAlbumId(state.settings.albumId)
-                  showDrawer('albums')
-                }}
-                onSavePreset={savePreset}
-              />
-            </div>
-          </aside>
+          </EditorDrawer>
         </div>
       </div>
       {previewOpen && (

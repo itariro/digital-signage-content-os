@@ -1,6 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { filterFrameDirectory } from '@/lib/frame-directory'
 
 const state = vi.hoisted(() => ({ frames: [] as unknown }))
 
@@ -18,8 +19,12 @@ vi.mock('@/components/ui/popover', () => ({
 
 import { fetchFrames, FrameSwitcher } from '@/components/editor/frame-switcher'
 
-function render(props: { localNowMs?: number; canvasNowMs?: number } = {}) {
-  return renderToStaticMarkup(createElement(FrameSwitcher, props))
+function render(props: { currentFrameId?: string; localNowMs?: number; canvasNowMs?: number } = {}) {
+  return renderToStaticMarkup(createElement(FrameSwitcher, {
+    currentFrameId: 'home',
+    onSelectFrame: () => true,
+    ...props,
+  }))
 }
 
 const frame = {
@@ -50,7 +55,11 @@ afterEach(() => {
 describe('FrameSwitcher frame list', () => {
   it('renders frames returned as an array', () => {
     state.frames = [frame]
-    expect(render()).toContain('Home')
+    const html = render()
+    expect(html).toContain('Home')
+    expect(html).toContain('Local')
+    const homeButton = html.match(/<button[^>]*aria-label="Select Home"[^>]*>/)?.[0] ?? ''
+    expect(homeButton).toContain('aria-pressed="true"')
   })
 
   it('renders an empty list when /api/frames returns an error object', () => {
@@ -94,7 +103,7 @@ describe('FrameSwitcher frame list', () => {
         running: false,
       },
     }]
-    const html = render()
+    const html = render({ currentFrameId: 'inst-1' })
     expect(html).toContain('Enrolled as')
     expect(html).toContain('inst-1')
     expect(html).toContain('console.example.com')
@@ -136,7 +145,7 @@ describe('FrameSwitcher frame list', () => {
         running: false,
       },
     }]
-    const html = render({ localNowMs: localNow, canvasNowMs: canvasNow })
+    const html = render({ currentFrameId: 'inst-1', localNowMs: localNow, canvasNowMs: canvasNow })
     expect(html).toContain('Scheduled canvas Preview Wall, album Sync Check, slot 2 of 3 starts in 42s; screen still shows Morning')
     expect(html).toContain('Synced 2m ago')
     expect(html).not.toContain('Local layout is overridden')
@@ -166,7 +175,7 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('screen shows canvas background, slot 2 of 3')
   })
 
-  it('selects the configured fallback layout while the output shows the effective layout', () => {
+  it('shows the configured layout badge while the output summary shows the effective layout', () => {
     state.frames = [{
       ...frame,
       layoutId: 'l1',
@@ -191,7 +200,8 @@ describe('FrameSwitcher frame list', () => {
     }]
     const html = render()
     expect(html).toContain('Screen: local layout Evening')
-    expect(html).toContain('data-slot="select-value" class="flex flex-1 text-left">Morning</span>')
+    expect(html).toMatch(/<span[^>]*>Morning<\/span>/)
+    expect(html).not.toContain('data-slot="select-value"')
   })
 
   it('shows a sync error instead of unpaired status', () => {
@@ -211,6 +221,25 @@ describe('FrameSwitcher frame list', () => {
     expect(html).toContain('Sync rejected (401)')
     expect(html).not.toContain('Sync not configured')
     expect(html).toContain('Enrolled as inst-1 at console.example.com')
+  })
+})
+
+describe('filterFrameDirectory', () => {
+  it('filters by type, wall and search while keeping attention items separate', () => {
+    const frames = [
+      { ...frame, type: 'physical' as const, id: 'lobby', name: 'Lobby', layoutName: 'Morning' },
+      { ...frame, type: 'local' as const, id: 'home', name: 'Home', layoutName: 'Lobby fallback' },
+      { ...frame, type: 'virtual' as const, id: 'preview', name: 'Preview', wall: { id: 'wall-1', name: 'Lobby wall', state: 'draft' as const, row: 1, col: 1 } },
+      { ...frame, type: 'virtual' as const, id: 'revoked', name: 'Former display', needsAttention: 'revoked' as const },
+    ]
+    expect(filterFrameDirectory(frames, 'physical', '').frames.map((entry) => entry.id)).toEqual(['lobby'])
+    expect(filterFrameDirectory(frames, 'virtual', '').frames.map((entry) => entry.id)).toEqual(['preview'])
+    expect(filterFrameDirectory(frames, 'walls', '').frames.map((entry) => entry.id)).toEqual(['preview'])
+    expect(filterFrameDirectory(frames, 'all', 'morning').frames.map((entry) => entry.id)).toEqual(['lobby'])
+    expect(filterFrameDirectory(frames, 'all', 'former')).toMatchObject({
+      frames: [],
+      attentionFrames: [{ id: 'revoked' }],
+    })
   })
 })
 

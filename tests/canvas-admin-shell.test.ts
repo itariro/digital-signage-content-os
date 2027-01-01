@@ -24,14 +24,15 @@ describe('canvas admin shell', () => {
     expect(panel).not.toContain('data-[state=active]')
   })
 
-  it('keeps the tab bar as short as the drawer title and matches panel heading text size', () => {
+  it('keeps the tab bar compact and the layout settings header pinned', () => {
     const panel = read('components/editor/canvas-admin/canvas-admin-panel.tsx')
     const drawer = read('components/editor/editor-drawer.tsx')
     const layoutSettings = read('components/editor/layout-settings.tsx')
     expect(drawer).toContain('flex h-10 shrink-0 items-center justify-between')
     expect(panel).toContain('group-data-horizontal/tabs:h-10')
     expect(drawer).toContain('truncate text-sm font-semibold tracking-tight')
-    expect(layoutSettings).toContain('text-sm font-semibold text-foreground')
+    expect(layoutSettings).toContain('sticky top-0')
+    expect(layoutSettings).toContain('Layout settings')
   })
 
   it('wires deploy release identify and saving into the layouts tab', () => {
@@ -49,7 +50,7 @@ describe('canvas admin shell', () => {
     const source = read('components/editor/editor.tsx')
     expect(source).toContain("DrawerId = PanelId | 'canvas' | 'properties'")
     expect(source).toContain("canManageFrames && !singleFrame")
-    expect(source).toContain('label="Canvas"')
+    expect(source).toContain("label: 'Canvas'")
     expect(source).toContain("activeDrawer === 'canvas'")
     expect(source).toContain('<CanvasAdminPanel />')
     expect(source).toContain("'canvas' ? 'Canvas'")

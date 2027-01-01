@@ -216,6 +216,7 @@ export const canvasConfigSchema = z
   .object({
     arrangement: z.enum(['row', 'column', 'grid']),
     gridColumns: z.number().int().min(1).max(16).optional(),
+    gridRows: z.number().int().min(1).max(16).optional(),
     gap: z.number().min(0).max(600).default(0),
     align: z.enum(['start', 'center', 'end']).default('center'),
     slots: z.array(canvasSlotSchema).min(1).max(64),
@@ -248,6 +249,9 @@ export const canvasConfigSchema = z
         cells.add(key)
         if (config.gridColumns !== undefined && slot.cell.col >= config.gridColumns) {
           ctx.addIssue({ code: 'custom', message: 'Grid cell column exceeds gridColumns', path: ['slots', index, 'cell', 'col'] })
+        }
+        if (config.gridRows !== undefined && slot.cell.row >= config.gridRows) {
+          ctx.addIssue({ code: 'custom', message: 'Grid cell row exceeds gridRows', path: ['slots', index, 'cell', 'row'] })
         }
       }
     })

@@ -34,6 +34,7 @@ import { Sparkline, type MetricHistory } from './sparkline'
 import { StatusBadge } from './status-badge'
 import type { FleetState } from './use-fleet'
 import type { FrameAdminSubView } from './views'
+import type { FrameDirectoryCounts } from '@/lib/frame-directory'
 
 type FilterId = 'all' | 'online' | 'offline'
 
@@ -156,6 +157,8 @@ export function FrameFleetSidebar({
   onSelect,
   onOpenView,
   mode = 'console',
+  directoryCounts,
+  directoryError,
 }: {
   state: FleetState
   selectedId: string | null
@@ -163,6 +166,8 @@ export function FrameFleetSidebar({
   onSelect: (id: string) => void
   onOpenView?: (view: FrameAdminSubView) => void
   mode?: 'console' | 'local'
+  directoryCounts?: FrameDirectoryCounts & { total: number }
+  directoryError?: unknown
 }) {
   const [filter, setFilter] = useState<FilterId>('all')
   const frames = useMemo(() => (state.status === 'loaded' ? state.frames : []), [state])
@@ -232,6 +237,19 @@ export function FrameFleetSidebar({
             </DropdownMenu>
           ) : null}
         </div>
+
+        {mode === 'console' ? (
+          directoryError ? (
+            <p role="alert" className="text-[10px] leading-snug text-destructive">Frame directory counts are unavailable.</p>
+          ) : directoryCounts ? (
+            <p role="status" aria-label="Frame directory counts" className="text-[10px] leading-snug text-muted-foreground">
+              Directory {directoryCounts.total}: {directoryCounts.physical} physical · {directoryCounts.virtual} virtual · {directoryCounts.pending} pending · {directoryCounts.local} local
+              {directoryCounts.needsAttention > 0 ? ` · ${directoryCounts.needsAttention} need attention` : ''}
+            </p>
+          ) : (
+            <p role="status" className="text-[10px] leading-snug text-muted-foreground">Loading frame directory counts…</p>
+          )
+        ) : null}
 
         {mode === 'console' && state.status === 'loaded' ? (
           <>

@@ -1,6 +1,7 @@
 'use client'
 
 import useSWR from 'swr'
+import { fetchFrameStore, frameStoreUrl } from '@/lib/frame-store'
 import type { FrameStore, LayoutSettings, WeatherData } from '@/lib/types'
 
 const fetcher = async (url: string, { signal }: { signal?: AbortSignal } = {}) => {
@@ -9,6 +10,8 @@ const fetcher = async (url: string, { signal }: { signal?: AbortSignal } = {}) =
   return res.json()
 }
 
+const storeFetcher = (url: string, { signal }: { signal?: AbortSignal } = {}) => fetchFrameStore(url, { signal })
+
 type MutationResult = { store: FrameStore; id?: string }
 
 export function useFrameStore(
@@ -16,8 +19,8 @@ export function useFrameStore(
   frameId?: string,
   options?: { refreshInterval?: number },
 ) {
-  const url = frameId ? `/api/store?frame=${encodeURIComponent(frameId)}` : '/api/store'
-  const { data, mutate } = useSWR<FrameStore>(url, fetcher, {
+  const url = frameStoreUrl(frameId)
+  const { data, mutate } = useSWR<FrameStore>(url, storeFetcher, {
     fallbackData,
     revalidateOnFocus: false,
     ...(options?.refreshInterval ? { refreshInterval: options.refreshInterval } : {}),
