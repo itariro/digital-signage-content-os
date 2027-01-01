@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import useSWR from 'swr'
 import {
-  ArrowLeft,
+  ArrowRight,
   Check,
   Copy,
   ExternalLink,
@@ -11,7 +11,7 @@ import {
   LayoutTemplate,
   MonitorPlay,
   RefreshCw,
-  Search,
+  PanelRight,
   Settings2,
   SlidersHorizontal,
   CalendarClock,
@@ -20,10 +20,12 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fetchFrames, type Frame } from './frame-switcher'
-import { FrameCard, type FrameCardSize } from './frame-card'
+import { frameStatus } from './frame-card'
+import { FrameDirectoryPane, type DirectoryFilter, type FrameGroup } from './workspace/frame-directory-pane'
+import { FramePreview } from './workspace/frame-preview'
+import { ResizeHandle, usePaneWidth, type PaneLimits } from './workspace/resizable-pane'
 import { FrameAdminPanel } from './frame-admin-panel'
 import { SchedulePanel } from './schedule-panel'
 import { StatusBadge } from './frame-admin/status-badge'
@@ -39,22 +41,18 @@ export type ConsoleFrameWorkspaceProps = {
   onOpenArranger?: (frameId?: string) => void
 }
 
-type Filter = 'all' | 'physical' | 'virtual' | 'walls'
-type WorkspaceTab = 'layout' | 'albums' | 'schedule' | 'details'
+type WorkspaceTab = 'layout' | 'schedule' | 'albums'
 const SCROLL_KEY = 'mural.console-workspace.scroll'
+const SELECTED_KEY = 'mural.console-workspace.frame'
+const TAB_KEY = 'mural.console-workspace.tab'
+
+const DIRECTORY_PANE: PaneLimits = { initial: 264, min: 200, max: 440 }
+const DETAILS_PANE: PaneLimits = { initial: 288, min: 240, max: 480 }
 
 const TABS: { id: WorkspaceTab; label: string; icon: typeof LayoutTemplate }[] = [
   { id: 'layout', label: 'Layout', icon: LayoutTemplate },
-  { id: 'albums', label: 'Albums', icon: GalleryVerticalEnd },
   { id: 'schedule', label: 'Schedule', icon: CalendarClock },
-  { id: 'details', label: 'Details', icon: SlidersHorizontal },
-]
-
-const FILTERS: { value: Filter; label: string }[] = [
-  { value: 'all', label: 'All' },
-  { value: 'physical', label: 'Physical' },
-  { value: 'virtual', label: 'Virtual' },
-  { value: 'walls', label: 'Walls' },
+  { id: 'albums', label: 'Albums', icon: GalleryVerticalEnd },
 ]
 
 function frameType(frame: Frame): 'physical' | 'virtual' | 'pending' | 'local' {
@@ -68,23 +66,18 @@ async function fetchStore(url: string): Promise<FrameStore> {
   return response.json() as Promise<FrameStore>
 }
 
-function saveScroll(value: number) {
-  if (typeof window === 'undefined') return
+// Storage can be unavailable in privacy modes; restoring the view is best effort.
+function remember(key: string, value: string) {
   try {
-    window.sessionStorage.setItem(SCROLL_KEY, String(value))
-  } catch {
-    // Storage can be unavailable in privacy modes; scroll restoration is best effort.
-  }
+    window.sessionStorage.setItem(key, value)
+  } catch {}
 }
 
-function readScroll(): number {
-  if (typeof window === 'undefined') return 0
+function recall(key: string): string | null {
   try {
-    const raw = window.sessionStorage.getItem(SCROLL_KEY)
-    const parsed = raw === null ? 0 : Number(raw)
-    return Number.isFinite(parsed) ? parsed : 0
+    return window.sessionStorage.getItem(key)
   } catch {
-    return 0
+    return null
   }
 }
 
@@ -131,8 +124,10 @@ export function ConsoleFrameWorkspace({
 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [size, setSize] = useState<FrameCardSize>('M')
-  const [filter, setFilter] = useState<Filter>('all')
+  const [filter, setFilter] = useState<DirectoryFilter>('all')
+  const [directoryWidth, resizeDirectory] = usePaneWidth('mural.workspace.directory-width', DIRECTORY_PANE)
+  const [detailsWidth, resizeDetails] = usePaneWidth('mural.workspace.details-width', DETAILS_PANE)
+  const [detailsOpen, setDetailsOpen] = useState(true)
   const [tab, setTab] = useState<WorkspaceTab>('layout')
   const [adminOpen, setAdminOpen] = useState(initialPanel === 'frames')
   const [adminSelectedId, setAdminSelectedId] = useState<string | null>(null)
@@ -141,7 +136,7 @@ export function ConsoleFrameWorkspace({
   const scrollRef = useRef<HTMLDivElement>(null)
   const restoredRef = useRef(false)
 
-  const selected = frames.find((frame) => frame.id === selectedId) ?? null
+  const selected = frames.find((frame) => frame.id === selectedId) ?? frames[0] ?? null
 
   const visibleFrames = useMemo(() => {
     const search = query.trim().toLowerCase()
@@ -162,7 +157,7 @@ export function ConsoleFrameWorkspace({
     })
   }, [frames, query, filter])
 
-  const groups = useMemo(() => {
+  const groups = useMemo<FrameGroup[]>(() => {
     const standalone: Frame[] = []
     const walls = new Map<string, { id: string; name: string; state: string | null; frames: Frame[] }>()
     for (const frame of visibleFrames) {
@@ -174,7 +169,7 @@ export function ConsoleFrameWorkspace({
       if (wall) wall.frames.push(frame)
       else walls.set(frame.wall.id, { id: frame.wall.id, name: frame.wall.name, state: frame.wall.state, frames: [frame] })
     }
-    const ordered = Array.from(walls.values())
+    const ordered: FrameGroup[] = Array.from(walls.values())
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((wall) => ({
         key: `wall:${wall.id}`,
@@ -191,24 +186,29 @@ export function ConsoleFrameWorkspace({
   useLayoutEffect(() => {
     if (restoredRef.current || isLoading || !data) return
     restoredRef.current = true
-    const element = scrollRef.current
-    if (!element) return
-    element.scrollTop = readScroll()
+    setSelectedId(recall(SELECTED_KEY))
+    const savedTab = TABS.find((item) => item.id === recall(TAB_KEY))
+    if (savedTab) setTab(savedTab.id)
+    if (scrollRef.current) scrollRef.current.scrollTop = Number(recall(SCROLL_KEY)) || 0
   }, [isLoading, data])
 
-  useEffect(() => {
-    return () => {
-      if (scrollRef.current) saveScroll(scrollRef.current.scrollTop)
-    }
-  }, [])
+  function selectFrame(id: string) {
+    setSelectedId(id)
+    setMessage('')
+    remember(SELECTED_KEY, id)
+  }
 
-  const scheduleStoreKey =
-    selected && tab === 'schedule' ? `/api/store?frame=${encodeURIComponent(selected.id)}` : null
+  function selectTab(id: WorkspaceTab) {
+    setTab(id)
+    remember(TAB_KEY, id)
+  }
+
+  const storeKey = selected ? `/api/store?frame=${encodeURIComponent(selected.id)}` : null
   const {
     data: selectedStore,
     error: storeError,
     mutate: mutateStore,
-  } = useSWR<FrameStore>(scheduleStoreKey, fetchStore, { revalidateOnFocus: false })
+  } = useSWR<FrameStore>(storeKey, fetchStore, { revalidateOnFocus: false })
 
   async function assignLayout(layoutId: string) {
     if (!selected || busy) return
@@ -222,7 +222,7 @@ export function ConsoleFrameWorkspace({
         body: JSON.stringify({ id: selected.id, layoutId: layoutId || null }),
       })
       if (!response.ok) throw new Error(`Could not assign layout (HTTP ${response.status})`)
-      await mutate()
+      await Promise.all([mutate(), mutateStore()])
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not assign layout')
     } finally {
@@ -363,220 +363,108 @@ export function ConsoleFrameWorkspace({
     )
   }
 
+  if (!selected) return null
+  const type = frameType(selected)
+  const status = frameStatus(selected)
+  const wallLive = selected.output?.mode === 'canvas' || selected.output?.mode === 'identify'
+
   return (
-    <div className="flex h-full min-h-0 bg-background text-foreground">
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold">Frame workspace</h2>
-            <p className="text-xs text-muted-foreground">
-              {frames.length} frames · {visibleFrames.length} shown
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {adminButton}
-            <div className="flex items-center gap-1" role="group" aria-label="Card size">
-              {(['S', 'M', 'L'] as const).map((value) => (
-                <Button
-                  key={value}
-                  type="button"
-                  size="sm"
-                  variant={size === value ? 'default' : 'outline'}
-                  aria-pressed={size === value}
-                  className="min-h-8"
-                  onClick={() => setSize(value)}
-                >
-                  {value}
-                </Button>
-              ))}
-            </div>
-          </div>
-        </header>
-
-        <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
-          <div className="relative min-w-44 flex-1">
-            <Search className="pointer-events-none absolute left-2.5 top-2.5 size-4 text-muted-foreground" aria-hidden />
-            <Input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Search frames…"
-              aria-label="Search frames"
-              className="pl-8"
-            />
-          </div>
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter frames">
-            {FILTERS.map((item) => (
-              <Button
-                key={item.value}
-                type="button"
-                size="sm"
-                variant={filter === item.value ? 'default' : 'outline'}
-                aria-pressed={filter === item.value}
-                className="min-h-8"
-                onClick={() => setFilter(item.value)}
-              >
-                {item.label}
-              </Button>
-            ))}
-          </div>
+    <div className="flex h-full min-h-0 flex-col bg-background text-foreground">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
+        <div className="flex min-w-0 items-baseline gap-2">
+          <h2 className="text-base font-semibold">Frame workspace</h2>
+          <p className="text-xs text-muted-foreground">
+            {visibleFrames.length === frames.length ? `${frames.length} frames` : `${visibleFrames.length} of ${frames.length} frames`}
+          </p>
         </div>
-
-        {message && (
-          <div className="px-4 pt-3">
-            <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
-              <AlertDescription className="text-xs">{message}</AlertDescription>
-            </Alert>
-          </div>
-        )}
-
-        <div
-          ref={scrollRef}
-          onScroll={(event) => saveScroll(event.currentTarget.scrollTop)}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4"
-        >
-          {groups.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">No frames match those filters.</p>
-          ) : (
-            <div className="flex flex-col gap-5">
-              {groups.map((group) => (
-                <section key={group.key} aria-label={group.title}>
-                  <div className="mb-2 flex flex-wrap items-center gap-2">
-                    <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{group.title}</h3>
-                    {group.state && (
-                      <StatusBadge tone={group.state === 'live' ? 'success' : group.state === 'scheduled' ? 'warning' : 'neutral'} dot>
-                        {group.state === 'live' ? 'Live' : group.state === 'scheduled' ? 'Scheduled' : 'Draft'}
-                      </StatusBadge>
-                    )}
-                    {group.key.startsWith('wall:') && onOpenArranger && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenArranger(group.frames[0]?.id)}
-                        className="text-[11px] font-medium text-primary underline-offset-4 hover:underline"
-                      >
-                        Open arranger
-                      </button>
-                    )}
-                  </div>
-                  <div
-                    className={cn(
-                      'grid gap-3',
-                      size === 'S'
-                        ? 'grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 2xl:grid-cols-6'
-                        : size === 'L'
-                          ? 'grid-cols-1 xl:grid-cols-2'
-                          : 'grid-cols-1 sm:grid-cols-2 xl:grid-cols-3',
-                    )}
-                  >
-                    {group.frames.map((frame) => (
-                      <FrameCard
-                        key={frame.id}
-                        frame={frame}
-                        size={size}
-                        selected={selectedId === frame.id}
-                        onSelect={(id) => {
-                          setSelectedId(id)
-                          setMessage('')
-                        }}
-                        onOpenEditor={(id) => editFrame(id)}
-                        onViewDetails={(id) => {
-                          setSelectedId(id)
-                          setTab('details')
-                        }}
-                        showDetailsButton
-                      />
-                    ))}
-                  </div>
-                </section>
-              ))}
-            </div>
-          )}
+        <div className="flex items-center gap-2">
+          {adminButton}
+          <Button type="button" variant={detailsOpen ? 'secondary' : 'outline'} size="sm" aria-pressed={detailsOpen} className="min-h-8 gap-1.5 text-xs" onClick={() => setDetailsOpen((open) => !open)}>
+            <PanelRight className="size-3.5" aria-hidden />
+            Details
+          </Button>
         </div>
-      </div>
+      </header>
 
-      <aside
-        aria-label="Selected frame"
-        className="flex w-80 shrink-0 flex-col border-l border-border bg-card/30 xl:w-96"
-      >
-        {!selected ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-            <MonitorPlay className="size-5 text-muted-foreground" aria-hidden />
-            <p className="text-sm font-medium text-foreground">Select a frame</p>
-            <p className="text-xs text-muted-foreground">
-              Pick a frame card to edit its layout, albums, schedule, or details.
-            </p>
-          </div>
-        ) : (
-          <>
-            <header className="border-b border-border px-3 py-3">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="truncate text-sm font-semibold text-foreground">{selected.name}</h2>
-                  <p className="truncate font-mono text-[11px] text-muted-foreground">{selected.id}</p>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="min-h-8 shrink-0 gap-1 text-xs"
-                  onClick={() => editFrame(selected.id)}
-                >
-                  <ArrowLeft className="size-3.5 rotate-180" aria-hidden />
-                  Open editor
-                </Button>
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1">
-                <Badge variant="secondary" className="text-[10px]">
-                  {frameType(selected) === 'physical'
-                    ? 'Physical'
-                    : frameType(selected) === 'local'
-                      ? 'Local'
-                      : frameType(selected) === 'pending'
-                        ? 'Pending'
-                        : 'Virtual'}
-                </Badge>
-                {selected.wall && (
-                  <Badge variant="outline" className="text-[10px]">
-                    {wallTag(selected)}
-                  </Badge>
-                )}
-              </div>
-            </header>
+      {message && (
+        <div className="px-3 pt-2">
+          <Alert variant="destructive" className="border-destructive/40 bg-destructive/10">
+            <AlertDescription className="text-xs">{message}</AlertDescription>
+          </Alert>
+        </div>
+      )}
 
-            <div role="tablist" aria-label="Selected frame sections" className="flex shrink-0 items-stretch border-b border-border px-2">
-              {TABS.map((item) => {
-                const Icon = item.icon
-                const active = tab === item.id
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    aria-controls={`workspace-tab-${item.id}`}
-                    id={`workspace-tab-trigger-${item.id}`}
-                    onClick={() => setTab(item.id)}
-                    className={cn(
-                      'flex min-h-10 flex-1 items-center justify-center gap-1.5 border-b-2 px-1 text-[11px] font-medium transition-colors',
-                      active
-                        ? 'border-primary text-foreground'
-                        : 'border-transparent text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Icon className="size-3.5" aria-hidden />
-                    {item.label}
-                  </button>
-                )
-              })}
+      <div className="flex min-h-0 flex-1 overflow-x-auto">
+        <nav aria-label="Frame directory" className="flex shrink-0 flex-col" style={{ width: directoryWidth }}>
+          <FrameDirectoryPane
+            groups={groups}
+            selectedId={selected.id}
+            query={query}
+            filter={filter}
+            listRef={scrollRef}
+            onQuery={setQuery}
+            onFilter={setFilter}
+            onSelect={selectFrame}
+            onOpenEditor={(id) => editFrame(id)}
+            onOpenArranger={onOpenArranger}
+            onScroll={(event) => remember(SCROLL_KEY, String(event.currentTarget.scrollTop))}
+          />
+        </nav>
+        <ResizeHandle label="Resize frame directory" width={directoryWidth} limits={DIRECTORY_PANE} direction={1} onResize={resizeDirectory} />
+
+        <section aria-label="Selected frame" className="flex min-w-80 flex-1 flex-col">
+          <header className="flex flex-wrap items-center justify-between gap-2 px-4 pt-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 className="truncate text-lg font-semibold">{selected.name}</h2>
+              <StatusBadge tone={status.tone} dot>
+                {status.label}
+              </StatusBadge>
             </div>
+            <Button type="button" size="sm" className="min-h-8 shrink-0 gap-1.5 text-xs" onClick={() => editFrame(selected.id)}>
+              Open editor
+              <ArrowRight className="size-3.5" aria-hidden />
+            </Button>
+          </header>
 
-            <div
-              id={`workspace-tab-${tab}`}
-              role="tabpanel"
-              aria-labelledby={`workspace-tab-trigger-${tab}`}
-              className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-            >
+          <div role="tablist" aria-label="Selected frame sections" className="flex shrink-0 gap-4 border-b border-border px-4">
+            {TABS.map((item) => {
+              const Icon = item.icon
+              const active = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls={`workspace-tab-${item.id}`}
+                  id={`workspace-tab-trigger-${item.id}`}
+                  onClick={() => selectTab(item.id)}
+                  className={cn(
+                    'flex min-h-10 items-center gap-1.5 border-b-2 px-1 text-xs font-medium transition-colors',
+                    active ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Icon className="size-3.5" aria-hidden />
+                  {item.label}
+                </button>
+              )
+            })}
+          </div>
+
+          <div id={`workspace-tab-${tab}`} role="tabpanel" aria-labelledby={`workspace-tab-trigger-${tab}`} className="min-h-0 flex-1 overflow-hidden">
               {tab === 'layout' && (
-                <div className="flex flex-col gap-3 p-3">
+                <div className="flex h-full min-h-0">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2 bg-muted/30 p-4">
+                    {wallLive && <p className="text-center text-xs text-muted-foreground">A wall is live on this frame. This preview shows its own layout.</p>}
+                    {storeError ? (
+                      <p className="text-xs text-muted-foreground">Could not load this frame&apos;s preview.</p>
+                    ) : !selectedStore ? (
+                      <Skeleton className="mx-auto aspect-[9/16] h-full rounded-lg bg-muted" />
+                    ) : (
+                      <FramePreview key={selected.id} store={selectedStore} now={now} timezone={selected.timezone} showingId={selected.output?.mode === 'local' ? selected.output.layoutId : null} />
+                    )}
+                  </div>
+                  <div className="flex w-52 shrink-0 flex-col gap-3 overflow-y-auto border-l border-border p-3">
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     Layouts belong to this frame. Choose the fallback layout used outside scheduled slots and wall
                     takeovers.
@@ -619,11 +507,12 @@ export function ConsoleFrameWorkspace({
                     <LayoutTemplate className="mr-1.5 size-3.5" aria-hidden />
                     Edit layouts
                   </Button>
+                  </div>
                 </div>
               )}
 
               {tab === 'albums' && (
-                <div className="flex flex-col gap-3 p-3">
+                <div className="h-full max-w-2xl overflow-y-auto p-4 flex flex-col gap-3">
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     Albums belong to this frame and feed its layouts.
                   </p>
@@ -661,7 +550,7 @@ export function ConsoleFrameWorkspace({
               )}
 
               {tab === 'schedule' && (
-                <div className="min-h-full">
+                <div className="h-full overflow-y-auto overscroll-contain">
                   {storeError ? (
                     <p className="p-3 text-xs text-muted-foreground">Could not load this frame&apos;s schedule.</p>
                   ) : !selectedStore ? (
@@ -690,13 +579,19 @@ export function ConsoleFrameWorkspace({
                 </div>
               )}
 
-              {tab === 'details' && (
+          </div>
+        </section>
+
+        {detailsOpen && (
+          <>
+            <ResizeHandle label="Resize details" width={detailsWidth} limits={DETAILS_PANE} direction={-1} onResize={resizeDetails} />
+            <aside aria-label="Frame details" className="shrink-0 overflow-y-auto overscroll-contain" style={{ width: detailsWidth }}>
                 <div className="flex flex-col gap-4 p-3 text-xs">
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5">
                     <dt className="text-muted-foreground">ID</dt>
                     <dd className="truncate font-mono text-foreground">{selected.id}</dd>
                     <dt className="text-muted-foreground">Type</dt>
-                    <dd className="text-foreground">{frameType(selected)}</dd>
+                    <dd className="capitalize text-foreground">{type}</dd>
                     <dt className="text-muted-foreground">Resolution</dt>
                     <dd className="font-mono text-foreground">
                       {selected.resolutionWidth} × {selected.resolutionHeight}
@@ -765,22 +660,12 @@ export function ConsoleFrameWorkspace({
                       <Settings2 className="mr-1.5 size-3.5" aria-hidden />
                       Frame administration
                     </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="min-h-10 text-xs"
-                      onClick={() => editFrame(selected.id)}
-                    >
-                      <ArrowLeft className="mr-1.5 size-3.5 rotate-180" aria-hidden />
-                      Open editor
-                    </Button>
                   </div>
                 </div>
-              )}
-            </div>
+            </aside>
           </>
         )}
-      </aside>
+      </div>
 
       {adminDialog}
     </div>

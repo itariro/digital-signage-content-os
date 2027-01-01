@@ -1907,7 +1907,7 @@ export function SchedulePanel({
     activeFrame?.displayUrl ?? `/frame/${encodeURIComponent(activeFrameId)}`
 
   return (
-    <div className="relative flex min-h-full flex-col bg-background text-foreground">
+    <div className="@container relative flex min-h-full flex-col bg-background text-foreground">
       <div className="flex flex-col gap-2 border-b border-border px-3 py-2.5">
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -2127,7 +2127,7 @@ export function SchedulePanel({
       )}
 
       <div className={cn('flex min-h-0 flex-1 flex-col gap-3 p-3', !embedded && 'editor-panel')}>
-        <div className="grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_296px]">
+        <div className="grid min-h-0 gap-3 @4xl:grid-cols-[minmax(0,1fr)_296px]">
           <div className="flex min-w-0 flex-col gap-3">
             <Section
               title={
@@ -2136,7 +2136,7 @@ export function SchedulePanel({
                   : 'Day across frames'
               }
               action={
-                <div className="hidden flex-wrap items-center gap-2 text-[10px] text-muted-foreground sm:flex">
+                <div className="hidden flex-wrap items-center gap-2 text-[10px] text-muted-foreground @md:flex">
                   <span className="inline-flex items-center gap-1">
                     <span className="size-2.5 rounded-sm bg-primary" aria-hidden />
                     Now

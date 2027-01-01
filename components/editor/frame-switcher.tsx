@@ -72,10 +72,12 @@ type FormState = { id: string; name: string; resolutionWidth: string; resolution
 const blank: FormState = { id: '', name: '', resolutionWidth: '1920', resolutionHeight: '1080', screenWidthMm: '', screenHeightMm: '' }
 
 export function FrameSwitcher({
+  currentFrameId,
   singleFrame = false,
   localNowMs = Date.now(),
   canvasNowMs,
 }: {
+  currentFrameId?: string
   singleFrame?: boolean
   localNowMs?: number
   canvasNowMs?: number
@@ -90,6 +92,8 @@ export function FrameSwitcher({
   const [editing, setEditing] = useState<FormState | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+
+  const currentName = singleFrame ? undefined : frames.find((frame) => frame.id === currentFrameId)?.name
 
   async function saveFrame() {
     if (!editing) return
@@ -131,7 +135,7 @@ export function FrameSwitcher({
         }
       >
         <Monitor className="size-4 text-primary" aria-hidden />
-        <span className="hidden sm:inline">Frames</span>
+        <span className="hidden max-w-32 truncate sm:inline">{currentName ?? 'Frames'}</span>
         <Badge variant="secondary" className="px-1.5 py-0 text-[10px] tabular-nums">{frames.length}</Badge>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={8} className="w-[min(92vw,27rem)] gap-0 p-0">
@@ -139,7 +143,7 @@ export function FrameSwitcher({
           <div className="min-w-0">
             <p className="text-sm font-semibold">Frame directory</p>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              {singleFrame ? 'This screen manages only the home frame.' : 'Target specs and the layout assigned to each screen.'}
+              {singleFrame ? 'This screen manages only the home frame.' : 'Select a name to switch frames.'}
             </p>
             {localEnrollment ? <p className="mt-1 text-[11px] text-muted-foreground">{enrollmentSummaryLine(localEnrollment, localNowMs)}</p> : null}
           </div>
@@ -225,14 +229,26 @@ export function FrameSwitcher({
         <ScrollArea className="max-h-[26rem] [&_[data-slot=scroll-area-viewport]]:max-h-[26rem]">
           <div className="space-y-1 p-2">
             {frames.map((frame) => (
-              <div key={frame.id} className="rounded-lg px-2 py-2.5 hover:bg-secondary">
+              <div key={frame.id} className={`rounded-lg px-2 py-2.5 hover:bg-secondary ${frame.id === currentFrameId ? 'bg-accent' : ''}`}>
                 <div className="flex items-start gap-3">
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
                     <Monitor className="size-4" />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm font-medium">{frame.name}</span>
+                      {singleFrame ? (
+                        <span className="truncate text-sm font-medium">{frame.name}</span>
+                      ) : (
+                        <a
+                          href={`/?frame=${encodeURIComponent(frame.id)}`}
+                          aria-current={frame.id === currentFrameId ? 'page' : undefined}
+                          aria-label={`Switch to ${frame.name}`}
+                          onClick={() => setOpen(false)}
+                          className="truncate text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
+                        >
+                          {frame.name}
+                        </a>
+                      )}
                       <Badge variant="secondary" className="font-mono text-[10px]">{frame.id}</Badge>
                     </div>
                     <p className="text-[11px] text-muted-foreground">

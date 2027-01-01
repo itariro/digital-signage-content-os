@@ -32,7 +32,7 @@ function frameType(frame: Frame): FrameType {
   return 'virtual'
 }
 
-function statusOf(frame: Frame): { label: string; tone: StatusTone } {
+export function frameStatus(frame: Frame): { label: string; tone: StatusTone } {
   const mode = frame.output?.mode
   if (mode === 'canvas') return { label: 'On wall', tone: 'info' }
   if (mode === 'identify') return { label: 'Identify', tone: 'warning' }
@@ -63,7 +63,7 @@ export function FrameCard({
   showDetailsButton = false,
 }: FrameCardProps) {
   const type = frameType(frame)
-  const status = statusOf(frame)
+  const status = frameStatus(frame)
   const line = outputLine(frame)
 
   const sizeClasses: Record<FrameCardSize, string> = {
