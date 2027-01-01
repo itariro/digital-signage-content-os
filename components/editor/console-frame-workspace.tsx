@@ -93,6 +93,13 @@ function CopyButton({ frameId }: { frameId: string }) {
   const [copied, setCopied] = useState(false)
   const [failed, setFailed] = useState(false)
   const [manualUrl, setManualUrl] = useState('')
+  const activeFrameRef = useRef(frameId)
+  useEffect(() => {
+    activeFrameRef.current = frameId
+    setCopied(false)
+    setFailed(false)
+    setManualUrl('')
+  }, [frameId])
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Button
@@ -113,9 +120,11 @@ function CopyButton({ frameId }: { frameId: string }) {
             } else {
               await navigator.clipboard.writeText(await urlPromise)
             }
+            if (activeFrameRef.current !== frameId) return
             setCopied(true)
             window.setTimeout(() => setCopied(false), 1500)
           } catch {
+            if (activeFrameRef.current !== frameId) return
             setFailed(true)
             setManualUrl(await urlPromise.catch(() => ''))
           }
@@ -764,7 +773,7 @@ export function ConsoleFrameWorkspace({
                         <ExternalLink className="size-3.5" aria-hidden />
                         Open display
                       </a>
-                      {typeof window !== 'undefined' && <CopyButton frameId={selected.id} />}
+                      {typeof window !== 'undefined' && <CopyButton key={selected.id} frameId={selected.id} />}
                     </div>
                   </div>
 

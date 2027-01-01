@@ -1,4 +1,4 @@
-import { and, eq } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { getDb, type Database } from '@/lib/db'
 import { getDatabaseMode } from '@/lib/db/mode'
 import * as sqliteSchema from '@/lib/db/schema.sqlite'
@@ -84,17 +84,7 @@ export async function revokeInstance(id: string): Promise<void> {
         .get()
       const kind = getFrameKind(id, txDb) as FrameKind | null
       const hasRevokedKind = kind === 'revoked'
-      const hasAudit = !instance && !hasRevokedKind
-        ? Boolean(
-            tx
-              .select({ id: st.auditLog.id })
-              .from(st.auditLog)
-              .where(and(eq(st.auditLog.action, 'revoke_instance'), eq(st.auditLog.targetId, id)))
-              .limit(1)
-              .get(),
-          )
-        : false
-      if (!instance && !hasRevokedKind && !hasAudit) return
+      if (!instance && !hasRevokedKind) return
       if (instance) tx.delete(st.instances).where(eq(st.instances.id, id)).run()
       // Keep the retained document from later qualifying as a virtual frame.
       setFrameKind(id, 'revoked', txDb)
@@ -114,16 +104,7 @@ export async function revokeInstance(id: string): Promise<void> {
       .limit(1)
     const kind = await getFrameKind(id, txDb)
     const hasRevokedKind = kind === 'revoked'
-    const hasAudit = !instance && !hasRevokedKind
-      ? (
-          await tx
-            .select({ id: tables.auditLog.id })
-            .from(tables.auditLog)
-            .where(and(eq(tables.auditLog.action, 'revoke_instance'), eq(tables.auditLog.targetId, id)))
-            .limit(1)
-        ).length > 0
-      : false
-    if (!instance && !hasRevokedKind && !hasAudit) return
+    if (!instance && !hasRevokedKind) return
     if (instance) await tx.delete(tables.instances).where(eq(tables.instances.id, id))
     // Keep the retained document from later qualifying as a virtual frame.
     await setFrameKind(id, 'revoked', txDb)
