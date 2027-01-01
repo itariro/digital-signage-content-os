@@ -1,15 +1,16 @@
 'use client'
 
 import useSWR from 'swr'
-import { OPERATOR_REQUEST_HEADER } from '@/lib/operator-request'
-import { frameStoreUrl } from '@/lib/frame-store'
+import { fetchFrameStore, frameStoreUrl } from '@/lib/frame-store'
 import type { FrameStore, LayoutSettings, WeatherData } from '@/lib/types'
 
 const fetcher = async (url: string, { signal }: { signal?: AbortSignal } = {}) => {
-  const res = await fetch(url, { signal, credentials: 'include', headers: { [OPERATOR_REQUEST_HEADER]: '1' } })
+  const res = await fetch(url, { signal, credentials: 'include' })
   if (!res.ok) throw new Error('Request failed')
   return res.json()
 }
+
+const storeFetcher = (url: string, { signal }: { signal?: AbortSignal } = {}) => fetchFrameStore(url, { signal })
 
 type MutationResult = { store: FrameStore; id?: string }
 
@@ -19,7 +20,7 @@ export function useFrameStore(
   options?: { refreshInterval?: number },
 ) {
   const url = frameStoreUrl(frameId)
-  const { data, mutate } = useSWR<FrameStore>(url, fetcher, {
+  const { data, mutate } = useSWR<FrameStore>(url, storeFetcher, {
     fallbackData,
     revalidateOnFocus: false,
     ...(options?.refreshInterval ? { refreshInterval: options.refreshInterval } : {}),
