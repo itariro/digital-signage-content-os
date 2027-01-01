@@ -74,6 +74,7 @@
   --sidebar-ring: #80b4ff;
   --success: #157a50;
   --warning: #995c00;
+  --bezel: #dfe3e8;
 }
 
 .dark {
@@ -111,6 +112,7 @@
   --sidebar-ring: #67a5ff;
   --success: #20b982;
   --warning: #e6a23c;
+  --bezel: #383d46;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -149,6 +151,7 @@
     --sidebar-ring: #67a5ff;
     --success: #20b982;
     --warning: #e6a23c;
+    --bezel: #383d46;
   }
 }
 
@@ -227,6 +230,16 @@
 
   .editor-floating-surface {
     @apply rounded-lg border border-border bg-popover text-popover-foreground shadow-lg;
+  }
+
+  .schedule-shadowed {
+    background-image: repeating-linear-gradient(
+      45deg,
+      transparent 0,
+      transparent 4px,
+      color-mix(in srgb, var(--muted-foreground) 18%, transparent) 4px,
+      color-mix(in srgb, var(--muted-foreground) 18%, transparent) 8px
+    );
   }
 
   .canvas-surface {

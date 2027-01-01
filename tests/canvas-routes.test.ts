@@ -203,6 +203,56 @@ describe('POST /api/canvas/report', () => {
     }))
     expect(res.status).toBe(400)
   })
+
+  it('preserves agent clock fields when a browser report omits them', async () => {
+    const { POST } = await import('@/app/api/canvas/report/route')
+    const { NextRequest } = await import('next/server')
+    const { putCanvasState, recordCanvasReport, getCanvasState } = await import('@/lib/canvas/state-store')
+    await putCanvasState('frame-a', { v: 1, active: null, pending: null, identify: null })
+    await recordCanvasReport('frame-a', {
+      appliedRevision: 1,
+      clockOffsetMs: 12,
+      clockUncertaintyMs: 6,
+      viewportW: 1080,
+      viewportH: 1920,
+      fpsAvg: 30,
+    }, 1_000)
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    await getDb()
+      .update(getTables().canvasState)
+      .set({ reportedAt: new Date(0) })
+      .where(eq(getTables().canvasState.instanceId, 'frame-a'))
+    const res = await POST(new NextRequest('http://localhost/api/canvas/report?frame=frame-a', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ appliedRevision: 2, viewportW: 720, viewportH: 1280, fpsAvg: 24 }),
+    }))
+    expect(res.status).toBe(204)
+    const row = await getCanvasState('frame-a')
+    expect(row?.reportedRevision).toBe(2)
+    expect(row?.clockOffsetMs).toBe(12)
+    expect(row?.clockUncertaintyMs).toBe(6)
+    expect(row?.viewportW).toBe(720)
+  })
+
+  it('rate limits reports per frame so one NAT wall does not share a bucket', async () => {
+    const { POST } = await import('@/app/api/canvas/report/route')
+    const { NextRequest } = await import('next/server')
+    const { __resetLimits } = await import('@/lib/rate-limit')
+    __resetLimits()
+    const send = (frameId: string) =>
+      POST(new NextRequest(`http://localhost/api/canvas/report?frame=${frameId}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: '{}',
+      }))
+    for (let index = 0; index < 60; index += 1) {
+      expect((await send('frame-a')).status).toBe(204)
+    }
+    expect((await send('frame-a')).status).toBe(429)
+    expect((await send('frame-b')).status).toBe(204)
+  })
 })
 
 describe('canvas management API routes', () => {
@@ -433,5 +483,39 @@ describe('canvas management API routes', () => {
     expect(identified.status).toBe(200)
     const cleared = await identify.POST(await post('/api/canvas/identify', { layoutId, seconds: 0 }))
     expect((await cleared.json()).until).toBeNull()
+  })
+
+  it('includes document-backed virtual frames in the arranger palette', async () => {
+    await seed()
+    const { getDb } = await import('@/lib/db')
+    const { getTables } = await import('@/lib/db/tables')
+    const { recordDisplayPresence } = await import('@/lib/display-presence')
+    const db = getDb()
+    const tables = getTables()
+    const now = new Date()
+    await db.insert(tables.frameDocuments).values({
+      id: nanoid(10),
+      identifier: 'virtual-kiosk',
+      name: 'Virtual kiosk',
+      data: { activeId: null, layouts: [], presets: [], customFonts: [], schedule: { enabled: false, rules: [], night: { enabled: false } }, albums: [], experiences: { enabled: false, rules: [], settings: { schoolHolidays: [] } } },
+      createdAt: now,
+      updatedAt: now,
+      screenWidthMm: 600,
+      screenHeightMm: 340,
+    })
+    await recordDisplayPresence('virtual-kiosk', { nowMs: now.getTime() })
+    const { GET } = await import('@/app/api/canvas/library/route')
+    const response = await GET(new NextRequest('http://localhost/api/canvas/library', {
+      headers: { 'x-admin-token': 'canvas-api-admin' },
+    }))
+    expect(response.status).toBe(200)
+    const payload = await response.json()
+    expect(payload.frames.find((frame: { id: string }) => frame.id === 'virtual-kiosk')).toMatchObject({
+      id: 'virtual-kiosk',
+      name: 'Virtual kiosk',
+      screenWidthMm: 600,
+      screenHeightMm: 340,
+      inCanvas: null,
+    })
   })
 })

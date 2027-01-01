@@ -8,8 +8,9 @@ import { selectWinner } from './selector'
 import { readStore } from '../store'
 import { fetchWeather } from '../weather'
 import { queryHistory, recordDecision, pruneHistory } from '../db'
-import { clockParts, resolveDisplay } from '../schedule'
-import { parseZonedWallTime, resolveTimezone } from '../zoned-time'
+import { clockParts, resolveDisplay, resolveStoreTimezone } from '../schedule'
+import { frameHostTimezone, parseZonedWallTime } from '../zoned-time'
+import { getDatabaseMode } from '../db/mode'
 
 /** Points a challenger must beat the incumbent by before the engine switches. */
 const INCUMBENT_HYSTERESIS = 25
@@ -109,7 +110,9 @@ export async function getDecision(
     : storedStore
 
   // One resolved timezone for both context and schedule fallback (spec §4.3).
-  const timezone = resolveTimezone(store.experiences.settings.timezone)
+  // Schedule timezone wins; kiosks fall back to the host OS zone, hosted
+  // consoles require an explicit zone (or stay on UTC).
+  const timezone = resolveStoreTimezone(store, frameHostTimezone(getDatabaseMode()))
   const time = options?.simulatedWallTime
     ? parseZonedWallTime(options.simulatedWallTime, timezone) ?? new Date(`${options.simulatedWallTime}Z`)
     : options?.simulatedTime || now

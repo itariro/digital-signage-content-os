@@ -183,6 +183,13 @@ export const instanceTelemetry = sqliteTable('instance_telemetry', {
   updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
 })
 
+export const displayPresence = sqliteTable('display_presence', {
+  frameId: text('frame_id').primaryKey(),
+  firstSeenAt: integer('first_seen_at', { mode: 'timestamp_ms' }).notNull(),
+  lastSeenAt: integer('last_seen_at', { mode: 'timestamp_ms' }).notNull(),
+  userAgent: text('user_agent'),
+})
+
 export const instanceCommands = sqliteTable('instance_commands', {
   id: text('id').primaryKey(),
   instanceId: text('instance_id').notNull(),

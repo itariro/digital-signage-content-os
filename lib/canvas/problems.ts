@@ -21,6 +21,8 @@ export const CANVAS_PROBLEM_LABELS = [
 
 export const STATUS_POLL_MS = 5000
 
+export type CanvasSyncQuality = 'Verified' | 'Unverified'
+
 export type CanvasStatusRow = {
   canvasId: string
   canvasName: string
@@ -29,6 +31,8 @@ export type CanvasStatusRow = {
   frameId: string
   frameName: string | null
   frameExists: boolean
+  isVirtual?: boolean
+  syncQuality?: CanvasSyncQuality
   reportedAtMs: number | null
   revision: number
   deploymentRevision: number | null

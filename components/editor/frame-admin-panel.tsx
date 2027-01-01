@@ -26,9 +26,15 @@ const SUB_VIEWS: Record<FrameAdminSubView, { title: string; description: string 
   },
 }
 
-export function FrameAdminPanel({ local = false }: { local?: boolean }) {
+export function FrameAdminPanel({
+  local = false,
+  initialSelectedId = null,
+}: {
+  local?: boolean
+  initialSelectedId?: string | null
+}) {
   const [view, setView] = useState<FrameAdminView>('dashboard')
-  const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null)
+  const [selectedFrameId, setSelectedFrameId] = useState<string | null>(initialSelectedId)
 
   if (local) {
     return (

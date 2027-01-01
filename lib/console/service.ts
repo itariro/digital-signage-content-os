@@ -1,6 +1,8 @@
 import { eq } from 'drizzle-orm'
 import { getDb } from '@/lib/db'
 import { getTables } from '@/lib/db/tables'
+import { setFrameKind } from '@/lib/frame-identity'
+import { clearDisplaySession } from '@/lib/display-auth'
 
 export interface FrameSummary {
   identifier: string
@@ -68,5 +70,11 @@ export async function registerInstance(name?: string): Promise<{ instanceId: str
 export async function revokeInstance(id: string): Promise<void> {
   const db = getDb()
   const tables = getTables()
-  await db.delete(tables.instances).where(eq(tables.instances.id, id))
+  const result = await db.delete(tables.instances).where(eq(tables.instances.id, id))
+  const counts = result as { changes?: number; rowCount?: number } | undefined
+  if (Number(counts?.changes ?? counts?.rowCount ?? 0) > 0) {
+    // Keep the retained document from later qualifying as a virtual frame.
+    await setFrameKind(id, 'revoked')
+    await clearDisplaySession(id)
+  }
 }

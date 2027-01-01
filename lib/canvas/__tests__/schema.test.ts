@@ -107,9 +107,19 @@ describe('canvas config schema', () => {
     expect(canvasConfigSchema.safeParse({ ...config, slots: [slot('a', 'f'), slot('b', 'f')] }).success).toBe(false)
   })
 
-  it('rejects more than 16 slots', () => {
-    const slots = Array.from({ length: 17 }, (_, i) => slot(`s${i}`, `f${i}`))
+  it('rejects more than 64 slots', () => {
+    const slots = Array.from({ length: 65 }, (_, i) => slot(`s${i}`, `f${i}`))
     expect(canvasConfigSchema.safeParse({ ...config, slots }).success).toBe(false)
+  })
+
+  it('accepts 64 slots and rejects duplicate explicit grid cells', () => {
+    const slots = Array.from({ length: 64 }, (_, i) => slot(`s${i}`, `f${i}`))
+    expect(canvasConfigSchema.safeParse({ ...config, slots }).success).toBe(true)
+    const duplicate = [
+      { ...slot('a', 'f-a'), cell: { row: 0, col: 0 } },
+      { ...slot('b', 'f-b'), cell: { row: 0, col: 0 } },
+    ]
+    expect(canvasConfigSchema.safeParse({ ...config, slots: duplicate }).success).toBe(false)
   })
 })
 

@@ -31,6 +31,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
   const { frame, panel } = await searchParams
   const frameId = frame || undefined
   const initialPanel = panel === 'frames' && canManageFrames ? 'frames' : null
+  const initialSection =
+    canManageFrames && (panel === 'layouts' || panel === 'albums' || panel === 'schedule' || panel === 'experiences' || panel === 'canvas')
+      ? panel
+      : null
   const store = await readStore(frameId)
   if (!store) return <main className="flex h-screen items-center justify-center bg-background"><p className="text-muted-foreground">Store not found.</p></main>
   return (
@@ -42,6 +46,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ f
         canManageFrames={canManageFrames}
         clerkEnabled={hasClerk}
         initialPanel={initialPanel}
+        initialSection={initialSection}
       />
     </FrameAdminGate>
   )

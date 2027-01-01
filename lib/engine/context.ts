@@ -1,5 +1,8 @@
 import type { FrameStore, WeatherData, Weekday } from '../types'
 import type { ExperienceContext } from './types'
+import { resolveStoreTimezone } from '../schedule'
+import { frameHostTimezone } from '../zoned-time'
+import { getDatabaseMode } from '../db/mode'
 
 const WEEKDAYS: Weekday[] = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 
@@ -53,7 +56,7 @@ export function buildContext(
   now: Date,
   weather?: WeatherData
 ): ExperienceContext {
-  const timezone = store.experiences.settings.timezone || 'UTC'
+  const timezone = resolveStoreTimezone(store, frameHostTimezone(getDatabaseMode()))
 
   let localDate: Date
   try {

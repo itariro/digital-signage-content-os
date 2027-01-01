@@ -1,6 +1,6 @@
 'use client'
 
-import { Download, Frame, Loader2, Moon, Play, Redo2, Sun, Undo2 } from 'lucide-react'
+import { ArrowLeft, Download, Frame, Loader2, Moon, Play, Redo2, Sun, Undo2 } from 'lucide-react'
 import type { EditorApi } from '@/hooks/use-editor'
 import { useEditorTheme } from '@/hooks/use-editor-theme'
 import { EditorButton, IconButton } from './controls'
@@ -23,6 +23,7 @@ type TopBarProps = {
   onSave: () => void
   onPreview: () => void
   onExport: () => void
+  onBackToWorkspace?: () => void
 }
 
 export function ThemeToggle() {
@@ -45,11 +46,16 @@ export function ThemeToggle() {
   )
 }
 
-export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, singleFrame = false, clerkEnabled = false, localNowMs, canvasNowMs }: TopBarProps) {
+export function TopBar({ editor, isActive, saving, onSave, onPreview, onExport, onBackToWorkspace, singleFrame = false, clerkEnabled = false, localNowMs, canvasNowMs }: TopBarProps) {
   const { state, dirty } = editor
   return (
     <header className="editor-panel sticky top-0 z-20 flex h-12 shrink-0 items-center gap-2 border-b border-border px-3 lg:px-4">
       <div className="flex items-center gap-2 pr-2">
+        {onBackToWorkspace && (
+          <IconButton label="All frames" onClick={onBackToWorkspace}>
+            <ArrowLeft className="size-4" aria-hidden />
+          </IconButton>
+        )}
         <span className="flex size-7 items-center justify-center rounded-md bg-primary text-primary-foreground">
           <Frame className="size-4" aria-hidden />
         </span>

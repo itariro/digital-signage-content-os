@@ -20,18 +20,38 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import type { FrameOutputSummary, LocalFrameEnrollmentSummary } from '@/lib/frame-output'
+import type { FrameSchedule } from '@/lib/types'
 import { directoryOutputLine, enrollmentSummaryLine } from './frame-output-format'
+
+export type FrameType = 'physical' | 'virtual' | 'pending' | 'local'
+
+export type FrameWall = {
+  id: string
+  name: string
+  state: 'draft' | 'scheduled' | 'live'
+  row: number
+  col: number
+}
 
 export type Frame = {
   id: string
   name: string
+  type?: FrameType
   layoutId: string | null
   layoutName: string | null
   layouts: { id: string; name: string }[]
+  albums?: { id: string; name: string; theme?: string }[]
+  schedule?: FrameSchedule
+  timezone?: string
+  hostTimezone?: string | null
+  wall?: FrameWall | null
   resolutionWidth: number
   resolutionHeight: number
   screenWidthMm: number | null
   screenHeightMm: number | null
+  updatedAt?: string | Date
+  displayKey?: string
+  displayUrl?: string
   output?: FrameOutputSummary
   enrollment?: LocalFrameEnrollmentSummary
 }
@@ -250,7 +270,7 @@ export function FrameSwitcher({
                   </div>
                   <div className="flex shrink-0 gap-1">
                     <a
-                      href={`/frame/${encodeURIComponent(frame.id)}`}
+                      href={frame.displayUrl ?? `/frame/${encodeURIComponent(frame.id)}`}
                       target="_blank"
                       rel="noreferrer"
                       aria-label={`Open ${frame.name}`}

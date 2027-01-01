@@ -66,6 +66,11 @@ function comparePrerelease(left: string[], right: string[]): number {
   return left.length < right.length ? -1 : 1
 }
 
+/** True when the string starts with a numeric version rather than a placeholder such as "unknown". */
+export function hasComparableVersion(input: string | null | undefined): boolean {
+  return /^\d+(?:\.\d+)*/.test(String(input ?? '').trim().replace(/^v/i, ''))
+}
+
 export function compareVersions(a: string, b: string): number {
   const left = parseTolerant(a)
   const right = parseTolerant(b)

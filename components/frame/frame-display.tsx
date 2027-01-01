@@ -64,7 +64,13 @@ type CanvasSnapshot = {
   frames?: { id: string; screenWidthMm?: number | null; screenHeightMm?: number | null }[] | null
 }
 
-export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore: FrameStore; frameId?: string }) {
+export function FrameDisplay({
+  initialStore,
+  frameId = 'home',
+}: {
+  initialStore: FrameStore
+  frameId?: string
+}) {
   const { data } = useSWR<FrameStore>(`/api/store?frame=${encodeURIComponent(frameId)}`, fetcher, {
     fallbackData: initialStore,
     refreshInterval: 3_000,
@@ -87,7 +93,10 @@ export function FrameDisplay({ initialStore, frameId = 'home' }: { initialStore:
   const now = useNow()
   const scale = useViewportScale()
   const decisionLayout = decisionData?.decision?.layoutId ? store.layouts.find((l) => l.id === decisionData.decision?.layoutId) : undefined
-  const frameTimeZone = resolveOptionalTimezone(store.experiences?.settings?.timezone, canvasData?.timezone)
+  const frameTimeZone = resolveOptionalTimezone(
+    store.schedule?.timezone || store.experiences?.settings?.timezone,
+    canvasData?.timezone,
+  )
   const resolved = resolveDisplay(store, clockParts(now ?? new Date(), frameTimeZone))
   const layout = decisionLayout ?? resolved.layout
   const night = resolved.night

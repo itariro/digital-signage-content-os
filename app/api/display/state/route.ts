@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { getDecision, FrameNotFoundError } from '@/lib/engine/state'
 import { frameIdParam } from '@/lib/frames/request'
+import { authorizeDisplayOrOperator, displayUnauthorized } from '@/lib/display-auth'
+import { recordDisplayPresence } from '@/lib/display-presence'
+import { isLibraryFrame } from '@/lib/canvas/library'
 
 export const dynamic = 'force-dynamic'
 
@@ -11,8 +14,14 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid frame ID' }, { status: 400 })
   }
 
+  const access = await authorizeDisplayOrOperator(req, frameId)
+  if (!access.ok) return displayUnauthorized()
+
   try {
     const { decision, context, store } = await getDecision(frameId)
+    if (!isLibraryFrame(frameId) && access.display) {
+      await recordDisplayPresence(frameId, { userAgent: req.headers.get('user-agent') })
+    }
     return NextResponse.json(
       { decision, context, store },
       { headers: { 'Cache-Control': 'no-store' } }

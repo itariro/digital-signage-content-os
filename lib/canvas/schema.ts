@@ -206,15 +206,19 @@ export const canvasSlotSchema = z.object({
   offset: z.object({ x: z.number().min(-8000).max(8000), y: z.number().min(-8000).max(8000) }).default({ x: 0, y: 0 }),
   scale: z.number().min(0.25).max(4).default(1),
   rotation: z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]).optional(),
+  cell: z.object({
+    row: z.number().int().min(0).max(15),
+    col: z.number().int().min(0).max(15),
+  }).optional(),
 })
 
 export const canvasConfigSchema = z
   .object({
     arrangement: z.enum(['row', 'column', 'grid']),
-    gridColumns: z.number().int().min(1).max(8).optional(),
+    gridColumns: z.number().int().min(1).max(16).optional(),
     gap: z.number().min(0).max(600).default(0),
     align: z.enum(['start', 'center', 'end']).default('center'),
-    slots: z.array(canvasSlotSchema).min(1).max(16),
+    slots: z.array(canvasSlotSchema).min(1).max(64),
     background: hexLiteral.default('#000000'),
     markers: z.enum(['identify', 'always', 'never']).default('identify'),
     notifications: z.enum(['suppress', 'show']).default('suppress'),
@@ -228,12 +232,23 @@ export const canvasConfigSchema = z
   .superRefine((config, ctx) => {
     const ids = new Set<string>()
     const frames = new Set<string>()
+    const cells = new Set<string>()
     config.slots.forEach((slot, index) => {
       if (ids.has(slot.id)) ctx.addIssue({ code: 'custom', message: 'Duplicate slot id', path: ['slots', index, 'id'] })
       ids.add(slot.id)
       if (slot.frameId) {
         if (frames.has(slot.frameId)) ctx.addIssue({ code: 'custom', message: 'Frame appears twice', path: ['slots', index, 'frameId'] })
         frames.add(slot.frameId)
+      }
+      if (slot.cell) {
+        const key = `${slot.cell.row}:${slot.cell.col}`
+        if (cells.has(key)) {
+          ctx.addIssue({ code: 'custom', message: `Grid cell ${key} is already assigned`, path: ['slots', index, 'cell'] })
+        }
+        cells.add(key)
+        if (config.gridColumns !== undefined && slot.cell.col >= config.gridColumns) {
+          ctx.addIssue({ code: 'custom', message: 'Grid cell column exceeds gridColumns', path: ['slots', index, 'cell', 'col'] })
+        }
       }
     })
     if (config.unitMode === 'physical' && (!config.screenWidthMm || !config.screenHeightMm)) {
@@ -320,8 +335,8 @@ export const canvasIdentifySchema = z.object({
   canvasName: z.string().max(80),
   frameId: z.string().max(64),
   label: z.string().max(40).nullable(),
-  marker: z.number().int().min(1).max(16),
-  count: z.number().int().min(1).max(16),
+  marker: z.number().int().min(1).max(64),
+  count: z.number().int().min(1).max(64),
 })
 
 /**

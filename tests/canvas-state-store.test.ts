@@ -125,6 +125,13 @@ describe('canvas state store', () => {
     await recordCanvasReport('frame-a', { appliedRevision: 9, clockOffsetMs: 99, clockUncertaintyMs: 1, viewportW: 1, viewportH: 1, fpsAvg: 1 }, now + 11_000)
     row = await getCanvasState('frame-a')
     expect(row?.reportedRevision).toBe(9)
+    // A browser report that omits the agent clock fields must not clear them.
+    await recordCanvasReport('frame-a', { appliedRevision: 2, viewportW: 720, viewportH: 1280, fpsAvg: 24 }, now + 22_000)
+    row = await getCanvasState('frame-a')
+    expect(row?.reportedRevision).toBe(2)
+    expect(row?.clockOffsetMs).toBe(99)
+    expect(row?.clockUncertaintyMs).toBe(1)
+    expect(row?.viewportW).toBe(720)
   })
 
   it('does not create a row for a report on an unknown instance', async () => {

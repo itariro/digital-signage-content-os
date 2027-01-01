@@ -63,6 +63,7 @@ export const telemetryPayloadSchema = z.object({
   latestVersion: z.string().max(64).nullable().optional(),
   updateChannel: z.string().max(32).nullable().optional(),
   details: z.object({
+    capabilities: z.array(z.string().max(64)).max(32).optional(),
     cpuModel: z.string().optional(),
     heapUsedBytes: z.number().optional(),
     syncEnabled: z.boolean().optional(),

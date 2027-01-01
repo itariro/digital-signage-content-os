@@ -132,13 +132,17 @@ export function FrameAdminDashboard({
     // loading render after returning from another admin view.
     if (state.status !== 'loaded') return
     if (selectedId && state.frames.some((frame) => frame.id === selectedId)) return
+    // Keep an explicit controlled selection even when it is not an enrolled
+    // device. Falling back to another id here would show one frame's controls
+    // under a different frame's label.
+    if (controlledSelection && selectedId) return
     if (state.frames.length === 0) {
       if (selectedId !== null) selectFrame(null)
       return
     }
     const preferred = state.frames.find((frame) => frame.connectionState === 'online') ?? state.frames[0]
     selectFrame(preferred.id)
-  }, [state, selectedId, selectFrame])
+  }, [state, selectedId, selectFrame, controlledSelection])
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background text-foreground lg:flex-row">

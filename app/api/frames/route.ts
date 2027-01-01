@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server'
 import { desc, eq, ne } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 import { getDb } from '@/lib/db'
+import { getDatabaseMode } from '@/lib/db/mode'
 import { getTables } from '@/lib/db/tables'
-import { readStore } from '@/lib/store'
-import type { FrameStore } from '@/lib/types'
+import { mutateStore, normalize, readStore } from '@/lib/store'
+import type { CanvasConfig, FrameStore } from '@/lib/types'
 import { requireHostedOperator } from '@/lib/http-auth'
 import { CANVAS_LIBRARY_ID, isLibraryFrame } from '@/lib/canvas/library'
 import { SYSTEM_CLOCK, syncedCanvasTime } from '@/lib/canvas/clock'
@@ -14,6 +15,17 @@ import { summarizeFrameOutput } from '@/lib/frame-output'
 import { getDecision } from '@/lib/engine/state'
 import { getLocalEnrollmentSummary } from '@/lib/frame-enrollment'
 import { remoteEntityId } from '@/lib/sync/ids'
+import { createDisplaySetupPath, displayTokenForFrame } from '@/lib/display-auth'
+import { resolveStoreTimezone } from '@/lib/schedule'
+import { frameHostTimezone } from '@/lib/zoned-time'
+import {
+  resolveCanvasPreRoll,
+  resolveCanvasTakeover,
+  resolvePendingCanvasDeployment,
+} from '@/lib/canvas/takeover'
+import { resolveGridCells } from '@/lib/canvas/geometry'
+import { clearFrameKind, setFrameKind } from '@/lib/frame-identity'
+import { clearDisplaySession } from '@/lib/display-auth'
 
 export const dynamic = 'force-dynamic'
 
@@ -31,25 +43,99 @@ function singleFrameViolation(): NextResponse | null {
   )
 }
 
-export async function GET() {
+type WallSummary = { id: string; name: string; state: 'draft' | 'scheduled' | 'live'; row: number; col: number }
+
+function wallPosition(
+  config: CanvasConfig,
+  index: number,
+): { row: number; col: number } {
+  if (config.arrangement === 'grid') {
+    const cell = resolveGridCells(config, config.slots.length)[index] ?? { row: 0, col: 0 }
+    return { row: cell.row + 1, col: cell.col + 1 }
+  }
+  if (config.arrangement === 'column') return { row: index + 1, col: 1 }
+  return { row: 1, col: index + 1 }
+}
+
+export async function GET(request?: Request) {
+  if (getDatabaseMode() === 'postgres' && !request) {
+    return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
+  }
+  const operator = await requireHostedOperator(request as Request)
+  if (operator && !operator.ok) {
+    return NextResponse.json({ error: operator.reason }, { status: operator.reason === 'misconfigured' ? 500 : 401 })
+  }
+
   const frameDocuments = getTables().frameDocuments
-  const [documents, canvasRows] = await Promise.all([
+  const [documents, canvasRows, instanceRows, libraryStore] = await Promise.all([
     getDb().select().from(frameDocuments)
       .where(ne(frameDocuments.identifier, CANVAS_LIBRARY_ID))
       .orderBy(desc(frameDocuments.updatedAt)),
     listCanvasStates(),
+    getDb().select({ id: getTables().instances.id }).from(getTables().instances),
+    readStore(CANVAS_LIBRARY_ID),
   ])
   const now = new Date()
   const clock = process.env.INSTANCE_ID ? getCanvasClock(now.getTime()) : SYSTEM_CLOCK
   const canvasNowMs = syncedCanvasTime(clock, now.getTime())
   const canvasById = new Map(canvasRows.map((row) => [row.instanceId, row]))
+  const enrolledIds = new Set(instanceRows.map((row) => row.id))
   const enrollment = getLocalEnrollmentSummary()
+  const hosted = getDatabaseMode() === 'postgres'
+  const hostTimezone = frameHostTimezone(getDatabaseMode()) ?? null
+
+  const canvasLayouts = new Map(
+    (libraryStore?.layouts ?? [])
+      .filter((layout) => layout.kind === 'canvas' && layout.canvas)
+      .map((layout) => [layout.id, layout]),
+  )
+  const wallByFrame = new Map<string, WallSummary>()
+  // Deployed snapshots decide the badge first. Draft slots are only a
+  // fallback, so editing a wall cannot move a live or scheduled frame's badge.
+  for (const row of canvasRows) {
+    const state = row.data
+    if (!state) continue
+    const live = resolveCanvasTakeover(state, canvasNowMs)?.deployment ?? null
+    const scheduled = live
+      ? null
+      : resolveCanvasPreRoll(state, canvasNowMs)?.deployment ??
+        resolvePendingCanvasDeployment(state, canvasNowMs)
+    const deployment = live ?? scheduled
+    if (!deployment) continue
+    const slots = deployment.config.slots
+    const slotIndex = slots.findIndex((slot) => slot.id === deployment.slotId)
+    if (slotIndex < 0) continue
+    const pos = wallPosition(deployment.config, slotIndex)
+    wallByFrame.set(row.instanceId, {
+      id: deployment.canvasId,
+      name: deployment.name,
+      state: live ? 'live' : 'scheduled',
+      row: pos.row,
+      col: pos.col,
+    })
+  }
+  for (const layout of canvasLayouts.values()) {
+    if (!layout.canvas) continue
+    layout.canvas.slots.forEach((slot, index) => {
+      if (!slot.frameId || wallByFrame.has(slot.frameId)) return
+      const pos = wallPosition(layout.canvas!, index)
+      wallByFrame.set(slot.frameId, {
+        id: layout.id,
+        name: layout.name,
+        state: 'draft',
+        row: pos.row,
+        col: pos.col,
+      })
+    })
+  }
+
   return NextResponse.json(await Promise.all(documents.map(async (document) => {
     const store = document.data as FrameStore
-    const layouts = Array.isArray(store?.layouts) ? store.layouts : []
+    const normalized = normalize(store)
+    const layouts = Array.isArray(normalized?.layouts) ? normalized.layouts : []
     // Top-level layout fields are the configured local fallback that PATCH
     // edits through activeId. output.* is what is actually on screen.
-    const fallbackLayout = layouts.find((layout) => layout.id === store?.activeId) ?? null
+    const fallbackLayout = layouts.find((layout) => layout.id === normalized?.activeId) ?? null
     let decisionLayoutId: string | undefined
     try {
       const { decision } = await getDecision(document.identifier, now, {
@@ -61,20 +147,34 @@ export async function GET() {
       console.error('[frames] Failed to resolve the display decision:', error)
     }
     const row = canvasById.get(remoteEntityId(document.identifier))
-    const output = summarizeFrameOutput(store, row?.data ?? null, canvasNowMs, now.getTime(),
+    const output = summarizeFrameOutput(normalized, row?.data ?? null, canvasNowMs, now.getTime(),
       decisionLayoutId ? { localLayoutId: decisionLayoutId } : undefined)
+    const type = document.identifier === 'home' && getDatabaseMode() === 'sqlite'
+      ? 'local'
+      : enrolledIds.has(document.identifier)
+        ? 'physical'
+        : 'virtual'
+    const token = hosted ? await displayTokenForFrame(document.identifier) : null
+    const displayUrl = hosted ? await createDisplaySetupPath(document.identifier) : null
     return {
       id: document.identifier,
       name: document.name,
+      type,
       layoutId: fallbackLayout?.id ?? null,
       layoutName: fallbackLayout?.name ?? null,
       layouts: layouts.map((layout) => ({ id: layout.id, name: layout.name })),
+      albums: (normalized.albums ?? []).map((album) => ({ id: album.id, name: album.name, theme: album.theme })),
+      schedule: normalized.schedule,
+      timezone: resolveStoreTimezone(normalized, hostTimezone),
+      hostTimezone,
+      wall: wallByFrame.get(document.identifier) ?? null,
       resolutionWidth: document.resolutionWidth,
       resolutionHeight: document.resolutionHeight,
       screenWidthMm: document.screenWidthMm,
       screenHeightMm: document.screenHeightMm,
       updatedAt: document.updatedAt,
       output,
+      ...(token && displayUrl ? { displayKey: token, displayUrl } : {}),
       ...(enrollment && document.identifier === 'home' ? { enrollment } : {}),
     }
   })))
@@ -109,6 +209,7 @@ export async function POST(request: Request) {
     createdAt: now, updatedAt: now, resolutionWidth: Number(body.resolutionWidth) || 1920, resolutionHeight: Number(body.resolutionHeight) || 1080,
     screenWidthMm: Number(body.screenWidthMm) || null, screenHeightMm: Number(body.screenHeightMm) || null,
   })
+  await setFrameKind(identifier, 'virtual')
   return NextResponse.json({ ok: true, id: identifier }, { status: 201 })
 }
 
@@ -127,19 +228,32 @@ export async function PATCH(request: Request) {
   const frameDocuments = getTables().frameDocuments
   const [document] = await db.select().from(frameDocuments).where(eq(frameDocuments.identifier, body.id)).limit(1)
   if (!document) return NextResponse.json({ error: 'Frame not found' }, { status: 404 })
+  if (body.layoutId !== undefined && !document.data) {
+    return NextResponse.json({ error: 'Frame data not found' }, { status: 404 })
+  }
+
+  // Every PATCH goes through mutateStore so the frame document revision
+  // increments and sync sees the change. Metadata columns are written after.
+  let layoutOverride: string | null | undefined
+  if (body.layoutId !== undefined) {
+    const data = document.data as FrameStore
+    layoutOverride = typeof body.layoutId === 'string' && data.layouts.some((layout) => layout.id === body.layoutId)
+      ? body.layoutId
+      : null
+  }
+  const store = await mutateStore((current) => {
+    if (layoutOverride !== undefined) current.activeId = layoutOverride
+  }, body.id)
+
   const updates: Record<string, unknown> = { updatedAt: new Date() }
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim()
   for (const [key, column] of [['resolutionWidth', 'resolutionWidth'], ['resolutionHeight', 'resolutionHeight'], ['screenWidthMm', 'screenWidthMm'], ['screenHeightMm', 'screenHeightMm']] as const) {
     if (body[key] !== undefined) updates[column] = body[key] === null || body[key] === '' ? null : Math.max(1, Number(body[key]))
   }
-  if (body.layoutId !== undefined) {
-    if (!document.data) return NextResponse.json({ error: 'Frame data not found' }, { status: 404 })
-    const data = structuredClone(document.data as FrameStore)
-    data.activeId = typeof body.layoutId === 'string' && data.layouts.some((layout) => layout.id === body.layoutId) ? body.layoutId : null
-    updates.data = data
+  if (Object.keys(updates).length > 0) {
+    await db.update(frameDocuments).set(updates).where(eq(frameDocuments.identifier, body.id))
   }
-  await db.update(frameDocuments).set(updates).where(eq(frameDocuments.identifier, body.id))
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, activeId: store.activeId })
 }
 
 export async function DELETE(request: Request) {
@@ -157,5 +271,7 @@ export async function DELETE(request: Request) {
   const frameDocuments = getTables().frameDocuments
   const result = await getDb().delete(frameDocuments).where(eq(frameDocuments.identifier, id))
   const r = result as unknown as { changes?: number; rowCount?: number }
+  await clearFrameKind(id)
+  await clearDisplaySession(id)
   return NextResponse.json({ ok: true, deleted: r.changes ?? r.rowCount ?? 0 })
 }

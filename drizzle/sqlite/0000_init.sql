@@ -193,3 +193,20 @@ CREATE TABLE IF NOT EXISTS instance_commands (
 ALTER TABLE instance_commands ADD COLUMN delivered_at INTEGER;
 
 CREATE INDEX IF NOT EXISTS instance_commands_instance_created_idx ON instance_commands (instance_id, created_at);
+
+CREATE TABLE IF NOT EXISTS display_presence (
+  frame_id TEXT PRIMARY KEY,
+  first_seen_at INTEGER NOT NULL,
+  last_seen_at INTEGER NOT NULL,
+  user_agent TEXT
+);
+
+INSERT OR IGNORE INTO sync_checkpoints (id, scope, cursor, updated_at)
+SELECT 'frame-kind:' || identifier, 'frame-kind', 'virtual', updated_at
+FROM frame_documents
+WHERE identifier != 'canvas-library'
+  AND identifier NOT IN (SELECT id FROM instances)
+  AND NOT EXISTS (
+    SELECT 1 FROM audit_log
+    WHERE action = 'revoke_instance' AND target_id = frame_documents.identifier
+  );
